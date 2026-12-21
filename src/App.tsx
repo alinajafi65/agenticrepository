@@ -687,18 +687,26 @@ function AppContent() {
   // AUTHENTICATION GATE: Shown whenever no user is signed in
   if (!currentUser) {
     return (
-      <div className="min-h-screen bg-[#F6F7F9] text-[#141923] flex flex-col">
-        <header className="bg-white border-b border-[#E3E6EC]">
+      <div
+        className="min-h-screen flex flex-col"
+        style={{
+          backgroundImage: "url('/login-bg.jpg')",
+          backgroundSize: 'cover',
+          backgroundPosition: 'center',
+          backgroundRepeat: 'no-repeat',
+        }}
+      >
+        <header className="bg-slate-950/35 backdrop-blur-md border-b border-white/15">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
             <div className="flex items-center gap-3">
               <div className="w-9 h-9 rounded-lg bg-[#244372] text-white flex items-center justify-center">
                 <Headphones className="w-5 h-5" aria-hidden="true" />
               </div>
               <div>
-                <span className="font-display text-lg font-semibold text-[#141923] block leading-none">
+                <span className="font-display text-lg font-semibold text-white block leading-none">
                   ListenLab Studio
                 </span>
-                <span className="text-[11px] text-[#525B6B]">
+                <span className="text-[11px] text-white/75">
                   Agentic L2 Listening Pedagogy
                 </span>
               </div>
@@ -707,7 +715,7 @@ function AppContent() {
         </header>
 
         <main className="flex-1 flex items-center justify-center px-4 py-12">
-          <div className="w-full max-w-md bg-white border border-[#E3E6EC] rounded-2xl p-7 sm:p-8 shadow-sm space-y-6">
+          <div className="w-full max-w-md bg-white/95 backdrop-blur-md shadow-2xl border border-white/20 rounded-2xl p-7 sm:p-8 space-y-6 text-[#141923]">
             <div className="text-center space-y-1.5">
               <h1 className="font-display text-2xl sm:text-3xl font-semibold text-[#141923]">
                 {authMode === 'signin' ? 'Sign in to ListenLab' : 'Create your account'}
