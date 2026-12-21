@@ -535,8 +535,6 @@ export function TeacherCoDesign({
   const [mode, setMode] = useState<ListeningMode>('intensive');
   const [topicQuery, setTopicQuery] = useState<string>('');
   const [narratorVoice, setNarratorVoice] = useState<NarratorVoiceName>('Aoede');
-  const [showAllCurated, setShowAllCurated] = useState<boolean>(true);
-
   const [archivePage, setArchivePage] = useState<number>(1);
   const [archiveItems, setArchiveItems] = useState<AudiobookOption[]>([]);
   const [totalArchiveCount, setTotalArchiveCount] = useState<number>(75000);
@@ -761,15 +759,9 @@ export function TeacherCoDesign({
     }
 
     if (sourceTab === 'originals') {
-      const origModeFiltered = STUDIO_CURATED_PASSAGES.filter((p) => {
-        const override = curatedOverrides[p.id];
-        const effectiveLvl =
-          override?.cefrLevel === cefrLevel && override.mode === mode
-            ? override.cefrLevel
-            : p.cefrLevel;
-        const lvlOk = showAllCurated || effectiveLvl === cefrLevel;
-        return p.mode === mode && lvlOk && matchesSearch(p);
-      });
+      const origModeFiltered = STUDIO_CURATED_PASSAGES.filter(
+        (p) => p.mode === mode && matchesSearch(p)
+      );
       const list =
         origModeFiltered.length > 0
           ? origModeFiltered
@@ -781,15 +773,9 @@ export function TeacherCoDesign({
       return archiveItems.map(applyCardState);
     }
 
-    const combinedCurated = [...CURATED_TED_TALKS, ...STUDIO_CURATED_PASSAGES].filter((p) => {
-      const override = curatedOverrides[p.id];
-      const effectiveLvl =
-        override?.cefrLevel === cefrLevel && override.mode === mode
-          ? override.cefrLevel
-          : p.cefrLevel;
-      const lvlOk = showAllCurated || effectiveLvl === cefrLevel;
-      return p.mode === mode && lvlOk && matchesSearch(p);
-    });
+    const combinedCurated = [...CURATED_TED_TALKS, ...STUDIO_CURATED_PASSAGES].filter(
+      (p) => p.mode === mode && matchesSearch(p)
+    );
     const base =
       combinedCurated.length > 0
         ? combinedCurated
@@ -798,7 +784,7 @@ export function TeacherCoDesign({
     return mappedArchive.length > 0
       ? [...base.map(applyCardState), ...mappedArchive]
       : base.map(applyCardState);
-  }, [sourceTab, archiveItems, cefrLevel, mode, topicQuery, showAllCurated, curatedOverrides]);
+  }, [sourceTab, archiveItems, cefrLevel, mode, topicQuery, curatedOverrides]);
 
   async function handleSelectArchivePage(
     targetPage: number,
@@ -1315,6 +1301,40 @@ export function TeacherCoDesign({
 
   const tedModeCount = CURATED_TED_TALKS.filter((p) => p.mode === mode).length;
   const origModeCount = STUDIO_CURATED_PASSAGES.filter((p) => p.mode === mode).length;
+  const agentTraceDrawer = agentTrace.length > 0 && (
+    <details
+      open={step === 2}
+      className="bg-white border-2 border-[#8FAAD1] rounded-xl overflow-hidden shadow-sm"
+    >
+      <summary className="px-4 py-3 text-sm font-semibold text-[#244372] cursor-pointer">
+        Agent Orchestration Trace · {agentTrace.length} stages
+      </summary>
+      <div className="px-4 pb-4 grid gap-2">
+        {agentTrace.map((entry, index) => (
+          <div
+            key={`${entry.role}_${index}`}
+            className="p-3 rounded-lg bg-[#F6F7F9] border border-[#E3E6EC] space-y-1"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="px-2 py-1 rounded-full bg-[#EDF2F8] text-[10px] font-semibold text-[#244372]">
+                {entry.role}
+              </span>
+              <span className="text-[10px] font-mono text-[#525B6B]">
+                {entry.verificationStatus} · {entry.durationMs} ms
+              </span>
+            </div>
+            <p className="text-xs font-medium text-[#141923]">{entry.goal}</p>
+            <p className="text-[11px] text-[#525B6B]">{entry.rationale}</p>
+            {entry.issues.map((issue) => (
+              <p key={issue} className="text-[11px] text-[#92400E]">
+                Auto-repair: {issue}
+              </p>
+            ))}
+          </div>
+        ))}
+      </div>
+    </details>
+  );
 
   return (
     <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 space-y-6">
@@ -1376,41 +1396,6 @@ export function TeacherCoDesign({
             Design Another Lesson
           </button>
         </div>
-      )}
-
-      {agentTrace.length > 0 && (
-        <details
-          open={step === 2}
-          className="bg-white border border-[#C8D6EC] rounded-xl overflow-hidden"
-        >
-          <summary className="px-4 py-3 text-xs font-semibold text-[#244372] cursor-pointer">
-            Agent Orchestration Trace · {agentTrace.length} stages
-          </summary>
-          <div className="px-4 pb-4 grid gap-2">
-            {agentTrace.map((entry, index) => (
-              <div
-                key={`${entry.role}_${index}`}
-                className="p-3 rounded-lg bg-[#F6F7F9] border border-[#E3E6EC] space-y-1"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="px-2 py-1 rounded-full bg-[#EDF2F8] text-[10px] font-semibold text-[#244372]">
-                    {entry.role}
-                  </span>
-                  <span className="text-[10px] font-mono text-[#525B6B]">
-                    {entry.verificationStatus} · {entry.durationMs} ms
-                  </span>
-                </div>
-                <p className="text-xs font-medium text-[#141923]">{entry.goal}</p>
-                <p className="text-[11px] text-[#525B6B]">{entry.rationale}</p>
-                {entry.issues.map((issue) => (
-                  <p key={issue} className="text-[11px] text-[#92400E]">
-                    Auto-repair: {issue}
-                  </p>
-                ))}
-              </div>
-            ))}
-          </div>
-        </details>
       )}
 
       {step === 1 && (
@@ -1573,17 +1558,6 @@ export function TeacherCoDesign({
               </button>
             </div>
 
-            {sourceTab !== 'archive' && sourceTab !== 'ted' && (
-              <button
-                type="button"
-                onClick={() => setShowAllCurated((prev) => !prev)}
-                className="text-xs font-medium text-[#244372] underline underline-offset-4 cursor-pointer"
-              >
-                {showAllCurated
-                  ? `Filter Originals to CEFR ${cefrLevel} Only`
-                  : 'Show All CEFR Levels (A1–C2)'}
-              </button>
-            )}
           </div>
 
           {archiveError && (
@@ -1856,7 +1830,7 @@ export function TeacherCoDesign({
                           type="button"
                           disabled={isCuratingThis}
                           onClick={() => handleCurateCardToLevel(item)}
-                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border cursor-pointer disabled:opacity-60 ${
+                          className={`inline-flex items-center gap-1.5 px-3 py-2 text-sm font-semibold rounded-lg border shadow-sm cursor-pointer disabled:opacity-60 ${
                             isCuratedForCurrentLevel
                               ? 'bg-[#EAF5F3] text-[#0F766E] border-[#B7E1DA]'
                               : 'bg-[#EDF2F8] text-[#244372] border-[#C8D6EC] hover:bg-[#DCE6F5]'
@@ -1934,6 +1908,7 @@ export function TeacherCoDesign({
               sources
             </span>
           </div>
+          {agentTraceDrawer}
         </div>
       )}
 
@@ -2054,6 +2029,7 @@ export function TeacherCoDesign({
           </div>
 
           <div className="lg:col-span-8 space-y-6">
+            {agentTraceDrawer}
             <form
               onSubmit={(event) => {
                 event.preventDefault();
