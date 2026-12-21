@@ -806,7 +806,9 @@ export function TeacherCoDesign({
       });
       setTotalArchiveCount(res.totalAvailable);
       setArchiveItems(res.items);
+      setArchiveError(res.status ?? null);
     } catch (err) {
+      setArchiveItems([]);
       setArchiveError(
         err instanceof Error ? err.message : 'Could not reach Public Archive catalog.'
       );
@@ -1542,7 +1544,7 @@ export function TeacherCoDesign({
                   }`}
                 >
                   <BookOpen aria-hidden="true" className="w-3.5 h-3.5" />
-                  Public Archive ({totalArchiveCount.toLocaleString()}+)
+                  Public Archive · Gutenberg + LibriVox ({totalArchiveCount.toLocaleString()}+)
                 </button>
               </div>
 
@@ -1561,9 +1563,43 @@ export function TeacherCoDesign({
           </div>
 
           {archiveError && (
-            <div className="p-3.5 rounded-xl bg-[#FDF6EC] border border-[#F5D0A9] text-xs text-[#A1520B] flex items-center gap-2">
+            <div
+              role="status"
+              className="p-3.5 rounded-xl bg-[#FDF6EC] border border-[#F5D0A9] text-xs text-[#A1520B] flex flex-wrap items-center gap-2"
+            >
               <AlertCircle aria-hidden="true" className="w-4 h-4 shrink-0" />
-              <span>{archiveError}</span>
+              <span className="mr-auto">{archiveError}</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setMode('intensive');
+                  setSourceTab('all');
+                  setArchiveError(null);
+                }}
+                className="px-2.5 py-1 rounded-md bg-white border border-[#F5D0A9] font-medium text-[#244372] cursor-pointer"
+              >
+                All Intensive
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSourceTab('originals');
+                  setArchiveError(null);
+                }}
+                className="px-2.5 py-1 rounded-md bg-white border border-[#F5D0A9] font-medium text-[#244372] cursor-pointer"
+              >
+                Studio Originals
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowCustomForm(true);
+                  setArchiveError(null);
+                }}
+                className="px-2.5 py-1 rounded-md bg-white border border-[#F5D0A9] font-medium text-[#244372] cursor-pointer"
+              >
+                Custom Script
+              </button>
             </div>
           )}
 
@@ -1659,8 +1695,7 @@ export function TeacherCoDesign({
             <div className="bg-white border border-[#E3E6EC] rounded-xl p-10 flex flex-col items-center justify-center gap-2 text-xs text-[#525B6B]">
               <Loader2 aria-hidden="true" className="w-5 h-5 animate-spin text-[#244372]" />
               <span>
-                Fetching {mode === 'extensive' ? 'full extensive' : 'focused intensive'} Project
-                Gutenberg passages (Page {archivePage})…
+                Searching Project Gutenberg and LibriVox (Page {archivePage})…
               </span>
             </div>
           ) : (

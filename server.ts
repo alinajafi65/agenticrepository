@@ -55,6 +55,11 @@ function hasGeminiApiKey(): boolean {
 
 const MAX_CATALOG_PAGES = 30;
 const ARCHIVE_PAGE_SIZE = 10;
+const ARCHIVE_CACHE_TTL_MS = 5 * 60 * 1000;
+const archiveSearchCache = new Map<
+  string,
+  { expiresAt: number; value: Record<string, unknown> }
+>();
 const ALLOWED_VOICES = new Set([
   'Aoede',
   'Kore',
@@ -273,18 +278,59 @@ async function fetchWithTimeout(
   }
 }
 
-async function resolveFirstMp3FromRss(rssUrl: string): Promise<string> {
+async function fetchJsonWithTimeout(
+  url: string,
+  timeoutMs: number,
+  options: RequestInit = {}
+): Promise<{ response: Response; data: unknown }> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(url, { ...options, signal: controller.signal });
+    const data = response.ok ? await response.json() : null;
+    return { response, data };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function resolveFirstMp3FromRss(rssUrl: string, timeoutMs = 3500): Promise<string> {
   if (!rssUrl.includes('librivox.org/rss/')) return '';
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const safeUrl = rssUrl.replace(/^http:\/\//i, 'https://');
-    const resp = await fetchWithTimeout(safeUrl, {}, 3500);
+    const resp = await fetch(safeUrl, { signal: controller.signal });
     if (!resp.ok) return '';
     const xml = await resp.text();
     const match = xml.match(/<enclosure[^>]+url="([^"]+\.mp3)"/i);
     return match?.[1] ? match[1].replace(/^http:\/\//i, 'https://') : '';
   } catch {
     return '';
+  } finally {
+    clearTimeout(timer);
   }
+}
+
+function getArchiveCache(key: string): Record<string, unknown> | null {
+  const cached = archiveSearchCache.get(key);
+  if (!cached) return null;
+  if (cached.expiresAt <= Date.now()) {
+    archiveSearchCache.delete(key);
+    return null;
+  }
+  return cached.value;
+}
+
+function setArchiveCache(key: string, value: Record<string, unknown>) {
+  for (const [cacheKey, entry] of archiveSearchCache) {
+    if (entry.expiresAt <= Date.now()) archiveSearchCache.delete(cacheKey);
+  }
+  if (archiveSearchCache.size >= 100) {
+    const oldestKey = archiveSearchCache.keys().next().value;
+    if (oldestKey) archiveSearchCache.delete(oldestKey);
+  }
+  archiveSearchCache.set(key, { expiresAt: Date.now() + ARCHIVE_CACHE_TTL_MS, value });
 }
 
 function cleanGutenbergExcerpt(rawText: string): string {
@@ -505,10 +551,15 @@ async function startServer() {
     const topic = String(req.query.topic ?? '').trim() || 'adventure';
     const page = clampPage(req.query.page);
     const offset = (page - 1) * ARCHIVE_PAGE_SIZE;
-    const firstWord = encodeURIComponent(topic.split(/\s+/)[0] || 'adventure');
+    const cacheKey = `librivox:${topic.toLowerCase()}:${page}`;
+    const cached = getArchiveCache(cacheKey);
+    if (cached) {
+      res.json(cached);
+      return;
+    }
 
+    const firstWord = encodeURIComponent(topic.split(/\s+/)[0] || 'adventure');
     const titleUrl = `https://librivox.org/api/feed/audiobooks?title=^${firstWord}&format=json&limit=${ARCHIVE_PAGE_SIZE}&offset=${offset}`;
-    const genreUrl = `https://librivox.org/api/feed/audiobooks?genre=${firstWord}&format=json&limit=${ARCHIVE_PAGE_SIZE}&offset=${offset}`;
     const broadUrl = `https://librivox.org/api/feed/audiobooks?format=json&limit=${ARCHIVE_PAGE_SIZE}&offset=${offset}`;
 
     type LvBook = {
@@ -522,20 +573,20 @@ async function startServer() {
     };
 
     try {
-      let books: LvBook[] = [];
-      for (const candidateUrl of [titleUrl, genreUrl, broadUrl]) {
-        if (books.length >= 6) break;
-        try {
-          const response = await fetchWithTimeout(candidateUrl, {}, 5000);
-          if (response.ok) {
-            const data = (await response.json()) as { books?: LvBook[] };
-            const batch = Array.isArray(data?.books) ? data.books : [];
-            books = [...books, ...batch];
-          }
-        } catch {
-          // Try next fallback query
-        }
+      const readBooks = async (url: string, timeoutMs: number): Promise<LvBook[]> => {
+        const { response, data } = await fetchJsonWithTimeout(url, timeoutMs);
+        if (!response.ok) throw new Error(`LibriVox returned HTTP ${response.status}`);
+        const books = (data as { books?: LvBook[] } | null)?.books;
+        return Array.isArray(books) ? books : [];
+      };
+
+      let books: LvBook[];
+      try {
+        books = await readBooks(titleUrl, 4500);
+      } catch {
+        books = [];
       }
+      if (books.length === 0) books = await readBooks(broadUrl, 1800);
 
       const unique = new Map<string, LvBook>();
       for (const b of books) {
@@ -552,7 +603,7 @@ async function startServer() {
               .map((a) => `${a.first_name ?? ''} ${a.last_name ?? ''}`.trim())
               .filter(Boolean)
               .join(', ') || 'LibriVox Narrator';
-          const mp3 = book.url_rss ? await resolveFirstMp3FromRss(book.url_rss) : '';
+          const mp3 = book.url_rss ? await resolveFirstMp3FromRss(book.url_rss, 1200) : '';
           const secs = Number(book.totaltimesecs ?? 0);
           return {
             id: `lv_${book.id ?? Math.random().toString(36).slice(2, 8)}`,
@@ -568,15 +619,22 @@ async function startServer() {
         })
       );
 
-      res.json({
+      const payload = {
         books: items,
+        totalAvailable: 75000,
         source: items.length > 0 ? 'librivox_live' : 'empty',
         page,
         totalPages: MAX_CATALOG_PAGES,
         hasNext: items.length === ARCHIVE_PAGE_SIZE && page < MAX_CATALOG_PAGES,
-      });
-    } catch {
-      res.json({
+      };
+      setArchiveCache(cacheKey, payload);
+      res.json(payload);
+    } catch (error) {
+      res.status(502).json({
+        error: {
+          code: 'LIBRIVOX_UNAVAILABLE',
+          message: error instanceof Error ? error.message : 'LibriVox search is unavailable.',
+        },
         books: [],
         source: 'unreachable',
         page,
@@ -590,6 +648,12 @@ async function startServer() {
   app.get('/api/gutenberg/search', async (req, res) => {
     const topic = String(req.query.topic ?? '').trim();
     const page = clampPage(req.query.page);
+    const cacheKey = `gutenberg:${topic.toLowerCase()}:${page}`;
+    const cached = getArchiveCache(cacheKey);
+    if (cached) {
+      res.json(cached);
+      return;
+    }
     const params = new URLSearchParams({
       languages: 'en',
       page: String(page),
@@ -607,9 +671,13 @@ async function startServer() {
     };
 
     try {
-      const response = await fetchWithTimeout(url, {}, 7000);
+      const { response, data: responseData } = await fetchJsonWithTimeout(url, 6500);
       if (!response.ok) {
-        res.json({
+        res.status(502).json({
+          error: {
+            code: 'GUTENBERG_UNAVAILABLE',
+            message: `Gutendex returned HTTP ${response.status}.`,
+          },
           books: [],
           source: 'unreachable',
           page,
@@ -618,7 +686,7 @@ async function startServer() {
         });
         return;
       }
-      const data = (await response.json()) as {
+      const data = responseData as {
         results?: GutBook[];
         count?: number;
         next?: string | null;
@@ -662,15 +730,25 @@ async function startServer() {
           ? Math.min(MAX_CATALOG_PAGES, Math.max(1, Math.ceil(data.count / 32)))
           : MAX_CATALOG_PAGES;
 
-      res.json({
+      const payload = {
         books: items,
+        totalAvailable: typeof data.count === 'number' ? data.count : 75000,
         source: items.length > 0 ? 'gutenberg_live' : 'empty',
         page,
         totalPages: countPages,
         hasNext: Boolean(data.next) && page < MAX_CATALOG_PAGES,
-      });
-    } catch {
-      res.json({
+      };
+      setArchiveCache(cacheKey, payload);
+      res.json(payload);
+    } catch (error) {
+      res.status(502).json({
+        error: {
+          code: 'GUTENBERG_UNAVAILABLE',
+          message:
+            error instanceof Error && error.name === 'AbortError'
+              ? 'Gutendex search timed out.'
+              : 'Gutendex search is unavailable.',
+        },
         books: [],
         source: 'unreachable',
         page,
@@ -694,7 +772,10 @@ async function startServer() {
         7000
       );
       if (!resp.ok) {
-        res.status(502).json({ error: 'Could not retrieve plain-text excerpt.', excerpt: null });
+        res.status(502).json({
+          error: { code: 'GUTENBERG_EXCERPT_UNAVAILABLE', message: 'Could not retrieve plain-text excerpt.' },
+          excerpt: null,
+        });
         return;
       }
       const chunk = (await resp.text()).slice(0, 32000);
@@ -705,7 +786,10 @@ async function startServer() {
       }
       res.json({ excerpt });
     } catch {
-      res.status(502).json({ error: 'Timed out contacting Project Gutenberg.', excerpt: null });
+      res.status(502).json({
+        error: { code: 'GUTENBERG_EXCERPT_UNAVAILABLE', message: 'Timed out contacting Project Gutenberg.' },
+        excerpt: null,
+      });
     }
   });
 
