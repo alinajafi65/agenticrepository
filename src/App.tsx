@@ -33,6 +33,7 @@ import {
 } from './types';
 import { generateRemediationDrill } from './utils/agenticEngine';
 import { resolveStoryIllustration } from './utils/storyMedia';
+import BookJacketCover from './components/BookJacketCover';
 
 const USERS_STORAGE_KEY = 'listenlab_registered_users_v1';
 const SESSION_STORAGE_KEY = 'listenlab_active_session_v1';
@@ -1172,15 +1173,13 @@ function AppContent() {
                       key={asg.id}
                       className="bg-white border border-[#E3E6EC] rounded-xl overflow-hidden flex flex-col"
                     >
-                      <div className="aspect-video w-full bg-[#F0F2F5] border-b border-[#E3E6EC] overflow-hidden">
-                        {illustration && (
-                          <img
-                            src={illustration}
-                            alt={`Scene for ${asg.title}`}
-                            className="w-full h-full object-cover"
-                          />
-                        )}
-                      </div>
+                      <BookJacketCover
+                        src={illustration}
+                        title={asg.title}
+                        author={asg.author}
+                        layout="landscape"
+                        className="!rounded-none !border-x-0 !border-t-0"
+                      />
 
                       <div className="p-6 flex flex-col flex-1 space-y-4">
                         <div>

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { resolveStoryIllustration } from './storyMedia';
+import { proxyCoverImageUrl, resolveStoryIllustration } from './storyMedia';
 
 test('featured classic covers resolve to local assets even when external covers exist', () => {
   assert.equal(
@@ -16,4 +16,14 @@ test('featured classic covers resolve to local assets even when external covers 
     resolveStoryIllustration({ title: "Alice's Adventures in Wonderland" }),
     '/covers/alice-in-wonderland.svg'
   );
+});
+
+test('external cover images are routed through the same-origin proxy', () => {
+  const url = 'https://archive.org/services/img/example_book';
+  assert.equal(
+    resolveStoryIllustration({ title: 'An Unlisted Classic', illustrationUrl: url }),
+    `/api/cover?url=${encodeURIComponent(url)}`
+  );
+  assert.equal(proxyCoverImageUrl('/covers/local.svg'), '/covers/local.svg');
+  assert.equal(resolveStoryIllustration({ title: 'Unlisted Book', sourceType: 'gutenberg' }), '');
 });

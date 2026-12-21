@@ -32,6 +32,7 @@ import {
   type UserProfile,
 } from '../types';
 import { resolveStoryIllustration } from '../utils/storyMedia';
+import BookJacketCover from './BookJacketCover';
 
 interface TeacherAssignmentsProps {
   assignments: Assignment[];
@@ -955,13 +956,13 @@ export function TeacherAssignments({
                 key={asg.id}
                 className="bg-white border border-[#E3E6EC] rounded-xl overflow-hidden flex flex-col"
               >
-                <div className="aspect-video w-full bg-[#F0F2F5] border-b border-[#E3E6EC] overflow-hidden">
-                  <img
-                    src={resolveStoryIllustration(asg)}
-                    alt={`Illustration for ${asg.title}`}
-                    className="w-full h-full object-cover"
-                  />
-                </div>
+                <BookJacketCover
+                  src={resolveStoryIllustration(asg)}
+                  title={asg.title}
+                  author={asg.author}
+                  layout="landscape"
+                  className="!rounded-none !border-x-0 !border-t-0"
+                />
 
                 <div className="p-6 flex flex-col flex-1 space-y-4">
                   <div>

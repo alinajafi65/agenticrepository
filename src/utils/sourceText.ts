@@ -10,6 +10,8 @@ const FRONT_MATTER_HEADING =
   /^\s*(?:table of )?contents\b|^\s*(?:dedication|acknowledg(?:e)?ments?|preface|foreword)\s*[.:—-]?\s*$/i;
 const BOILERPLATE_LINE =
   /^\s*(?:project gutenberg(?:'s)?|produced by\b|transcribed by\b|proofread by\b|release date\b|language:\s|ebook #?\d+\b|illustration[s]?\b)/i;
+const WIKIPEDIA_SUMMARY =
+  /\(\s*summary from wikipedia\s*\)|\b(?:is|was)\s+(?:a|an)\s+(?:novel|collection of (?:\w+|\d+) stories|short[- ]story collection)\b/i;
 
 function isDenseIndexLine(line: string): boolean {
   const labels = line.match(/\b(?:chapter|letter|book|part|volume)\s+(?:\d+|[ivxlcdm]+)\b/gi) ?? [];
@@ -81,6 +83,9 @@ export function sanitizeSourceText(raw: string): string {
 
 export function findUncleanSourceIssues(text: string): string[] {
   const issues: string[] = [];
+  if (WIKIPEDIA_SUMMARY.test(text)) {
+    issues.push('An encyclopedia or Wikipedia summary is not a listening passage.');
+  }
   if (
     /\*\*\*\s*(?:START|END) OF (?:THE |THIS )?PROJECT GUTENBERG/i.test(text) ||
     /\b(?:produced by|transcribed by|proofread by)\b/i.test(text) ||
@@ -109,12 +114,11 @@ export function findUncleanSourceIssues(text: string): string[] {
 
 export function truncateAtSentenceBoundary(text: string, maxLength: number): string {
   const normalized = text.trim();
-  if (normalized.length <= maxLength) return normalized;
-
+  const limit = Math.max(0, maxLength);
   const sentenceEnds = Array.from(normalized.matchAll(/[.!?]["'’”)]*(?=\s|$)/g));
-  const beforeLimit = sentenceEnds.filter((match) => (match.index ?? -1) + match[0].length <= maxLength);
-  const end = beforeLimit.at(-1);
+  const end = sentenceEnds
+    .filter((match) => (match.index ?? -1) + match[0].length <= limit)
+    .at(-1);
   if (end) return normalized.slice(0, (end.index ?? 0) + end[0].length).trim();
-  const wordBoundary = normalized.lastIndexOf(' ', maxLength);
-  return wordBoundary > 0 ? `${normalized.slice(0, wordBoundary).trimEnd()}…` : normalized;
+  return '';
 }

@@ -10,6 +10,13 @@ export interface StoryMediaInput {
   sourceType?: string;
 }
 
+export function proxyCoverImageUrl(url: string): string {
+  const trimmed = url.trim();
+  if (!/^https?:\/\//i.test(trimmed)) return trimmed;
+  const secureUrl = trimmed.replace(/^http:\/\//i, 'https://');
+  return `/api/cover?url=${encodeURIComponent(secureUrl)}`;
+}
+
 function makeSceneSvg(
   topColor: string,
   bottomColor: string,
@@ -75,11 +82,17 @@ export function resolveStoryIllustration(input?: StoryMediaInput | null): string
   if (classicCover) return classicCover.path;
 
   if (input.illustrationUrl && input.illustrationUrl.trim()) {
-    return input.illustrationUrl.trim();
+    return proxyCoverImageUrl(input.illustrationUrl);
   }
 
   if (input.videoId && input.videoId.trim()) {
-    return `https://i.ytimg.com/vi/${input.videoId.trim()}/hqdefault.jpg`;
+    return proxyCoverImageUrl(
+      `https://i.ytimg.com/vi/${input.videoId.trim()}/hqdefault.jpg`
+    );
+  }
+
+  if (input.sourceType === 'gutenberg' || input.sourceType === 'librivox') {
+    return '';
   }
 
   const fingerprint = `${input.id ?? ''} ${input.title ?? ''} ${input.topic ?? ''} ${input.topicMatch ?? ''} ${input.sourceType ?? ''}`.toLowerCase();
