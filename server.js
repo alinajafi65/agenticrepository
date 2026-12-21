@@ -1,95 +1,252 @@
 // server.ts
 import express from "express";
-import dotenv from "dotenv";
-import path from "path";
-import { createHash } from "crypto";
-import { fileURLToPath } from "url";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { createServer as createViteServer } from "vite";
 import { GoogleGenAI } from "@google/genai";
-dotenv.config();
 var __filename = fileURLToPath(import.meta.url);
 var __dirname = path.dirname(__filename);
+var envPath = path.resolve(__dirname, ".env");
+if (fs.existsSync(envPath)) {
+  const lines = fs.readFileSync(envPath, "utf-8").split(/\r?\n/);
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#")) continue;
+    const eqIdx = trimmed.indexOf("=");
+    if (eqIdx > 0) {
+      const key = trimmed.slice(0, eqIdx).trim();
+      const val = trimmed.slice(eqIdx + 1).trim().replace(/^['"]|['"]$/g, "");
+      if (!process.env[key]) {
+        process.env[key] = val;
+      }
+    }
+  }
+}
+var PORT = Number(process.env.PORT) || 3e3;
+var DATA_DIR = path.resolve(__dirname, "data");
+var STATE_FILE = path.join(DATA_DIR, "studio-state.json");
+var TEXT_MODEL = "gemini-helium";
+var TTS_MODEL = "gemini-3.8-flash-lite-tts";
 var ai = new GoogleGenAI({
   apiKey: process.env.GEMINI_API_KEY,
-  httpOptions: { headers: { "User-Agent": "aistudio-build" } }
+  httpOptions: {
+    headers: { "User-Agent": "aistudio-build" }
+  }
 });
 var audioAi = new GoogleGenAI({
   apiKey: process.env.GEMINI_API_KEY,
   apiVersion: "v1beta",
-  httpOptions: { headers: { "User-Agent": "aistudio-build" } }
+  httpOptions: {
+    headers: { "User-Agent": "aistudio-build" }
+  }
 });
-var MODEL_NAME = "gemini-helium";
-var TTS_MODEL_NAME = "gemini-3.8-flash-lite-tts";
-var ALLOWED_VOICES = /* @__PURE__ */ new Set(["Aoede", "Kore", "Puck", "Zephyr", "Charon", "Fenrir"]);
-var ttsCache = /* @__PURE__ */ new Map();
-var MAX_TTS_CACHE_ITEMS = 40;
-function extractJson(rawText, fallbackMsg) {
-  const cleaned = (rawText ?? "").trim();
-  if (!cleaned) {
-    throw new Error(fallbackMsg);
-  }
-  const withoutFences = cleaned.replace(/^```json\s*/i, "").replace(/^```\s*/i, "").replace(/\s*```$/i, "").trim();
-  return JSON.parse(withoutFences);
+function hasGeminiApiKey() {
+  return Boolean((process.env.GEMINI_API_KEY || "").trim());
 }
-function formatGeminiError(error) {
-  const raw = error instanceof Error ? error.message : String(error);
-  if (raw.includes("API_KEY_INVALID") || raw.includes("API key not valid") || raw.includes("GEMINI_API_KEY")) {
-    return {
-      status: 400,
-      message: "Please check your GEMINI_API_KEY in Settings > Secrets and retry."
-    };
+var MAX_CATALOG_PAGES = 30;
+var ARCHIVE_PAGE_SIZE = 10;
+var ALLOWED_VOICES = /* @__PURE__ */ new Set([
+  "Aoede",
+  "Kore",
+  "Puck",
+  "Zephyr",
+  "Charon",
+  "Fenrir",
+  "Leda",
+  "Orus",
+  "Schedar"
+]);
+var TED_CATALOG = [
+  {
+    id: "ted_growth_mindset",
+    title: "The Power of Believing That You Can Improve",
+    author: "Carol Dweck",
+    description: "Clear, engaging talk introducing growth mindset and the phrase \u201Cnot yet\u201D in learning.",
+    url: "https://www.ted.com/talks/carol_dweck_the_power_of_believing_that_you_can_improve",
+    externalUrl: "https://www.ted.com/talks/carol_dweck_the_power_of_believing_that_you_can_improve",
+    embedUrl: "https://embed.ted.com/talks/carol_dweck_the_power_of_believing_that_you_can_improve",
+    sourceLabel: "TED Talk",
+    sourceType: "ted",
+    durationMinutes: 10,
+    cefrLevel: "B1",
+    topicMatch: "Education & Growth Mindset",
+    excerptText: 'In a high school in Chicago, students who did not pass a course received the grade "Not Yet" instead of failing. That single phrase reframed setbacks as part of a learning curve, encouraging learners to keep trying, ask for feedback, and believe their abilities grow with effort.'
+  },
+  {
+    id: "ted_procrastinator",
+    title: "Inside the Mind of a Master Procrastinator",
+    author: "Tim Urban",
+    description: "Humorous storytelling illustrating short-term distraction versus long-term goals.",
+    url: "https://www.ted.com/talks/tim_urban_inside_the_mind_of_a_master_procrastinator",
+    externalUrl: "https://www.ted.com/talks/tim_urban_inside_the_mind_of_a_master_procrastinator",
+    embedUrl: "https://embed.ted.com/talks/tim_urban_inside_the_mind_of_a_master_procrastinator",
+    sourceLabel: "TED Talk",
+    sourceType: "ted",
+    durationMinutes: 14,
+    cefrLevel: "B2",
+    topicMatch: "Psychology & Habits",
+    excerptText: "We all have a rational decision-maker in our brain, but procrastinators also share the wheel with an instant-gratification monkey. Only when the deadline approaches does the panic monster wake up and steer everyone back toward the work that truly matters."
+  },
+  {
+    id: "ted_sleep",
+    title: "Sleep Is Your Superpower",
+    author: "Matt Walker",
+    description: "Accessible science presentation explaining how sleep strengthens memory and focus.",
+    url: "https://www.ted.com/talks/matt_walker_sleep_is_your_superpower",
+    externalUrl: "https://www.ted.com/talks/matt_walker_sleep_is_your_superpower",
+    embedUrl: "https://embed.ted.com/talks/matt_walker_sleep_is_your_superpower",
+    sourceLabel: "TED Talk",
+    sourceType: "ted",
+    durationMinutes: 19,
+    cefrLevel: "B2",
+    topicMatch: "Health & Neuroscience",
+    excerptText: "A full night of sleep does far more than restore physical energy. Before you study, sleep prepares the brain to absorb new information; after you study, it saves and connects those memories so you can recall them accurately the next day."
+  },
+  {
+    id: "teded_bilingual",
+    title: "The Benefits of a Bilingual Brain",
+    author: "Mia Nacamulli \xB7 TED-Ed",
+    description: "Animated TED-Ed lesson explaining how learning multiple languages shapes the brain.",
+    url: "https://www.youtube.com/watch?v=MMmOLN5zBLY",
+    externalUrl: "https://www.youtube.com/watch?v=MMmOLN5zBLY",
+    embedUrl: "https://www.youtube-nocookie.com/embed/MMmOLN5zBLY?rel=0&modestbranding=1",
+    sourceLabel: "TED-Ed",
+    sourceType: "youtube",
+    durationMinutes: 5,
+    cefrLevel: "B1",
+    topicMatch: "Language Learning & Science",
+    excerptText: "Knowing two or more languages gives the brain a constant workout. As bilingual speakers switch between vocabulary and grammar systems, they strengthen attention, problem-solving flexibility, and long-term cognitive resilience across every stage of life."
+  },
+  {
+    id: "teded_ocean_currents",
+    title: "How Do Ocean Currents Work?",
+    author: "Jennifer Verduin \xB7 TED-Ed",
+    description: "Crisp scientific explanation of wind, temperature, and salinity moving Earth\u2019s oceans.",
+    url: "https://www.youtube.com/watch?v=p4pWafuvdrY",
+    externalUrl: "https://www.youtube.com/watch?v=p4pWafuvdrY",
+    embedUrl: "https://www.youtube-nocookie.com/embed/p4pWafuvdrY?rel=0&modestbranding=1",
+    sourceLabel: "TED-Ed",
+    sourceType: "youtube",
+    durationMinutes: 5,
+    cefrLevel: "B2",
+    topicMatch: "Ocean Exploration",
+    excerptText: "Massive rivers of water circulate continuously across the globe, driven by surface winds, Earth\u2019s rotation, and differences in temperature and saltiness. These ocean currents regulate coastal climates and carry nutrients vital to marine ecosystems."
+  },
+  {
+    id: "ted_listen_better",
+    title: "5 Ways to Listen Better",
+    author: "Julian Treasure",
+    description: "Practical communication talk exploring conscious listening habits and soundscapes.",
+    url: "https://www.ted.com/talks/julian_treasure_5_ways_to_listen_better",
+    externalUrl: "https://www.ted.com/talks/julian_treasure_5_ways_to_listen_better",
+    embedUrl: "https://embed.ted.com/talks/julian_treasure_5_ways_to_listen_better",
+    sourceLabel: "TED Talk",
+    sourceType: "ted",
+    durationMinutes: 8,
+    cefrLevel: "C1",
+    topicMatch: "Communication & Listening",
+    excerptText: "Although we spend roughly sixty percent of our communication time listening, we retain only a fraction of what we hear. Practicing short periods of silence, savoring everyday sounds, and summarizing with care helps restore attentive listening."
+  },
+  {
+    id: "ted_speak_listen",
+    title: "How to Speak So That People Want to Listen",
+    author: "Julian Treasure",
+    description: "Clear breakdown of vocal variety, register, pacing, and honest communication.",
+    url: "https://www.ted.com/talks/julian_treasure_how_to_speak_so_that_people_want_to_listen",
+    externalUrl: "https://www.ted.com/talks/julian_treasure_how_to_speak_so_that_people_want_to_listen",
+    embedUrl: "https://embed.ted.com/talks/julian_treasure_how_to_speak_so_that_people_want_to_listen",
+    sourceLabel: "TED Talk",
+    sourceType: "ted",
+    durationMinutes: 10,
+    cefrLevel: "C1",
+    topicMatch: "Public Speaking & Prosody",
+    excerptText: "Effective speakers combine honest intention with thoughtful vocal tools: register, timbre, prosody, pace, silence, and pitch. Even small adjustments in rhythm and clarity help listeners stay engaged and understand complex ideas effortlessly."
+  },
+  {
+    id: "teded_stress",
+    title: "How Stress Affects Your Brain",
+    author: "Madhumita Murgia \xB7 TED-Ed",
+    description: "Concise academic explainer on chronic stress, cortisol, and neuroplasticity.",
+    url: "https://www.youtube.com/watch?v=WuyPuH9ojCE",
+    externalUrl: "https://www.youtube.com/watch?v=WuyPuH9ojCE",
+    embedUrl: "https://www.youtube-nocookie.com/embed/WuyPuH9ojCE?rel=0&modestbranding=1",
+    sourceLabel: "TED-Ed",
+    sourceType: "youtube",
+    durationMinutes: 4,
+    cefrLevel: "C1",
+    topicMatch: "Health & Academic Skills",
+    excerptText: "Short bursts of stress can sharpen focus right before an exam or race, but chronic stress gradually reshapes neural pathways in the brain. Fortunately, regular exercise, mindful breathing, and rest help restore healthy balance and learning capacity."
   }
-  if (raw.includes("PERMISSION_DENIED") || raw.includes("403")) {
-    return {
-      status: 403,
-      message: "Gemini API access was denied. Please verify your API key in Settings > Secrets."
-    };
+];
+function ensureDataDir() {
+  if (!fs.existsSync(DATA_DIR)) {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
   }
-  if (raw.includes("RESOURCE_EXHAUSTED") || raw.includes("429")) {
-    return {
-      status: 429,
-      message: "Gemini API quota reached. Please wait briefly or check your quota in Settings > Secrets."
-    };
+}
+function readStudioState() {
+  try {
+    ensureDataDir();
+    if (!fs.existsSync(STATE_FILE)) return {};
+    const raw = fs.readFileSync(STATE_FILE, "utf-8");
+    return JSON.parse(raw);
+  } catch {
+    return {};
   }
-  return {
-    status: 500,
-    message: raw || "An unexpected error occurred while contacting Gemini."
-  };
+}
+function writeStudioState(payload) {
+  ensureDataDir();
+  fs.writeFileSync(STATE_FILE, JSON.stringify(payload, null, 2), "utf-8");
+}
+function clampPage(raw) {
+  const n = Math.floor(Number(raw) || 1);
+  return Math.max(1, Math.min(MAX_CATALOG_PAGES, n));
 }
 function stripHtml(input) {
   return input.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
 }
 function extractArchiveAudioUrl(book) {
-  if (book.url_rss && book.url_rss.startsWith("http")) {
-    return book.url_rss;
+  if (book.url_rss && book.url_rss.startsWith("https://")) return book.url_rss;
+  if (book.url_rss && book.url_rss.startsWith("http://")) {
+    return book.url_rss.replace(/^http:\/\//i, "https://");
   }
   if (book.url_iarchive && book.url_iarchive.startsWith("http")) {
-    return book.url_iarchive;
+    return book.url_iarchive.replace(/^http:\/\//i, "https://");
   }
   return "";
+}
+async function fetchWithTimeout(url, options = {}, timeoutMs = 7500) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, {
+      ...options,
+      signal: controller.signal
+    });
+  } finally {
+    clearTimeout(timer);
+  }
 }
 async function resolveFirstMp3FromRss(rssUrl) {
   if (!rssUrl.includes("librivox.org/rss/")) return "";
   try {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 3500);
-    const resp = await fetch(rssUrl, { signal: controller.signal });
-    clearTimeout(timeout);
+    const safeUrl = rssUrl.replace(/^http:\/\//i, "https://");
+    const resp = await fetchWithTimeout(safeUrl, {}, 3500);
     if (!resp.ok) return "";
     const xml = await resp.text();
     const match = xml.match(/<enclosure[^>]+url="([^"]+\.mp3)"/i);
-    return match?.[1] ?? "";
+    return match?.[1] ? match[1].replace(/^http:\/\//i, "https://") : "";
   } catch {
     return "";
   }
 }
 function cleanGutenbergExcerpt(rawText) {
   let text = rawText.replace(/\r\n/g, "\n");
-  const startMatch = text.match(/\*\*\*\s*START OF (?:THE|THIS) PROJECT GUTENBERG EBOOK[^\n]*\*\*\*/i);
+  const startMatch = text.match(/\*\*\*\s*START OF (?:THE|THIS) PROJECT GUTENBERG[^\n]*\*\*\*/i);
   if (startMatch && startMatch.index !== void 0) {
     text = text.slice(startMatch.index + startMatch[0].length);
   }
-  const endMatch = text.match(/\*\*\*\s*END OF (?:THE|THIS) PROJECT GUTENBERG EBOOK/i);
+  const endMatch = text.match(/\*\*\*\s*END OF (?:THE|THIS) PROJECT GUTENBERG/i);
   if (endMatch && endMatch.index !== void 0) {
     text = text.slice(0, endMatch.index);
   }
@@ -98,44 +255,172 @@ function cleanGutenbergExcerpt(rawText) {
   );
   const selected = paragraphs.slice(0, 2).join(" ").trim();
   const words = selected.split(/\s+/);
-  return words.length > 120 ? `${words.slice(0, 120).join(" ")}\u2026` : selected;
+  return words.length > 130 ? `${words.slice(0, 130).join(" ")}\u2026` : selected;
 }
 function isAllowedGutenbergHost(rawUrl) {
   try {
     const parsed = new URL(rawUrl);
-    if (parsed.protocol !== "https:") return false;
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return false;
     return parsed.hostname === "www.gutenberg.org" || parsed.hostname === "gutenberg.org";
   } catch {
     return false;
   }
 }
+function parseServerVideoUrl(rawUrl) {
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
+    const host = parsed.hostname.replace(/^www\./, "").toLowerCase();
+    if (host === "youtube.com" || host === "m.youtube.com" || host === "youtu.be" || host === "youtube-nocookie.com") {
+      let videoId = "";
+      if (host === "youtu.be") {
+        videoId = parsed.pathname.split("/").filter(Boolean)[0] ?? "";
+      } else if (parsed.pathname.startsWith("/embed/") || parsed.pathname.startsWith("/shorts/")) {
+        videoId = parsed.pathname.split("/")[2] ?? "";
+      } else {
+        videoId = parsed.searchParams.get("v") ?? "";
+      }
+      if (!videoId || !/^[a-zA-Z0-9_-]{6,20}$/.test(videoId)) return null;
+      const canonical = `https://www.youtube.com/watch?v=${videoId}`;
+      return {
+        provider: "youtube",
+        canonicalUrl: canonical,
+        embedUrl: `https://www.youtube-nocookie.com/embed/${videoId}?rel=0&modestbranding=1`,
+        externalUrl: canonical
+      };
+    }
+    if (host === "ted.com" || host === "embed.ted.com") {
+      const talkMatch = parsed.pathname.replace(/\/+$/, "").match(/^\/talks\/([^/?#]+)/);
+      if (!talkMatch) return null;
+      const slug = talkMatch[1];
+      const canonical = `https://www.ted.com/talks/${slug}`;
+      return {
+        provider: "ted",
+        canonicalUrl: canonical,
+        embedUrl: `https://embed.ted.com/talks/${slug}`,
+        externalUrl: canonical
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+async function callGeminiJson(prompt, systemInstruction) {
+  if (!hasGeminiApiKey()) {
+    return {
+      ok: false,
+      status: 503,
+      error: "Gemini API key is not configured on the server."
+    };
+  }
+  try {
+    const interaction = await ai.interactions.create({
+      model: TEXT_MODEL,
+      input: prompt,
+      ...systemInstruction ? { system_instruction: systemInstruction } : {},
+      response_format: {
+        type: "text",
+        mime_type: "application/json"
+      },
+      store: false
+    });
+    const rawText = interaction.output_text ?? "";
+    const cleaned = rawText.replace(/^```json\s*/i, "").replace(/^```\s*/i, "").replace(/\s*```$/i, "").trim();
+    if (!cleaned) {
+      return {
+        ok: false,
+        status: 502,
+        error: "Gemini returned an empty response."
+      };
+    }
+    return { ok: true, data: JSON.parse(cleaned) };
+  } catch (err) {
+    const status = typeof err?.status === "number" && err.status >= 400 && err.status < 600 ? err.status : 502;
+    const message = err instanceof Error && err.message ? err.message : "Gemini API request failed.";
+    return { ok: false, status, error: message };
+  }
+}
+function pcmBase64ToWavBase64(pcmBase64, sampleRate = 24e3) {
+  const pcmBuffer = Buffer.from(pcmBase64, "base64");
+  const numChannels = 1;
+  const bitsPerSample = 16;
+  const byteRate = sampleRate * numChannels * bitsPerSample / 8;
+  const blockAlign = numChannels * bitsPerSample / 8;
+  const dataSize = pcmBuffer.length;
+  const header = Buffer.alloc(44);
+  header.write("RIFF", 0);
+  header.writeUInt32LE(36 + dataSize, 4);
+  header.write("WAVE", 8);
+  header.write("fmt ", 12);
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(numChannels, 22);
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(byteRate, 28);
+  header.writeUInt16LE(blockAlign, 32);
+  header.writeUInt16LE(bitsPerSample, 34);
+  header.write("data", 36);
+  header.writeUInt32LE(dataSize, 40);
+  return Buffer.concat([header, pcmBuffer]).toString("base64");
+}
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: "1mb" }));
+  app.use(express.json({ limit: "6mb" }));
+  app.use("/api", (_req, res, next) => {
+    res.setHeader("Access-Control-Allow-Origin", "*");
+    res.setHeader("Access-Control-Allow-Methods", "GET,POST,OPTIONS");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+    if (_req.method === "OPTIONS") {
+      res.sendStatus(204);
+      return;
+    }
+    next();
+  });
+  app.get("/api/health", (_req, res) => {
+    res.json({
+      ok: true,
+      hasGeminiKey: hasGeminiApiKey(),
+      timestamp: (/* @__PURE__ */ new Date()).toISOString()
+    });
+  });
+  app.get("/api/studio-state", (_req, res) => {
+    res.json(readStudioState());
+  });
+  app.post("/api/studio-state", (req, res) => {
+    try {
+      const incoming = req.body ?? {};
+      const current = readStudioState();
+      const merged = { ...current, ...incoming, updatedAt: (/* @__PURE__ */ new Date()).toISOString() };
+      writeStudioState(merged);
+      res.json({ ok: true, state: merged });
+    } catch (err) {
+      res.status(500).json({
+        ok: false,
+        error: err instanceof Error ? err.message : "Failed to save studio state"
+      });
+    }
+  });
   app.get("/api/librivox/search", async (req, res) => {
     const topic = String(req.query.topic ?? "").trim() || "adventure";
-    const cleanQuery = encodeURIComponent(topic.split(/\s+/)[0] || "adventure");
-    const url = `https://librivox.org/api/feed/audiobooks?title=^${cleanQuery}&format=json&limit=10`;
-    const altUrl = `https://librivox.org/api/feed/audiobooks?genre=${cleanQuery}&format=json&limit=10`;
+    const page = clampPage(req.query.page);
+    const offset = (page - 1) * ARCHIVE_PAGE_SIZE;
+    const firstWord = encodeURIComponent(topic.split(/\s+/)[0] || "adventure");
+    const titleUrl = `https://librivox.org/api/feed/audiobooks?title=^${firstWord}&format=json&limit=${ARCHIVE_PAGE_SIZE}&offset=${offset}`;
+    const genreUrl = `https://librivox.org/api/feed/audiobooks?genre=${firstWord}&format=json&limit=${ARCHIVE_PAGE_SIZE}&offset=${offset}`;
+    const broadUrl = `https://librivox.org/api/feed/audiobooks?format=json&limit=${ARCHIVE_PAGE_SIZE}&offset=${offset}`;
     try {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 5e3);
-      let response = await fetch(url, { signal: controller.signal });
-      clearTimeout(timeout);
       let books = [];
-      if (response.ok) {
-        const data = await response.json();
-        books = Array.isArray(data?.books) ? data.books : [];
-      }
-      if (books.length < 6) {
-        const controller2 = new AbortController();
-        const timeout2 = setTimeout(() => controller2.abort(), 5e3);
-        response = await fetch(altUrl, { signal: controller2.signal });
-        clearTimeout(timeout2);
-        if (response.ok) {
-          const data = await response.json();
-          const extra = Array.isArray(data?.books) ? data.books : [];
-          books = [...books, ...extra];
+      for (const candidateUrl of [titleUrl, genreUrl, broadUrl]) {
+        if (books.length >= 6) break;
+        try {
+          const response = await fetchWithTimeout(candidateUrl, {}, 5e3);
+          if (response.ok) {
+            const data = await response.json();
+            const batch = Array.isArray(data?.books) ? data.books : [];
+            books = [...books, ...batch];
+          }
+        } catch {
         }
       }
       const unique = /* @__PURE__ */ new Map();
@@ -145,7 +430,7 @@ async function startServer() {
           unique.set(key, b);
         }
       }
-      const topBooks = Array.from(unique.values()).slice(0, 10);
+      const topBooks = Array.from(unique.values()).slice(0, ARCHIVE_PAGE_SIZE);
       const items = await Promise.all(
         topBooks.map(async (book) => {
           const author = (book.authors ?? []).map((a) => `${a.first_name ?? ""} ${a.last_name ?? ""}`.trim()).filter(Boolean).join(", ") || "LibriVox Narrator";
@@ -164,30 +449,51 @@ async function startServer() {
           };
         })
       );
-      res.json({ books: items, source: items.length > 0 ? "librivox_live" : "empty" });
+      res.json({
+        books: items,
+        source: items.length > 0 ? "librivox_live" : "empty",
+        page,
+        totalPages: MAX_CATALOG_PAGES,
+        hasNext: items.length === ARCHIVE_PAGE_SIZE && page < MAX_CATALOG_PAGES
+      });
     } catch {
-      res.json({ books: [], source: "unreachable" });
+      res.json({
+        books: [],
+        source: "unreachable",
+        page,
+        totalPages: MAX_CATALOG_PAGES,
+        hasNext: false
+      });
     }
   });
   app.get("/api/gutenberg/search", async (req, res) => {
-    const topic = String(req.query.topic ?? "").trim() || "short stories";
-    const encoded = encodeURIComponent(topic);
-    const url = `https://gutendex.com/books/?search=${encoded}&languages=en`;
+    const topic = String(req.query.topic ?? "").trim();
+    const page = clampPage(req.query.page);
+    const params = new URLSearchParams({
+      languages: "en",
+      page: String(page)
+    });
+    if (topic) params.set("search", topic);
+    const url = `https://gutendex.com/books/?${params.toString()}`;
     try {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 7e3);
-      const response = await fetch(url, { signal: controller.signal });
-      clearTimeout(timeout);
+      const response = await fetchWithTimeout(url, {}, 7e3);
       if (!response.ok) {
-        res.json({ books: [], source: "unreachable" });
+        res.json({
+          books: [],
+          source: "unreachable",
+          page,
+          totalPages: MAX_CATALOG_PAGES,
+          hasNext: false
+        });
         return;
       }
       const data = await response.json();
-      const raw = Array.isArray(data.results) ? data.results.slice(0, 10) : [];
+      const raw = Array.isArray(data.results) ? data.results.slice(0, ARCHIVE_PAGE_SIZE) : [];
       const items = raw.map((book) => {
         const rawAuthor = book.authors?.[0]?.name ?? "Public Domain Author";
         const formattedAuthor = rawAuthor.includes(",") ? rawAuthor.split(",").map((s) => s.trim()).reverse().join(" ") : rawAuthor;
         const plainTextUrl = book.formats?.["text/plain; charset=utf-8"] || book.formats?.["text/plain; charset=us-ascii"] || book.formats?.["text/plain"] || "";
+        const safeTextUrl = plainTextUrl.replace(/^http:\/\//i, "https://");
         const subjectSummary = (book.subjects ?? []).slice(0, 3).join(" \xB7 ");
         return {
           id: `pg_${book.id}`,
@@ -195,427 +501,462 @@ async function startServer() {
           author: formattedAuthor,
           description: book.summaries?.[0]?.slice(0, 260) || (subjectSummary ? `Project Gutenberg classic covering: ${subjectSummary}.` : "Public-domain English text from Project Gutenberg ready for read-aloud and close reading."),
           audioUrl: "",
-          textUrl: plainTextUrl || `https://www.gutenberg.org/ebooks/${book.id}`,
+          textUrl: safeTextUrl || `https://www.gutenberg.org/ebooks/${book.id}`,
           totalSeconds: 900,
           sourceLabel: "Project Gutenberg",
           sourceType: "gutenberg",
           fromLiveApi: true
         };
       });
-      res.json({ books: items, source: items.length > 0 ? "gutenberg_live" : "empty" });
+      const countPages = typeof data.count === "number" && data.count > 0 ? Math.min(MAX_CATALOG_PAGES, Math.max(1, Math.ceil(data.count / 32))) : MAX_CATALOG_PAGES;
+      res.json({
+        books: items,
+        source: items.length > 0 ? "gutenberg_live" : "empty",
+        page,
+        totalPages: countPages,
+        hasNext: Boolean(data.next) && page < MAX_CATALOG_PAGES
+      });
     } catch {
-      res.json({ books: [], source: "unreachable" });
+      res.json({
+        books: [],
+        source: "unreachable",
+        page,
+        totalPages: MAX_CATALOG_PAGES,
+        hasNext: false
+      });
     }
   });
   app.post("/api/gutenberg/excerpt", async (req, res) => {
-    const { textUrl } = req.body;
+    const textUrl = String(req.body?.textUrl ?? "").trim();
     if (!textUrl || !isAllowedGutenbergHost(textUrl)) {
-      res.status(400).json({ error: "Only HTTPS Project Gutenberg URLs are supported." });
+      res.status(400).json({ error: "Only Project Gutenberg URLs are supported.", excerpt: null });
       return;
     }
     try {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 7e3);
-      const resp = await fetch(textUrl, {
-        signal: controller.signal,
-        headers: { Range: "bytes=0-32000" }
-      });
-      clearTimeout(timeout);
+      const resp = await fetchWithTimeout(
+        textUrl.replace(/^http:\/\//i, "https://"),
+        { headers: { Range: "bytes=0-32000", "User-Agent": "TESOL-Listening-Studio/1.0" } },
+        7e3
+      );
       if (!resp.ok) {
-        res.status(502).json({ error: "Could not retrieve the plain-text excerpt from Project Gutenberg." });
+        res.status(502).json({ error: "Could not retrieve plain-text excerpt.", excerpt: null });
         return;
       }
       const chunk = (await resp.text()).slice(0, 32e3);
       const excerpt = cleanGutenbergExcerpt(chunk);
       if (!excerpt) {
-        res.status(422).json({ error: "No readable opening paragraph found for this book." });
+        res.status(422).json({ error: "No readable opening paragraph found.", excerpt: null });
         return;
       }
       res.json({ excerpt });
     } catch {
-      res.status(502).json({ error: "Timed out contacting Project Gutenberg." });
+      res.status(502).json({ error: "Timed out contacting Project Gutenberg.", excerpt: null });
     }
   });
-  app.post("/api/gemini/suggest-materials", async (req, res) => {
+  app.get("/api/archive/catalog", async (req, res) => {
+    const page = clampPage(req.query.page);
+    const query = String(req.query.q ?? req.query.topic ?? "").trim();
+    const limitPerSource = 6;
+    const offset = (page - 1) * limitPerSource;
+    const gutenUrl = query ? `https://gutendex.com/books?languages=en&search=${encodeURIComponent(query)}&page=${page}` : `https://gutendex.com/books?languages=en&page=${page}`;
+    const libriUrl = query ? `https://librivox.org/api/feed/audiobooks?format=json&extended=1&title=${encodeURIComponent(
+      "^" + query
+    )}&offset=${offset}&limit=4` : `https://librivox.org/api/feed/audiobooks?format=json&extended=1&offset=${offset}&limit=4`;
+    const fetchJsonSafe = async (url) => {
+      try {
+        const r = await fetchWithTimeout(
+          url,
+          { headers: { "User-Agent": "TESOL-Listening-Studio/1.0" } },
+          7500
+        );
+        if (!r.ok) return null;
+        return await r.json();
+      } catch {
+        return null;
+      }
+    };
+    const [gutenData, libriData] = await Promise.all([
+      fetchJsonSafe(gutenUrl),
+      fetchJsonSafe(libriUrl)
+    ]);
+    const gutenberg = Array.isArray(gutenData?.results) ? gutenData.results.slice(0, limitPerSource) : [];
+    const librivox = Array.isArray(libriData?.books) ? libriData.books.slice(0, 4) : [];
+    res.json({
+      page,
+      totalPages: MAX_CATALOG_PAGES,
+      totalGutenberg: typeof gutenData?.count === "number" ? gutenData.count : 75e3,
+      hasNextPage: Boolean(gutenData?.next) || librivox.length > 0,
+      gutenberg,
+      librivox
+    });
+  });
+  app.post("/api/archive/passage-text", async (req, res) => {
+    const textUrl = String(req.body?.textUrl ?? "").trim();
+    if (!textUrl || !/^https?:\/\//i.test(textUrl)) {
+      res.status(400).json({ excerpt: null });
+      return;
+    }
     try {
-      if (!process.env.GEMINI_API_KEY) {
-        res.status(400).json({
-          error: "GEMINI_API_KEY is not configured. Please check Settings > Secrets."
+      const r = await fetchWithTimeout(
+        textUrl,
+        { headers: { "User-Agent": "TESOL-Listening-Studio/1.0" } },
+        7e3
+      );
+      if (!r.ok) {
+        res.json({ excerpt: null });
+        return;
+      }
+      const raw = await r.text();
+      const excerpt = cleanGutenbergExcerpt(raw.slice(0, 32e3));
+      res.json({ excerpt: excerpt || null });
+    } catch {
+      res.json({ excerpt: null });
+    }
+  });
+  app.get("/api/ted/search", (req, res) => {
+    const topic = String(req.query.topic ?? "").trim().toLowerCase();
+    const cefr = String(req.query.cefr ?? "").trim().toUpperCase();
+    const page = clampPage(req.query.page);
+    const matches = TED_CATALOG.filter((talk) => {
+      if (cefr && cefr !== "ALL" && talk.cefrLevel !== cefr) {
+        if (!topic) return false;
+      }
+      if (!topic) return true;
+      const hay = `${talk.title} ${talk.author} ${talk.topicMatch} ${talk.description}`.toLowerCase();
+      return hay.includes(topic);
+    });
+    const talks = page === 1 ? matches : [];
+    res.json({
+      talks,
+      source: "ted_catalog",
+      page,
+      totalPages: Math.max(1, Math.min(MAX_CATALOG_PAGES, Math.ceil(matches.length / 8)))
+    });
+  });
+  app.post("/api/ted/oembed", async (req, res) => {
+    const url = String(req.body?.url ?? "").trim();
+    if (!url) {
+      res.status(400).json({ error: "A valid TED or YouTube URL is required." });
+      return;
+    }
+    const parsed = parseServerVideoUrl(url);
+    if (!parsed) {
+      res.status(400).json({ error: "Only valid TED (ted.com/talks/...) or YouTube URLs are supported." });
+      return;
+    }
+    const oembedEndpoint = parsed.provider === "youtube" ? `https://www.youtube.com/oembed?url=${encodeURIComponent(parsed.canonicalUrl)}&format=json` : `https://www.ted.com/services/v1/oembed.json?url=${encodeURIComponent(parsed.canonicalUrl)}`;
+    try {
+      const resp = await fetchWithTimeout(oembedEndpoint, {}, 5e3);
+      if (!resp.ok) {
+        res.json({
+          provider: parsed.provider,
+          embedUrl: parsed.embedUrl,
+          externalUrl: parsed.externalUrl
         });
         return;
       }
-      const { cefrLevel, topic, mode, candidates = [] } = req.body;
-      const durationGuide = mode === "intensive" ? "short focused excerpts (2 to 4 minutes)" : "full chapters or longer narrative arcs (12 to 25 minutes)";
-      const prompt = `You are a senior TESOL curriculum specialist designing ${mode} listening materials for CEFR ${cefrLevel} learners on the topic "${topic}".
+      const data = await resp.json();
+      res.json({
+        title: data.title,
+        author: data.author_name,
+        thumbnailUrl: data.thumbnail_url,
+        provider: parsed.provider,
+        embedUrl: parsed.embedUrl,
+        externalUrl: parsed.externalUrl
+      });
+    } catch {
+      res.json({
+        provider: parsed.provider,
+        embedUrl: parsed.embedUrl,
+        externalUrl: parsed.externalUrl
+      });
+    }
+  });
+  app.post("/api/gemini/suggest-materials", async (req, res) => {
+    const { cefrLevel = "B1", topic = "General", mode = "intensive", candidates = [] } = req.body ?? {};
+    const durationGuide = mode === "intensive" ? "short focused excerpts (2 to 4 minutes)" : "full chapters or longer narrative arcs (12 to 25 minutes)";
+    const prompt = `You are a senior TESOL curriculum specialist designing ${mode} listening materials for CEFR ${cefrLevel} learners on the topic "${topic}".
 Target length: ${durationGuide}.
-Live public-domain candidate metadata from LibriVox and Project Gutenberg (use these when suitable, keeping valid audioUrl and sourceLabel verbatim; if fewer than 3 strong matches exist, propose classic public-domain works from LibriVox or Project Gutenberg with empty audioUrl so the teacher can attach a URL or use built-in read-aloud):
-${JSON.stringify(candidates.slice(0, 8))}
+Candidate metadata: ${JSON.stringify(Array.isArray(candidates) ? candidates.slice(0, 8) : [])}
 
-Return exactly 3 distinct, CEFR-${cefrLevel}-appropriate options. Each option must include a natural, well-written 70\u2013110 word public-domain-style excerptText that matches ${cefrLevel} vocabulary and syntax so it can power cloze exercises, transcripts, and playback.`;
-      const interaction = await ai.interactions.create({
-        model: MODEL_NAME,
-        input: prompt,
-        system_instruction: "You are an expert TESOL listening coach. Return strictly valid JSON matching the schema.",
-        store: false,
-        response_format: {
-          type: "text",
-          mime_type: "application/json",
-          schema: {
-            type: "object",
-            properties: {
-              options: {
-                type: "array",
-                items: {
-                  type: "object",
-                  properties: {
-                    title: { type: "string" },
-                    author: { type: "string" },
-                    cefrLevel: { type: "string", enum: ["A1", "A2", "B1", "B2", "C1", "C2"] },
-                    mode: { type: "string", enum: ["intensive", "extensive"] },
-                    durationMinutes: { type: "number" },
-                    audioUrl: { type: "string" },
-                    sourceLabel: { type: "string" },
-                    description: { type: "string" },
-                    excerptText: { type: "string" },
-                    topicMatch: { type: "string" }
-                  },
-                  required: [
-                    "title",
-                    "author",
-                    "cefrLevel",
-                    "mode",
-                    "durationMinutes",
-                    "audioUrl",
-                    "sourceLabel",
-                    "description",
-                    "excerptText",
-                    "topicMatch"
-                  ]
-                }
-              }
-            },
-            required: ["options"]
-          }
-        }
-      });
-      const parsed = extractJson(
-        interaction.output_text,
-        "Gemini returned an empty material suggestion."
-      );
-      const options = (parsed.options ?? []).slice(0, 3).map((opt, idx) => {
-        const label = String(opt.sourceLabel ?? "");
-        const sourceType = label.toLowerCase().includes("gutenberg") ? "gutenberg" : "librivox";
-        return {
-          ...opt,
-          sourceType,
-          id: `opt_${Date.now()}_${idx}`
-        };
-      });
-      res.json({ options });
-    } catch (error) {
-      const { status, message } = formatGeminiError(error);
-      res.status(status).json({ error: message });
+Return ONLY valid JSON with 3 distinct CEFR-${cefrLevel}-appropriate options (each with a 70-110 word excerptText):
+{
+  "options": [
+    {
+      "title": "string",
+      "author": "string",
+      "cefrLevel": "${cefrLevel}",
+      "mode": "${mode}",
+      "durationMinutes": 3,
+      "audioUrl": "",
+      "sourceLabel": "LibriVox Public Domain",
+      "description": "string",
+      "excerptText": "string",
+      "topicMatch": "${topic}"
     }
-  });
-  app.post("/api/gemini/pre-listening", async (req, res) => {
-    try {
-      if (!process.env.GEMINI_API_KEY) {
-        res.status(400).json({ error: "GEMINI_API_KEY is not configured in Settings > Secrets." });
-        return;
-      }
-      const { title, author, cefrLevel, topic, mode, excerptText, teacherIdeas, currentPlan } = req.body;
-      const ideasSection = teacherIdeas?.trim() ? `
-Teacher's own ideas and instructions (IMPORTANT \u2014 actively weave ALL of these into the strategy, warm-up prompt, and vocabulary):
-"${teacherIdeas.trim()}"
-` : "";
-      const currentPlanSection = currentPlan?.prompt ? `
-Previous draft for reference (revise and improve it with the teacher's ideas):
-Strategy: ${currentPlan.strategy ?? ""}
-Heading: ${currentPlan.title ?? ""}
-Prompt: ${currentPlan.prompt}
-` : "";
-      const prompt = `Before generating post-listening questions for this TESOL lesson, propose ONE thoughtful pre-listening warm-up strategy (choose from "Keyword Prediction", "Schema Activation", or "Vocabulary Preview").
-Lesson: "${title}" by ${author || "Unknown"} | CEFR ${cefrLevel} | Mode: ${mode} | Topic: ${topic}
-Excerpt:
-${excerptText}
-${currentPlanSection}${ideasSection}
-Include a crisp, student-facing warm-up prompt (2\u20134 sentences) and 4 essential keyVocabulary items with clear ${cefrLevel}-friendly definitions. Also include a short teacherNote explaining how you incorporated any teacher ideas (or why you recommend this strategy) so the teacher can approve or edit it.`;
-      const interaction = await ai.interactions.create({
-        model: MODEL_NAME,
-        input: prompt,
-        system_instruction: "You are a collaborative TESOL instructional designer. Always propose pedagogically grounded pre-listening scaffolding before creating comprehension tasks.",
-        store: false,
-        response_format: {
-          type: "text",
-          mime_type: "application/json",
-          schema: {
-            type: "object",
-            properties: {
-              strategy: {
-                type: "string",
-                enum: ["Keyword Prediction", "Schema Activation", "Vocabulary Preview"]
-              },
-              title: { type: "string" },
-              prompt: { type: "string" },
-              teacherNote: { type: "string" },
-              keyVocabulary: {
-                type: "array",
-                items: {
-                  type: "object",
-                  properties: {
-                    term: { type: "string" },
-                    definition: { type: "string" }
-                  },
-                  required: ["term", "definition"]
-                }
-              }
-            },
-            required: ["strategy", "title", "prompt", "teacherNote", "keyVocabulary"]
-          }
-        }
-      });
-      const parsed = extractJson(
-        interaction.output_text,
-        "Gemini returned an empty pre-listening plan."
-      );
-      res.json(parsed);
-    } catch (error) {
-      const { status, message } = formatGeminiError(error);
-      res.status(status).json({ error: message });
-    }
-  });
-  app.post("/api/gemini/post-listening", async (req, res) => {
-    try {
-      if (!process.env.GEMINI_API_KEY) {
-        res.status(400).json({ error: "GEMINI_API_KEY is not configured in Settings > Secrets." });
-        return;
-      }
-      const { title, cefrLevel, mode, excerptText, preListening, activityTypes, teacherIdeas } = req.body;
-      const postIdeasSection = teacherIdeas?.trim() ? `
-Teacher's specific post-listening ideas and requests (IMPORTANT \u2014 incorporate these directly into the questions, cloze blanks, prompts, and focus):
-"${teacherIdeas.trim()}"
-` : "";
-      const preIdeasContext = preListening.teacherIdeas?.trim() ? `
-Teacher's pre-listening focus note: ${preListening.teacherIdeas.trim()}
-` : "";
-      const prompt = `Generate post-listening activities strictly for the activity types selected by the teacher: ${JSON.stringify(activityTypes)}.
-Lesson: "${title}" | CEFR ${cefrLevel} | Mode: ${mode}
-Teacher-approved pre-listening (${preListening.strategy}): ${preListening.prompt}${preIdeasContext}${postIdeasSection}
-Listening excerpt:
-${excerptText}
-
-Guidelines per requested type:
-- "comprehension": Include 2 multiple_choice questions (each with 3 plausible options and exact matching correctAnswer) and 1 short_answer question.
-- "cloze": Include 2 sentenceWithBlank items taken faithfully from the excerpt using exactly "_____" for the missing word, plus exact single-word answer and brief hint.
-- "gist": 1 prompt asking the learner to summarize mood/purpose in 1\u20132 sentences + sampleKeyPoint.
-- "mainIdea": 1 prompt identifying the central argument or turning point + sampleKeyPoint.
-- "reflection": 1 Extensive Listening Reflection Log prompt capturing fluency, speed comfort, and memorable language.
-
-Only include blocks whose type is in ${JSON.stringify(activityTypes)}.`;
-      const interaction = await ai.interactions.create({
-        model: MODEL_NAME,
-        input: prompt,
-        system_instruction: "You are an experienced TESOL assessment writer. Return strictly valid JSON matching the requested schema.",
-        store: false,
-        response_format: {
-          type: "text",
-          mime_type: "application/json",
-          schema: {
-            type: "object",
-            properties: {
-              activities: {
-                type: "array",
-                items: {
-                  type: "object",
-                  properties: {
-                    type: {
-                      type: "string",
-                      enum: ["comprehension", "cloze", "gist", "mainIdea", "reflection"]
-                    },
-                    title: { type: "string" },
-                    instructions: { type: "string" },
-                    questions: {
-                      type: "array",
-                      items: {
-                        type: "object",
-                        properties: {
-                          id: { type: "string" },
-                          format: { type: "string", enum: ["multiple_choice", "short_answer"] },
-                          question: { type: "string" },
-                          options: { type: "array", items: { type: "string" } },
-                          correctAnswer: { type: "string" }
-                        },
-                        required: ["id", "format", "question", "correctAnswer"]
-                      }
-                    },
-                    clozeItems: {
-                      type: "array",
-                      items: {
-                        type: "object",
-                        properties: {
-                          id: { type: "string" },
-                          sentenceWithBlank: { type: "string" },
-                          answer: { type: "string" },
-                          hint: { type: "string" }
-                        },
-                        required: ["id", "sentenceWithBlank", "answer"]
-                      }
-                    },
-                    prompt: { type: "string" },
-                    sampleKeyPoint: { type: "string" }
-                  },
-                  required: ["type", "title", "instructions"]
-                }
-              }
-            },
-            required: ["activities"]
-          }
-        }
-      });
-      const parsed = extractJson(
-        interaction.output_text,
-        "Gemini returned empty activities."
-      );
-      const normalized = (parsed.activities ?? []).map((block, idx) => ({
-        ...block,
-        id: `act_${Date.now()}_${idx}`
-      }));
-      res.json({ activities: normalized });
-    } catch (error) {
-      const { status, message } = formatGeminiError(error);
-      res.status(status).json({ error: message });
-    }
-  });
-  app.post("/api/gemini/draft-feedback", async (req, res) => {
-    try {
-      if (!process.env.GEMINI_API_KEY) {
-        res.status(400).json({ error: "GEMINI_API_KEY is not configured in Settings > Secrets." });
-        return;
-      }
-      const { assignment, submission } = req.body;
-      const prompt = `Analyze this TESOL student's listening submission and draft constructive pedagogical feedback for the TEACHER to review and approve BEFORE sending it to the student.
-
-Assignment: "${assignment.title}" | CEFR ${assignment.cefrLevel} | Mode: ${assignment.mode} | Topic: ${assignment.topic} | Transcript policy: ${assignment.transcriptPolicy ?? "realtime"}
-Excerpt: ${assignment.excerptText}
-Activities: ${JSON.stringify(assignment.activities)}
-
-Student Submission:
-- Name: ${submission.studentName}
-- Replay count: ${submission.replayCount}
-- Playback speed used: ${submission.playbackSpeedUsed}x
-- Minutes listened: ${submission.minutesListened}
-- Objective auto-score: ${submission.autoScore >= 0 ? `${submission.autoScore}%` : "Open-ended reflection task"}
-- Answers: ${JSON.stringify(submission.answers)}
-
-Produce:
-1. draftFeedback: 3\u20134 encouraging, specific sentences evaluating comprehension, listening strategy (replays/speed), and one actionable tip.
-2. strengths: 2 concrete strengths.
-3. growthAreas: 1\u20132 gentle, targeted next focus areas.
-4. recommendTranscriptHint: Boolean \u2014 true if the student made notable comprehension or cloze mistakes (e.g., auto-score under 80%, missed key details, or needed many replays) and would benefit from seeing the written transcript as a scaffolding hint before retrying; false otherwise.
-5. transcriptHintReason: One concise sentence addressed to the TEACHER explaining why you recommend (or do not recommend) unlocking the transcript as a hint.
-6. nextStepRecommendation: One adaptive follow-up public-domain listening suggestion (title, author, cefrLevel, mode, topic, rationale, and an authentic 60\u201390 word excerptText so the teacher can assign it in one click).`;
-      const interaction = await ai.interactions.create({
-        model: MODEL_NAME,
-        input: prompt,
-        system_instruction: "You are an empathetic TESOL mentor drafting feedback strictly for teacher review. Be accurate, concrete, and supportive.",
-        store: false,
-        response_format: {
-          type: "text",
-          mime_type: "application/json",
-          schema: {
-            type: "object",
-            properties: {
-              draftFeedback: { type: "string" },
-              strengths: { type: "array", items: { type: "string" } },
-              growthAreas: { type: "array", items: { type: "string" } },
-              recommendTranscriptHint: { type: "boolean" },
-              transcriptHintReason: { type: "string" },
-              nextStepRecommendation: {
-                type: "object",
-                properties: {
-                  title: { type: "string" },
-                  author: { type: "string" },
-                  cefrLevel: { type: "string", enum: ["A1", "A2", "B1", "B2", "C1", "C2"] },
-                  mode: { type: "string", enum: ["intensive", "extensive"] },
-                  topic: { type: "string" },
-                  rationale: { type: "string" },
-                  excerptText: { type: "string" }
-                },
-                required: ["title", "author", "cefrLevel", "mode", "topic", "rationale", "excerptText"]
-              }
-            },
-            required: [
-              "draftFeedback",
-              "strengths",
-              "growthAreas",
-              "recommendTranscriptHint",
-              "transcriptHintReason",
-              "nextStepRecommendation"
-            ]
-          }
-        }
-      });
-      const parsed = extractJson(
-        interaction.output_text,
-        "Gemini returned an empty feedback draft."
-      );
-      res.json(parsed);
-    } catch (error) {
-      const { status, message } = formatGeminiError(error);
-      res.status(status).json({ error: message });
-    }
-  });
-  app.post("/api/gemini/adapt-passage", async (req, res) => {
-  try {
-    if (!process.env.GEMINI_API_KEY) {
-      res.status(400).json({ error: "GEMINI_API_KEY is not configured in Settings > Secrets." });
+  ]
+}`;
+    const result = await callGeminiJson(prompt);
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error, options: [] });
       return;
     }
-    const { text, title, cefrLevel, mode } = req.body;
-    const lengthHint = mode === "intensive" ? "75 to 110 words" : "140 to 200 words";
-    const interaction = await ai.interactions.create({
-      model: MODEL_NAME,
-      input: `Rewrite or summarize the following listening passage "${title}" so its vocabulary, sentence length, and syntax match CEFR ${cefrLevel} (${lengthHint}) while preserving the speaker's core facts and tone:\n\n${text}`,
-      system_instruction: "You are a TESOL curriculum writer. Return only the adapted plain-text passage with no markdown or preamble.",
-      store: false
+    const options = (result.data?.options ?? []).slice(0, 3).map((opt, idx) => {
+      const label = String(opt.sourceLabel ?? "");
+      const sourceType = label.toLowerCase().includes("gutenberg") ? "gutenberg" : "librivox";
+      return {
+        ...opt,
+        sourceType,
+        id: `opt_${Date.now()}_${idx}`
+      };
     });
-    res.json({ adaptedText: (interaction.output_text || text).trim() });
-  } catch (error) {
-    const { status, message } = formatGeminiError(error);
-    res.status(status).json({ error: message });
+    res.json({ options });
+  });
+  const handleAdaptText = async (req, res) => {
+    const body = req.body ?? {};
+    const sourceText = String(body.text ?? body.excerptText ?? "").trim().slice(0, 4e3);
+    if (!sourceText) {
+      res.status(400).json({ error: "Passage text is required.", adaptedText: null });
+      return;
+    }
+    const title = String(body.title ?? "").slice(0, 200);
+    const author = String(body.author ?? "").slice(0, 200);
+    const cefrLevel = String(body.cefrLevel ?? "B1");
+    const mode = String(body.mode ?? "intensive");
+    const targetWords = mode === "extensive" ? "200 to 250 words" : "100 to 135 words";
+    const prompt = [
+      `Rewrite the ENTIRE listening passage below for CEFR ${cefrLevel} (${mode} listening mode).`,
+      title ? `Title: "${title}"${author ? ` by ${author}` : ""}.` : "",
+      `CRITICAL RULES:`,
+      `1. Preserve EVERY event, detail, and narrative arc from the passage\u2014do NOT summarize a paragraph into one sentence.`,
+      `2. Target length: ${targetWords} across 2\u20133 clear paragraphs. Keep every paragraph and every narrative event.`,
+      `3. A1: use everyday words and clauses of about 8\u201313 words. A2: use everyday words and clauses of about 11\u201316 words. B1: use clear connected prose and explicit transitions. B2\u2013C2: use cohesive, precise, natural spoken or literary language.`,
+      `4. Return ONLY valid JSON: { "adaptedText": "..." } with paragraph breaks preserved as \\n\\n and no commentary or headings.`,
+      ``,
+      `Passage:`,
+      sourceText
+    ].filter(Boolean).join("\n");
+    const result = await callGeminiJson(prompt);
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error, adaptedText: null });
+      return;
+    }
+    res.json({ adaptedText: result.data?.adaptedText ?? null });
+  };
+  app.post("/api/gemini/adapt-text", handleAdaptText);
+  app.post("/api/gemini/adapt-passage", handleAdaptText);
+  app.post("/api/gemini/pre-listening", async (req, res) => {
+    const body = req.body ?? {};
+    const teacherInstruction = String(body.teacherMessage ?? "").trim().slice(0, 1500);
+    if (!teacherInstruction) {
+      res.status(400).json({ error: "teacherMessage is required." });
+      return;
+    }
+    const systemInstruction = "You are an expert SLA and L2 listening curriculum co-designer. Tailor the pre-listening scaffold strictly to the teacher instruction and audio passage. Return valid JSON with keys: agentReply, strategy, title, prompt, keyVocabulary (array of {term, definition}), quickOptions (array of 3 short strings).";
+    const payload = JSON.stringify({
+      lessonTitle: String(body.title ?? "").slice(0, 200),
+      cefrLevel: String(body.cefrLevel ?? "B1"),
+      mode: String(body.mode ?? "intensive"),
+      excerptText: String(body.excerptText ?? "").slice(0, 4e3),
+      currentPreListening: body.currentPreListening ?? null,
+      teacherInstruction
+    });
+    const result = await callGeminiJson(payload, systemInstruction);
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.json(result.data);
+  });
+  app.post("/api/gemini/post-listening", async (req, res) => {
+    const body = req.body ?? {};
+    const teacherInstruction = String(body.teacherMessage ?? "").trim().slice(0, 1500);
+    if (!teacherInstruction) {
+      res.status(400).json({ error: "teacherMessage is required." });
+      return;
+    }
+    const systemInstruction = "You are an expert L2 listening assessment designer. Create or revise post-listening activities based on the teacher instruction and audio passage. Every activity must require active student text/choice input (never passive checkboxes). Return valid JSON with keys: agentReply, activities (array of ActivityBlock), quickOptions (array of 3 strings).";
+    const payload = JSON.stringify({
+      lessonTitle: String(body.title ?? "").slice(0, 200),
+      cefrLevel: String(body.cefrLevel ?? "B1"),
+      mode: String(body.mode ?? "intensive"),
+      excerptText: String(body.excerptText ?? "").slice(0, 4e3),
+      currentActivities: Array.isArray(body.currentActivities) ? body.currentActivities : [],
+      teacherInstruction
+    });
+    const result = await callGeminiJson(payload, systemInstruction);
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.json(result.data);
+  });
+  app.post("/api/gemini/co-design", async (req, res) => {
+    const {
+      passage,
+      cefrLevel = "B1",
+      mode = "intensive",
+      topic = "",
+      teacherPrompt = "",
+      chatHistory = [],
+      selectedActivityTypes = ["comprehension", "cloze", "gist"]
+    } = req.body ?? {};
+    const prompt = `You are an SLA-grounded TESOL Instructional Co-Design Agent helping a teacher build a listening lesson.
+Passage Title: "${passage?.title ?? "Listening Passage"}"
+CEFR Level: ${cefrLevel} | Mode: ${mode} | Topic: ${topic}
+Selected Post-Listening Task Types: ${JSON.stringify(selectedActivityTypes)}
+Transcript: "${String(passage?.excerptText ?? "").slice(0, 1800)}"
+Teacher's Latest Instruction: "${teacherPrompt}"
+Recent Chat History: ${JSON.stringify(Array.isArray(chatHistory) ? chatHistory.slice(-4) : [])}
+
+Generate a warm, concise conversational reply, 3 clickable follow-up co-design suggestions, a pre-listening plan, and post-listening activities matching the selected types (using exact words from the transcript for any cloze items).
+Return ONLY valid JSON with this exact shape:
+{
+  "agentReply": "string",
+  "quickOptions": ["string", "string", "string"],
+  "preListening": {
+    "enabled": true,
+    "strategy": "Schema Activation | Keyword Prediction | Vocabulary Preview",
+    "title": "string",
+    "prompt": "string",
+    "keyVocabulary": [{ "term": "string", "definition": "string" }]
+  },
+  "activities": [
+    {
+      "id": "act_1",
+      "type": "comprehension | cloze | gist | mainIdea | reflection | custom",
+      "title": "string",
+      "instructions": "string",
+      "questions": [{ "id": "q_1", "format": "multiple_choice", "question": "string", "options": ["A","B","C"], "correctAnswer": "A" }],
+      "clozeItems": [{ "id": "c_1", "sentenceWithBlank": "string with _____", "answer": "exactWord", "hint": "string" }],
+      "prompt": "string"
+    }
+  ]
+}`;
+    const result = await callGeminiJson(prompt);
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.json(result.data);
+  });
+  app.post("/api/gemini/draft-feedback", async (req, res) => {
+    const {
+      mode = "initial",
+      teacherInstruction = "",
+      teacherMessage = "",
+      currentDraft = null,
+      assignment = {},
+      submission = {},
+      automatedDiagnosticSummary = null
+    } = req.body ?? {};
+    let systemInstruction;
+    let prompt;
+    if (mode === "diagnose") {
+      systemInstruction = 'You are a candid, rigorous Second Language Acquisition (SLA) teacher assistant evaluating student listening responses against the exact audio transcript and task prompts. NEVER praise off-topic, minimal, placeholder, or nonsensical responses (such as "I went there" or "go there") as thoughtful or accurate. If responses are off-task, too short, or lack evidence from the passage, state that clearly and kindly, quote what the student wrote, explain what specific evidence from the passage is missing, and recommend unlocking the transcript hint. Return valid JSON with keys: draftFeedback, strengths (string[]), growthAreas (string[]), recommendTranscriptHint (boolean), transcriptHintReason (string), nextStepRecommendation ({title, author, cefrLevel, mode, topic, rationale}).';
+      prompt = JSON.stringify({
+        assignmentTitle: String(assignment?.title ?? "").slice(0, 200),
+        passageTranscript: String(assignment?.excerptText ?? "").slice(0, 4e3),
+        tasks: Array.isArray(assignment?.activities) ? assignment.activities : [],
+        studentName: String(submission?.studentName ?? "Learner").slice(0, 120),
+        telemetry: {
+          replays: submission?.replayCount ?? 0,
+          speed: submission?.playbackSpeedUsed ?? 1,
+          minutes: submission?.minutesListened ?? 0
+        },
+        studentAnswers: submission?.answers ?? {},
+        automatedDiagnosticSummary
+      });
+    } else if (mode === "refine_feedback") {
+      systemInstruction = "You refine formative L2 teacher feedback drafts based on teacher instructions while remaining completely honest about whether the student answers actually addressed the listening passage. Return valid JSON with keys: agentReply, draftFeedback, strengths, growthAreas, recommendTranscriptHint, transcriptHintReason, quickOptions.";
+      prompt = JSON.stringify({
+        assignmentTitle: String(assignment?.title ?? "").slice(0, 200),
+        passageTranscript: String(assignment?.excerptText ?? "").slice(0, 4e3),
+        studentName: String(submission?.studentName ?? "Learner").slice(0, 120),
+        studentAnswers: submission?.answers ?? {},
+        currentDraft,
+        teacherMessage: String(teacherMessage || teacherInstruction).slice(0, 1500)
+      });
+    } else if (mode === "refine") {
+      prompt = `You are an SLA-informed TESOL assessment partner refining a formative feedback note for a student.
+Current Draft: ${JSON.stringify(currentDraft)}
+Teacher's Refinement Request: "${String(teacherInstruction || teacherMessage).slice(0, 1500)}"
+Student Name: ${submission?.studentName ?? "Student"}
+Lesson: ${assignment?.title ?? "Listening Lesson"} (${assignment?.cefrLevel ?? "B1"})
+
+Update the feedback message, strengths, growthAreas, and recommendTranscriptHint boolean according to the teacher's instruction.
+Return ONLY valid JSON:
+{
+  "agentReply": "string",
+  "quickOptions": ["string", "string"],
+  "draftFeedback": "string",
+  "strengths": ["string"],
+  "growthAreas": ["string"],
+  "recommendTranscriptHint": true,
+  "transcriptHintReason": "string"
+}`;
+    } else {
+      prompt = `You are an SLA-informed TESOL assessment partner analyzing a learner's listening submission.
+Lesson: "${assignment?.title ?? "Listening Lesson"}" | CEFR: ${assignment?.cefrLevel ?? "B1"} | Mode: ${assignment?.mode ?? "intensive"}
+Student: ${submission?.studentName ?? "Learner"}
+Telemetry: Full Replays=${submission?.fullReplayCount ?? submission?.replayCount ?? 1}, Sentence Loops=${submission?.sentenceLoopCount ?? 0}, Speed=${submission?.playbackSpeedUsed ?? 1}x, Minutes=${submission?.minutesListened ?? 1}, Objective Score=${submission?.autoScore ?? -1}%
+Answers: ${JSON.stringify(submission?.answers ?? {})}
+
+Write supportive, specific formative feedback referencing their listening strategy (e.g., targeted A-B sentence looping vs full replays) and comprehension responses.
+Return ONLY valid JSON:
+{
+  "draftFeedback": "string",
+  "strengths": ["string", "string"],
+  "growthAreas": ["string"],
+  "recommendTranscriptHint": false,
+  "transcriptHintReason": "string",
+  "nextStepRecommendation": {
+    "title": "string",
+    "author": "TESOL Studio Adaptive Drill",
+    "cefrLevel": "${assignment?.cefrLevel ?? "B1"}",
+    "mode": "intensive",
+    "topic": "${assignment?.topic ?? "Connected Speech"}",
+    "rationale": "string"
   }
-});
+}`;
+    }
+    const result = await callGeminiJson(prompt, systemInstruction);
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.json(result.data);
+  });
   app.post("/api/gemini/tts", async (req, res) => {
+    const body = req.body ?? {};
+    const text = String(body.text ?? "").trim().slice(0, 2200);
+    const requestedVoice = String(body.voiceName ?? body.voice ?? "Aoede");
+    const safeVoice = ALLOWED_VOICES.has(requestedVoice) ? requestedVoice : "Aoede";
+    const cefrLevel = String(body.cefrLevel ?? "B1");
+    if (!text) {
+      res.status(400).json({ error: "Text is required.", audioDataUrl: null, audioBase64: null });
+      return;
+    }
+    if (!hasGeminiApiKey()) {
+      res.status(503).json({
+        error: "Gemini API key is not configured on the server.",
+        audioDataUrl: null,
+        audioBase64: null
+      });
+      return;
+    }
+    const styleCue = cefrLevel === "A1" || cefrLevel === "A2" ? "Read clearly at a measured, welcoming pace for beginner English learners" : "Read naturally with warm, expressive storytelling prosody";
     try {
-      if (!process.env.GEMINI_API_KEY) {
-        res.status(400).json({ error: "GEMINI_API_KEY is not configured in Settings > Secrets." });
-        return;
-      }
-      const { text, voice = "Kore", style, cefrLevel } = req.body;
-      const cleanText = String(text ?? "").trim().slice(0, 2800);
-      if (!cleanText) {
-        res.status(400).json({ error: "Narration text is required." });
-        return;
-      }
-      const safeVoice = ALLOWED_VOICES.has(voice) ? voice : "Kore";
-      const defaultStyle = cefrLevel === "A1" || cefrLevel === "A2" ? "Warm, gentle, unhurried storybook narrator with crisp natural diction for English learners" : "Expressive, warm human audiobook narrator with natural pacing, subtle emotion, and clear articulation";
-      const safeStyle = String(style ?? defaultStyle).trim().slice(0, 200);
-      const cacheKey = createHash("sha256").update(`${safeVoice}::${safeStyle}::${cleanText}`).digest("hex");
-      const cached = ttsCache.get(cacheKey);
-      if (cached) {
-        res.json({ audioBase64: cached, mimeType: "audio/wav", voice: safeVoice, cached: true });
-        return;
-      }
       const interaction = await audioAi.interactions.create({
-        model: TTS_MODEL_NAME,
+        model: TTS_MODEL,
         input: [
           {
             type: "text",
-            text: cleanText,
+            text,
             annotations: [
               {
                 type: "speech_metadata",
-                style: safeStyle
+                style: styleCue
               }
             ]
           }
@@ -633,41 +974,76 @@ Produce:
       });
       const audio = interaction.output_audio;
       if (!audio?.data) {
-        res.status(502).json({ error: "Gemini TTS did not return narration audio." });
+        res.status(502).json({
+          error: "No audio returned by Gemini TTS.",
+          audioDataUrl: null,
+          audioBase64: null
+        });
         return;
       }
-      if (ttsCache.size >= MAX_TTS_CACHE_ITEMS) {
-        const oldestKey = ttsCache.keys().next().value;
-        if (oldestKey) ttsCache.delete(oldestKey);
+      const mime = (audio.mime_type || "audio/wav").toLowerCase();
+      if (mime.includes("wav") || mime.includes("mp3") || mime.includes("ogg")) {
+        res.json({
+          audioDataUrl: `data:${audio.mime_type || "audio/wav"};base64,${audio.data}`,
+          audioBase64: audio.data,
+          mimeType: audio.mime_type || "audio/wav",
+          voice: safeVoice
+        });
+        return;
       }
-      ttsCache.set(cacheKey, audio.data);
+      const wavBase64 = pcmBase64ToWavBase64(audio.data, 24e3);
       res.json({
-        audioBase64: audio.data,
-        mimeType: audio.mime_type || "audio/wav",
-        voice: safeVoice,
-        cached: false
+        audioDataUrl: `data:audio/wav;base64,${wavBase64}`,
+        audioBase64: wavBase64,
+        mimeType: "audio/wav",
+        voice: safeVoice
       });
-    } catch (error) {
-      const { status, message } = formatGeminiError(error);
-      res.status(status).json({ error: message });
+    } catch (err) {
+      const status = typeof err?.status === "number" && err.status >= 400 && err.status < 600 ? err.status : 502;
+      const message = err instanceof Error && err.message ? err.message : "Gemini TTS request failed.";
+      res.status(status).json({ error: message, audioDataUrl: null, audioBase64: null });
     }
   });
-  if (true) {
+  app.post("/api/gemini/gloss", async (req, res) => {
+    const { word = "", sentence = "", cefrLevel = "B1" } = req.body ?? {};
+    const safeWord = String(word).trim().slice(0, 80);
+    if (!safeWord) {
+      res.status(400).json({ error: "word is required." });
+      return;
+    }
+    const prompt = `Define the word "${safeWord}" as used in this sentence for a CEFR ${String(cefrLevel).slice(0, 8)} English learner:
+"${String(sentence).slice(0, 600)}"
+Return ONLY JSON: { "word": "${safeWord}", "pos": "noun/verb/adj/adv", "definition": "short learner-friendly definition", "example": "short example sentence" }`;
+    const result = await callGeminiJson(prompt);
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.json(result.data);
+  });
+  app.use("/api", (_req, res) => {
+    res.status(404).json({ error: "API route not found." });
+  });
+  const runningTsSource = __filename.endsWith(".ts") || Boolean(process.argv[1]?.endsWith(".ts"));
+  const distDir = path.resolve(__dirname, "dist");
+  const distIndex = path.join(distDir, "index.html");
+  const shouldServeDist = process.env.SERVE_DIST === "true" || process.env.NODE_ENV === "production" && !runningTsSource && fs.existsSync(distIndex);
+  if (!shouldServeDist) {
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: "spa"
     });
     app.use(vite.middlewares);
   } else {
-    const distPath = path.resolve(__dirname, "dist");
-    app.use(express.static(distPath));
+    app.use(express.static(distDir));
     app.get("*", (_req, res) => {
-      res.sendFile(path.join(distPath, "index.html"));
+      res.sendFile(distIndex);
     });
   }
-  const PORT = Number(process.env.PORT || 3e3);
   app.listen(PORT, "0.0.0.0", () => {
-    console.log(`Agentic Listening Studio server running on http://localhost:${PORT}`);
+    console.log(
+      `TESOL Listening Studio server running on http://localhost:${PORT} (${shouldServeDist ? "static dist/" : "live Vite src/"})`
+    );
   });
 }
 startServer().catch((err) => {

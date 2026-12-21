@@ -11,36 +11,20 @@ import type {
   Submission,
 } from '../types';
 
-const GEMINI_API_KEY = (import.meta.env.VITE_GEMINI_API_KEY as string | undefined)?.trim();
-const GEMINI_MODEL = 'gemini-2.5-flash';
-
-async function callGeminiJson<T>(systemInstruction: string, userPrompt: string): Promise<T | null> {
-  if (!GEMINI_API_KEY) return null;
-
+async function postGeminiJson<T>(
+  endpoint: string,
+  body: Record<string, unknown>
+): Promise<T | null> {
   try {
-    const response = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${encodeURIComponent(
-        GEMINI_API_KEY
-      )}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: systemInstruction }] },
-          contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-          generationConfig: {
-            temperature: 0.35,
-            responseMimeType: 'application/json',
-          },
-        }),
-      }
-    );
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
 
     if (!response.ok) return null;
-    const data = await response.json();
-    const rawText: string | undefined = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-    if (!rawText) return null;
-    return JSON.parse(rawText) as T;
+    const data = (await response.json()) as T;
+    return data ?? null;
   } catch {
     return null;
   }
@@ -269,24 +253,21 @@ export async function collaboratePreListeningChat(params: {
     };
   }
 
-  const aiResult = await callGeminiJson<{
+  const aiResult = await postGeminiJson<{
     agentReply: string;
     strategy: string;
     title: string;
     prompt: string;
     keyVocabulary: { term: string; definition: string }[];
     quickOptions: string[];
-  }>(
-    'You are an expert SLA and L2 listening curriculum co-designer. Tailor the pre-listening scaffold strictly to the teacher instruction and audio passage. Return valid JSON with keys: agentReply, strategy, title, prompt, keyVocabulary (array of {term, definition}), quickOptions (array of 3 short strings).',
-    JSON.stringify({
-      lessonTitle: params.title,
-      cefrLevel: params.cefrLevel,
-      mode: params.mode,
-      excerptText: params.excerptText,
-      currentPreListening: params.currentPreListening,
-      teacherInstruction: msg,
-    })
-  );
+  }>('/api/gemini/pre-listening', {
+    title: params.title,
+    cefrLevel: params.cefrLevel,
+    mode: params.mode,
+    excerptText: params.excerptText,
+    currentPreListening: params.currentPreListening,
+    teacherMessage: msg,
+  });
 
   if (aiResult && aiResult.prompt) {
     return {
@@ -371,21 +352,18 @@ export async function collaboratePostListeningChat(params: {
 }> {
   const msg = params.teacherMessage.trim();
 
-  const aiResult = await callGeminiJson<{
+  const aiResult = await postGeminiJson<{
     agentReply: string;
     activities: ActivityBlock[];
     quickOptions: string[];
-  }>(
-    'You are an expert L2 listening assessment designer. Create or revise post-listening activities based on the teacher instruction and audio passage. Every activity must require active student text/choice input (never passive checkboxes). Return valid JSON with keys: agentReply, activities (array of ActivityBlock), quickOptions (array of 3 strings).',
-    JSON.stringify({
-      lessonTitle: params.title,
-      cefrLevel: params.cefrLevel,
-      mode: params.mode,
-      excerptText: params.excerptText,
-      currentActivities: params.currentActivities,
-      teacherInstruction: msg,
-    })
-  );
+  }>('/api/gemini/post-listening', {
+    title: params.title,
+    cefrLevel: params.cefrLevel,
+    mode: params.mode,
+    excerptText: params.excerptText,
+    currentActivities: params.currentActivities,
+    teacherMessage: msg,
+  });
 
   if (aiResult && Array.isArray(aiResult.activities) && aiResult.activities.length > 0) {
     return {
@@ -520,29 +498,32 @@ export async function generateFeedbackDraft(params: {
   const { assignment, submission } = params;
   const diag = evaluateSubmissionResponses(assignment, submission);
 
-  const aiResult = await callGeminiJson<{
+  const aiResult = await postGeminiJson<{
     draftFeedback: string;
     strengths: string[];
     growthAreas: string[];
     recommendTranscriptHint: boolean;
     transcriptHintReason: string;
     nextStepRecommendation: FeedbackDraft['nextStepRecommendation'];
-  }>(
-    'You are a candid, rigorous Second Language Acquisition (SLA) teacher assistant evaluating student listening responses against the exact audio transcript and task prompts. NEVER praise off-topic, minimal, placeholder, or nonsensical responses (such as "I went there" or "go there") as thoughtful or accurate. If responses are off-task, too short, or lack evidence from the passage, state that clearly and kindly, quote what the student wrote, explain what specific evidence from the passage is missing, and recommend unlocking the transcript hint. Return valid JSON with keys: draftFeedback, strengths (string[]), growthAreas (string[]), recommendTranscriptHint (boolean), transcriptHintReason (string), nextStepRecommendation ({title, author, cefrLevel, mode, topic, rationale}).',
-    JSON.stringify({
-      assignmentTitle: assignment.title,
-      passageTranscript: assignment.excerptText,
-      tasks: assignment.activities,
+  }>('/api/gemini/draft-feedback', {
+    mode: 'diagnose',
+    assignment: {
+      title: assignment.title,
+      excerptText: assignment.excerptText,
+      activities: assignment.activities,
+      cefrLevel: assignment.cefrLevel,
+      mode: assignment.mode,
+      topic: assignment.topic,
+    },
+    submission: {
       studentName: submission.studentName,
-      telemetry: {
-        replays: submission.replayCount,
-        speed: submission.playbackSpeedUsed,
-        minutes: submission.minutesListened,
-      },
-      studentAnswers: submission.answers,
-      automatedDiagnosticSummary: diag,
-    })
-  );
+      replayCount: submission.replayCount,
+      playbackSpeedUsed: submission.playbackSpeedUsed,
+      minutesListened: submission.minutesListened,
+      answers: submission.answers,
+    },
+    automatedDiagnosticSummary: diag,
+  });
 
   if (aiResult && aiResult.draftFeedback) {
     return aiResult;
@@ -681,7 +662,7 @@ export async function collaborateFeedbackChat(params: {
   const warmer = /\b(warm|encourag|supportive|gentle)\b/i.test(msg);
   const firmer = /\b(firm|strict|direct|redo|resubmit|off-?task|nonsense)\b/i.test(msg);
 
-  const aiResult = await callGeminiJson<{
+  const aiResult = await postGeminiJson<{
     agentReply: string;
     draftFeedback: string;
     strengths: string[];
@@ -689,17 +670,20 @@ export async function collaborateFeedbackChat(params: {
     recommendTranscriptHint: boolean;
     transcriptHintReason: string;
     quickOptions: string[];
-  }>(
-    'You refine formative L2 teacher feedback drafts based on teacher instructions while remaining completely honest about whether the student answers actually addressed the listening passage. Return valid JSON with keys: agentReply, draftFeedback, strengths, growthAreas, recommendTranscriptHint, transcriptHintReason, quickOptions.',
-    JSON.stringify({
-      assignmentTitle: params.assignment.title,
-      passageTranscript: params.assignment.excerptText,
+  }>('/api/gemini/draft-feedback', {
+    mode: 'refine_feedback',
+    assignment: {
+      title: params.assignment.title,
+      excerptText: params.assignment.excerptText,
+      cefrLevel: params.assignment.cefrLevel,
+    },
+    submission: {
       studentName: params.submission.studentName,
-      studentAnswers: params.submission.answers,
-      currentDraft: params.currentDraft,
-      teacherMessage: msg,
-    })
-  );
+      answers: params.submission.answers,
+    },
+    currentDraft: params.currentDraft,
+    teacherMessage: msg,
+  });
 
   if (aiResult && aiResult.draftFeedback) {
     return {

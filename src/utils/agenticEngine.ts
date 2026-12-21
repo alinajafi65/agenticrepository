@@ -314,29 +314,6 @@ export function deterministicCefrCalibrate(
   return outputParagraphs.join('\n\n').trim();
 }
 
-function getOptionalBrowserGeminiKey(): string | undefined {
-  try {
-    // @ts-expect-error - Vite static define replaces process.env.GEMINI_API_KEY at bundle time
-    const k1 = process.env.GEMINI_API_KEY;
-    if (k1) return k1;
-  } catch {
-    // process not defined when Vite define did not replace it
-  }
-  try {
-    // @ts-expect-error - Vite static define replaces process.env.API_KEY at bundle time
-    const k2 = process.env.API_KEY;
-    if (k2) return k2;
-  } catch {
-    // ignore
-  }
-  try {
-    const metaEnv = (import.meta as unknown as { env?: Record<string, string | undefined> })?.env;
-    return metaEnv?.VITE_GEMINI_API_KEY || metaEnv?.GEMINI_API_KEY || metaEnv?.VITE_API_KEY;
-  } catch {
-    return undefined;
-  }
-}
-
 export async function adaptPassageWithAgent(params: {
   text: string;
   title: string;
@@ -345,63 +322,38 @@ export async function adaptPassageWithAgent(params: {
   mode: ListeningMode;
 }): Promise<string> {
   const { text, title, author, cefrLevel, mode } = params;
-  const apiKey = getOptionalBrowserGeminiKey();
 
-  if (apiKey) {
-    try {
-      const targetWords = mode === 'extensive' ? '200 to 250 words' : '100 to 135 words';
-      const prompt = [
-        `Rewrite the ENTIRE listening passage below for CEFR ${cefrLevel} (${mode} listening mode).`,
-        `Title: "${title}" by ${author}.`,
-        `CRITICAL RULES:`,
-        `1. Preserve EVERY event, detail, and narrative arc from the passage—do NOT summarize a paragraph into one sentence.`,
-        `2. Target length: ${targetWords} across 2–3 clear paragraphs. Keep every paragraph and every narrative event.`,
-        `3. A1: use everyday words and clauses of about 8–13 words. A2: use everyday words and clauses of about 11–16 words. B1: use clear connected prose and explicit transitions. B2–C2: use cohesive, precise, natural spoken or literary language.`,
-        `4. Output ONLY the rewritten passage text with no commentary or headings.`,
-        ``,
-        `Passage:`,
-        text,
-      ].join('\n');
+  try {
+    const res = await fetch('/api/gemini/adapt-passage', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text, title, author, cefrLevel, mode }),
+    });
 
-      const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(
-          apiKey
-        )}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [{ parts: [{ text: prompt }] }],
-          }),
-        }
-      );
-
-      if (res.ok) {
-        const data = await res.json();
-        const candidate: string | undefined =
-          data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
-        const paragraphCount = text.trim().split(/\n{2,}/).filter(Boolean).length;
-        if (
-          candidate &&
-          candidate.split(/\s+/).length >= 35 &&
-          candidate !== text.trim() &&
-          candidate.split(/\n{2,}/).filter(Boolean).length === paragraphCount &&
-          candidate.split(/\n{2,}/).every((paragraph, index) => {
-            const sourceParagraph = text.trim().split(/\n{2,}/)[index] ?? '';
-            return (
-              paragraph.split(/\s+/).length >=
-                Math.floor(sourceParagraph.split(/\s+/).length * 0.65) &&
-              (paragraph.match(/[.!?](?:\s|$)/g)?.length ?? 0) >=
-                (sourceParagraph.match(/[.!?](?:\s|$)/g)?.length ?? 0)
-            );
-          })
-        ) {
-          return candidate;
-        }
+    if (res.ok) {
+      const data = (await res.json()) as { adaptedText?: string | null };
+      const candidate = typeof data?.adaptedText === 'string' ? data.adaptedText.trim() : undefined;
+      const paragraphCount = text.trim().split(/\n{2,}/).filter(Boolean).length;
+      if (
+        candidate &&
+        candidate.split(/\s+/).length >= 35 &&
+        candidate !== text.trim() &&
+        candidate.split(/\n{2,}/).filter(Boolean).length === paragraphCount &&
+        candidate.split(/\n{2,}/).every((paragraph, index) => {
+          const sourceParagraph = text.trim().split(/\n{2,}/)[index] ?? '';
+          return (
+            paragraph.split(/\s+/).length >=
+              Math.floor(sourceParagraph.split(/\s+/).length * 0.65) &&
+            (paragraph.match(/[.!?](?:\s|$)/g)?.length ?? 0) >=
+              (sourceParagraph.match(/[.!?](?:\s|$)/g)?.length ?? 0)
+          );
+        })
+      ) {
+        return candidate;
       }
-    } catch {
-      // Fall back to deterministic CEFR rewrite below
     }
+  } catch {
+    // Fall back to deterministic CEFR rewrite below
   }
 
   return deterministicCefrCalibrate(text, cefrLevel, mode);
