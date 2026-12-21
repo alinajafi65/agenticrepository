@@ -69,10 +69,17 @@ The traveler arrived at the house before sunset and found the doors standing ope
 
 test('featured classic fallbacks are clean and Critic-verified', () => {
   for (const title of [
-    'Pride and Prejudice — Chapter 1',
+    'Adventures of Huckleberry Finn',
+    'Adventures of Sherlock Holmes',
+    'Pride and Prejudice',
     'Frankenstein',
     'Moby-Dick',
     "Alice's Adventures in Wonderland",
+    'Jane Eyre',
+    'Dracula',
+    'Treasure Island',
+    'A Tale of Two Cities',
+    'The Picture of Dorian Gray',
   ]) {
     const excerpt = getVerifiedClassicExcerpt({ title });
     assert.ok(excerpt.length >= 80, `${title} should have a verified fallback`);
@@ -83,11 +90,21 @@ test('featured classic fallbacks are clean and Critic-verified', () => {
 test('summary truncation keeps complete sentences and never cuts a word', () => {
   const summary = 'A complete opening sentence. A second sentence continues beyond the limit.';
   assert.equal(truncateAtSentenceBoundary(summary, 35), 'A complete opening sentence.');
+  assert.equal(truncateAtSentenceBoundary('A complete sentence." A second one.', 21), 'A complete sentence."');
+  assert.equal(truncateAtSentenceBoundary('First. "Second!" tail', 15), 'First.');
   const longSentence = `A ${'long '.repeat(30)}sentence has no earlier full stop`;
   const truncated = truncateAtSentenceBoundary(longSentence, 45);
-  assert.ok(truncated.length <= 45);
-  assert.match(truncated, /…$/);
-  assert.match(truncated, /\blong…$/);
+  assert.equal(truncated, '');
+});
+
+test('Wikipedia and encyclopedia blurbs fail the listening-passage quality gate', () => {
+  for (const blurb of [
+    'A story summary. (Summary from Wikipedia)',
+    'The novel is a novel published in 1886 and follows a young man.',
+    'It is a collection of twelve stories about city life.',
+  ]) {
+    assert.ok(findUncleanSourceIssues(blurb).some((issue) => /Wikipedia summary/i.test(issue)));
+  }
 });
 
 test('B1 calibration does not add a scripted opening prefix', () => {

@@ -49,6 +49,7 @@ import {
 import { findUncleanSourceIssues, sanitizeSourceText } from '../utils/sourceText';
 import { resolveStoryIllustration } from '../utils/storyMedia';
 import { getVerifiedClassicExcerpt } from '../utils/archiveFallback';
+import BookJacketCover from './BookJacketCover';
 
 interface TeacherCoDesignProps {
   teacherId: string;
@@ -68,6 +69,10 @@ function getVerifiedCuratedExcerpt(option: AudiobookOption): string {
     ? excerpt
     : '';
   return cardExcerpt || getVerifiedClassicExcerpt(option);
+}
+
+function isArchiveOption(option: AudiobookOption): boolean {
+  return option.sourceType === 'gutenberg' || option.sourceType === 'librivox';
 }
 
 const PRE_LISTENING_OPTIONS: Array<{
@@ -647,11 +652,15 @@ export function TeacherCoDesign({
       return next;
     });
     try {
-      let originalText = sanitizeSourceText(item.excerptText);
-      let usedCuratedFallback = false;
-      let extractionTraceNote = '';
+      let originalText = isArchiveOption(item)
+        ? getVerifiedCuratedExcerpt(item)
+        : sanitizeSourceText(item.excerptText);
+      let extractionTraceNote =
+        isArchiveOption(item) && !item.textUrl && originalText
+          ? 'No matching live Gutenberg text was available; a verified classic narrative excerpt is shown.'
+          : '';
 
-      if (item.sourceType === 'gutenberg' && item.textUrl) {
+      if (isArchiveOption(item) && item.textUrl) {
         const fetched = await fetchGutenbergExcerptWithTrace(item.textUrl, cefrLevel, mode);
         const cleanedFetched = sanitizeSourceText(fetched.excerpt);
         extractionTraceNote = fetched.traceNote ?? '';
@@ -660,7 +669,8 @@ export function TeacherCoDesign({
           originalText = cleanedFetched;
         } else if (curatedFallback) {
           originalText = curatedFallback;
-          usedCuratedFallback = true;
+          extractionTraceNote ||=
+            'The live archive excerpt failed validation; a verified classic narrative excerpt was substituted.';
         } else {
           throw new Error(
             'No verified clean excerpt was available after retrying alternate Gutenberg slices.'
@@ -676,11 +686,6 @@ export function TeacherCoDesign({
         mode,
       });
       if (extractionTraceNote) pipeline.trace[0].issues.push(extractionTraceNote);
-      if (usedCuratedFallback) {
-        pipeline.trace[0].issues.push(
-          'Live Gutenberg text was unavailable or unclean; used a verified clean excerpt instead.'
-        );
-      }
       setAgentTrace(pipeline.trace);
       setWhileListeningChecks(pipeline.whileListeningChecks);
       setCuratedOverrides((prev) => ({
@@ -853,14 +858,23 @@ export function TeacherCoDesign({
       mode === 'extensive' ? ['gist', 'mainIdea', 'reflection'] : ['comprehension', 'cloze', 'gist'];
     try {
       const existingOverride = curatedOverrides[option.id];
-      let activeExcerpt =
+      const overrideText =
         existingOverride?.cefrLevel === cefrLevel && existingOverride?.mode === mode
-          ? existingOverride.excerptText
-          : sanitizeSourceText(option.excerptText);
-      let usedCuratedFallback = false;
-      let extractionTraceNote = '';
+          ? sanitizeSourceText(existingOverride.excerptText)
+          : '';
+      const validOverride =
+        overrideText.length >= 80 && findUncleanSourceIssues(overrideText).length === 0;
+      const verifiedArchiveExcerpt = isArchiveOption(option)
+        ? getVerifiedCuratedExcerpt(option)
+        : sanitizeSourceText(option.excerptText);
+      let activeExcerpt =
+        validOverride ? overrideText : verifiedArchiveExcerpt;
+      let extractionTraceNote =
+        isArchiveOption(option) && !option.textUrl && verifiedArchiveExcerpt
+          ? 'No matching live Gutenberg text was available; a verified classic narrative excerpt is shown.'
+          : '';
 
-      if (option.sourceType === 'gutenberg' && option.textUrl && !existingOverride) {
+      if (isArchiveOption(option) && option.textUrl && !validOverride) {
         const realExcerpt = await fetchGutenbergExcerptWithTrace(option.textUrl, cefrLevel, mode);
         const cleanedFetched = sanitizeSourceText(realExcerpt.excerpt);
         extractionTraceNote = realExcerpt.traceNote ?? '';
@@ -874,7 +888,8 @@ export function TeacherCoDesign({
           );
         } else if (curatedFallback) {
           activeExcerpt = curatedFallback;
-          usedCuratedFallback = true;
+          extractionTraceNote ||=
+            'The live archive excerpt failed validation; a verified classic narrative excerpt was substituted.';
         } else {
           throw new Error(
             'No verified clean excerpt was available after retrying alternate Gutenberg slices.'
@@ -892,11 +907,6 @@ export function TeacherCoDesign({
         selectedActivityTypes: defaultPostTypes,
       });
       if (extractionTraceNote) pipeline.trace[0].issues.push(extractionTraceNote);
-      if (usedCuratedFallback) {
-        pipeline.trace[0].issues.push(
-          'Live Gutenberg text was unavailable or unclean; used a verified clean excerpt instead.'
-        );
-      }
       activeExcerpt = pipeline.calibratedText;
       setAgentTrace(pipeline.trace);
       setWhileListeningChecks(pipeline.whileListeningChecks);
@@ -1777,14 +1787,13 @@ export function TeacherCoDesign({
                 const parsedTedUrl = item.audioUrl ? parseCustomVideoLink(item.audioUrl) : null;
                 const isTed =
                   item.sourceType === 'ted' && (Boolean(item.videoId) || Boolean(parsedTedUrl));
-                const fallbackCover = resolveStoryIllustration({
-                  id: item.id,
-                  title: item.title,
-                  author: item.author,
-                  cefrLevel: item.cefrLevel,
-                });
                 const coverSrc = resolveStoryIllustration(item);
                 const wordCount = item.excerptText.trim().split(/\s+/).filter(Boolean).length;
+                const noNarrativeAvailable =
+                  isArchiveOption(item) &&
+                  !item.excerptText &&
+                  !item.textUrl &&
+                  !getVerifiedClassicExcerpt(item);
 
                 const previewEmbedSrc = item.videoId
                   ? `https://www.youtube-nocookie.com/embed/${item.videoId}?autoplay=1&rel=0&cc_load_policy=1&start=${item.startSeconds ?? 0}${
@@ -1875,7 +1884,10 @@ export function TeacherCoDesign({
                             </button>
                           </div>
                         )}
-                        {item.excerptText}
+                        {item.excerptText ||
+                          (isArchiveOption(item)
+                            ? 'No verified narrative excerpt is available for this title yet.'
+                            : '')}
                       </div>
 
                       {isTed && isPreviewing && previewEmbedSrc && !isCuratedForCurrentLevel ? (
@@ -1889,15 +1901,10 @@ export function TeacherCoDesign({
                           />
                         </div>
                       ) : (
-                        <img
+                        <BookJacketCover
                           src={coverSrc}
-                          onError={(e) => {
-                            if (e.currentTarget.src !== fallbackCover) {
-                              e.currentTarget.src = fallbackCover;
-                            }
-                          }}
-                          alt={`Cover for ${item.title}`}
-                          className="w-full aspect-video object-cover rounded-lg border border-[#E3E6EC]"
+                          title={item.title}
+                          author={item.author}
                         />
                       )}
                     </div>
@@ -1954,7 +1961,7 @@ export function TeacherCoDesign({
 
                       <button
                         type="button"
-                        disabled={isSelecting || isCuratingThis}
+                        disabled={isSelecting || isCuratingThis || noNarrativeAvailable}
                         onClick={() => handleSelectPassage(item)}
                         className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white rounded-lg disabled:opacity-60 cursor-pointer ${
                           isSelected
@@ -1972,6 +1979,8 @@ export function TeacherCoDesign({
                             <CheckCircle2 aria-hidden="true" className="w-3.5 h-3.5" />
                             Selected
                           </>
+                        ) : noNarrativeAvailable ? (
+                          <>Narrative unavailable</>
                         ) : (
                           <>
                             Select Source

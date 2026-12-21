@@ -24,6 +24,7 @@ import type {
   UserProfile,
 } from '../types';
 import { resolveStoryIllustration } from '../utils/storyMedia';
+import BookJacketCover from './BookJacketCover';
 import {
   buildStudentAssignments,
   computeTaskStatus,
@@ -401,14 +402,13 @@ export function StudentDashboard({
                     key={assignment.id}
                     className="bg-white border border-[#E3E6EC] rounded-xl overflow-hidden flex flex-col hover:border-[#CBD1DC] transition-colors"
                   >
-                    <div className="relative aspect-video w-full bg-[#F0F2F5] overflow-hidden border-b border-[#E3E6EC]">
-                      <img
-                        src={illustration}
-                        alt={`Illustration for ${assignment.title}`}
-                        loading="lazy"
-                        className="w-full h-full object-cover"
-                      />
-                    </div>
+                    <BookJacketCover
+                      src={illustration}
+                      title={assignment.title}
+                      author={assignment.author}
+                      layout="landscape"
+                      className="!rounded-none !border-x-0 !border-t-0"
+                    />
                     <div className="p-6 flex flex-col flex-1">
                       <div className="flex items-center justify-between gap-2 mb-3">
                         <span className="text-xs font-mono text-[#525B6B] tabular-nums">

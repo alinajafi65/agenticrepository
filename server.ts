@@ -65,6 +65,12 @@ const archiveSearchCache = new Map<
   string,
   { expiresAt: number; value: Record<string, unknown> }
 >();
+const COVER_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+const MAX_COVER_BYTES = 5 * 1024 * 1024;
+const coverImageCache = new Map<
+  string,
+  { expiresAt: number; contentType: string; body: Buffer }
+>();
 const ALLOWED_VOICES = new Set([
   'Aoede',
   'Kore',
@@ -266,6 +272,20 @@ function extractArchiveAudioUrl(book: { url_rss?: string; url_iarchive?: string 
   return '';
 }
 
+function getArchiveCoverUrl(rawUrl?: string): string {
+  if (!rawUrl) return '';
+  try {
+    const parsed = new URL(rawUrl);
+    if (!['archive.org', 'www.archive.org'].includes(parsed.hostname.toLowerCase())) return '';
+    const match = parsed.pathname.match(/^\/details\/([^/]+)/);
+    return match?.[1]
+      ? `https://archive.org/services/img/${encodeURIComponent(decodeURIComponent(match[1]))}`
+      : '';
+  } catch {
+    return '';
+  }
+}
+
 async function fetchWithTimeout(
   url: string,
   options: RequestInit = {},
@@ -296,6 +316,44 @@ async function fetchJsonWithTimeout(
     return { response, data };
   } finally {
     clearTimeout(timer);
+  }
+}
+
+function getPlainTextUrl(formats?: Record<string, string>): string {
+  if (!formats) return '';
+  return (
+    formats['text/plain; charset=utf-8'] ||
+    formats['text/plain; charset=us-ascii'] ||
+    formats['text/plain'] ||
+    Object.entries(formats).find(([key]) => key.startsWith('text/plain'))?.[1] ||
+    ''
+  ).replace(/^http:\/\//i, 'https://');
+}
+
+async function findGutenbergMatch(
+  title: string
+): Promise<{ textUrl: string; illustrationUrl: string }> {
+  try {
+    const url = `https://gutendex.com/books/?search=${encodeURIComponent(title)}`;
+    const { response, data } = await fetchJsonWithTimeout(url, 3000);
+    if (!response.ok) return { textUrl: '', illustrationUrl: '' };
+    const results = (data as { results?: Array<{
+      title?: string;
+      formats?: Record<string, string>;
+    }> } | null)?.results ?? [];
+    const normalizedTitle = title.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    const match = results.find((book) => {
+      const candidate = (book.title ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+      return candidate === normalizedTitle ||
+        candidate.startsWith(`${normalizedTitle} `) ||
+        normalizedTitle.startsWith(`${candidate} `);
+    });
+    return {
+      textUrl: getPlainTextUrl(match?.formats),
+      illustrationUrl: match?.formats?.['image/jpeg'] ?? '',
+    };
+  } catch {
+    return { textUrl: '', illustrationUrl: '' };
   }
 }
 
@@ -528,6 +586,94 @@ async function startServer() {
     next();
   });
 
+  app.get('/api/cover', async (req, res) => {
+    const rawUrl = String(req.query.url ?? '').trim();
+    let coverUrl: URL;
+    try {
+      coverUrl = new URL(rawUrl);
+    } catch {
+      res.status(400).end();
+      return;
+    }
+
+    const allowedHosts = new Set([
+      'archive.org',
+      'www.archive.org',
+      'gutenberg.org',
+      'www.gutenberg.org',
+      'i.ytimg.com',
+    ]);
+    if (
+      coverUrl.protocol !== 'https:' ||
+      Boolean(coverUrl.port) ||
+      coverUrl.username ||
+      coverUrl.password ||
+      !allowedHosts.has(coverUrl.hostname.toLowerCase())
+    ) {
+      res.status(400).end();
+      return;
+    }
+
+    const cached = coverImageCache.get(coverUrl.href);
+    if (cached && cached.expiresAt > Date.now()) {
+      res.setHeader('Content-Type', cached.contentType);
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.send(cached.body);
+      return;
+    }
+    if (cached) coverImageCache.delete(coverUrl.href);
+
+    try {
+      const upstream = await fetchWithTimeout(
+        coverUrl.href,
+        { headers: { 'User-Agent': 'TESOL-Listening-Studio/1.0' }, redirect: 'manual' },
+        5000
+      );
+      const contentType = upstream.headers.get('content-type')?.split(';')[0].trim() ?? '';
+      if (!upstream.ok || !/^image\/(?:jpeg|png|webp|gif)$/i.test(contentType)) {
+        res.status(502).end();
+        return;
+      }
+
+      const declaredLength = Number(upstream.headers.get('content-length') ?? 0);
+      if (declaredLength > MAX_COVER_BYTES || !upstream.body) {
+        res.status(413).end();
+        return;
+      }
+      const reader = upstream.body.getReader();
+      const chunks: Buffer[] = [];
+      let totalBytes = 0;
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        totalBytes += value.byteLength;
+        if (totalBytes > MAX_COVER_BYTES) {
+          await reader.cancel();
+          res.status(413).end();
+          return;
+        }
+        chunks.push(Buffer.from(value));
+      }
+      const body = Buffer.concat(chunks, totalBytes);
+      if (coverImageCache.size >= 128) {
+        const oldestKey = coverImageCache.keys().next().value;
+        if (oldestKey) coverImageCache.delete(oldestKey);
+      }
+      coverImageCache.set(coverUrl.href, {
+        expiresAt: Date.now() + COVER_CACHE_TTL_MS,
+        contentType,
+        body,
+      });
+      res.setHeader('Content-Type', contentType);
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.send(body);
+    } catch {
+      res.status(502).end();
+    }
+  });
+
   // 1. Health check
   app.get('/api/health', (_req, res) => {
     res.json({
@@ -614,7 +760,10 @@ async function startServer() {
               .map((a) => `${a.first_name ?? ''} ${a.last_name ?? ''}`.trim())
               .filter(Boolean)
               .join(', ') || 'LibriVox Narrator';
-          const mp3 = book.url_rss ? await resolveFirstMp3FromRss(book.url_rss, 1200) : '';
+          const [mp3, gutenbergMatch] = await Promise.all([
+            book.url_rss ? resolveFirstMp3FromRss(book.url_rss, 1200) : Promise.resolve(''),
+            findGutenbergMatch(book.title ?? ''),
+          ]);
           const secs = Number(book.totaltimesecs ?? 0);
           return {
             id: `lv_${book.id ?? Math.random().toString(36).slice(2, 8)}`,
@@ -622,6 +771,9 @@ async function startServer() {
             author,
             description: truncateAtSentenceBoundary(stripHtml(book.description ?? ''), 420),
             audioUrl: mp3 || extractArchiveAudioUrl(book),
+            textUrl: gutenbergMatch.textUrl,
+            illustrationUrl:
+              getArchiveCoverUrl(book.url_iarchive) || gutenbergMatch.illustrationUrl,
             totalSeconds: Number.isFinite(secs) && secs > 0 ? secs : 900,
             sourceLabel: 'LibriVox Public Domain',
             sourceType: 'librivox' as const,
@@ -729,7 +881,8 @@ async function startServer() {
               ? `Project Gutenberg classic covering: ${subjectSummary}.`
               : 'Public-domain English text from Project Gutenberg ready for read-aloud and close reading.'),
           audioUrl: '',
-          textUrl: safeTextUrl || `https://www.gutenberg.org/ebooks/${book.id}`,
+          textUrl: safeTextUrl,
+          illustrationUrl: book.formats?.['image/jpeg'] || '',
           totalSeconds: 900,
           sourceLabel: 'Project Gutenberg',
           sourceType: 'gutenberg' as const,
@@ -870,9 +1023,27 @@ async function startServer() {
     ]);
 
     const gutenberg = Array.isArray(gutenData?.results)
-      ? gutenData.results.slice(0, limitPerSource)
+      ? gutenData.results.slice(0, limitPerSource).map((book) => {
+          const entry = book as { formats?: Record<string, string> };
+          return {
+            ...entry,
+            textUrl: getPlainTextUrl(entry.formats),
+            illustrationUrl: entry.formats?.['image/jpeg'] || '',
+          };
+        })
       : [];
-    const librivox = Array.isArray(libriData?.books) ? libriData.books.slice(0, 4) : [];
+    const librivox = await Promise.all(
+      (Array.isArray(libriData?.books) ? libriData.books.slice(0, 4) : []).map(async (book) => {
+        const entry = book as { title?: string; url_iarchive?: string };
+        const gutenbergMatch = await findGutenbergMatch(entry.title ?? '');
+        return {
+          ...entry,
+          textUrl: gutenbergMatch.textUrl,
+          illustrationUrl:
+            getArchiveCoverUrl(entry.url_iarchive) || gutenbergMatch.illustrationUrl,
+        };
+      })
+    );
 
     res.json({
       page,

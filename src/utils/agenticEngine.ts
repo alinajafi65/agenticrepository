@@ -7,7 +7,12 @@ import type {
   PreListeningPlan,
 } from '../types';
 import { resolveStoryIllustration } from './storyMedia';
-import { findUncleanSourceIssues, sanitizeSourceText } from './sourceText';
+import {
+  findUncleanSourceIssues,
+  sanitizeSourceText,
+  truncateAtSentenceBoundary,
+} from './sourceText';
+import { getVerifiedClassicExcerpt } from './archiveFallback';
 
 export type NarratorVoiceName = 'Aoede' | 'Kore' | 'Puck' | 'Charon' | 'Zephyr' | 'Fenrir';
 
@@ -593,20 +598,35 @@ export async function fetchGutenbergExcerptWithTrace(
   const cached = gutenbergCache.get(cacheKey);
   if (cached) return { excerpt: cached, traceNote: gutenbergTraceNotes.get(cacheKey) };
 
-  const res = await fetch('/api/gutenberg/excerpt', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ textUrl }),
-  });
-  const data = (await res.json()) as { excerpt?: string | null; traceNote?: string };
-  if (!res.ok) return { excerpt: '', traceNote: data.traceNote };
-  const cleaned = data.excerpt ? cleanGutenbergRawText(data.excerpt, mode) : '';
-  if (cleaned && cleaned.length >= 90) {
-    gutenbergCache.set(cacheKey, cleaned);
-    if (data.traceNote) gutenbergTraceNotes.set(cacheKey, data.traceNote);
-    return { excerpt: cleaned, traceNote: data.traceNote };
+  try {
+    const res = await fetch('/api/gutenberg/excerpt', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ textUrl }),
+    });
+    const data = (await res.json()) as { excerpt?: string | null; traceNote?: string };
+    if (!res.ok) return { excerpt: '', traceNote: data.traceNote };
+    const cleaned = data.excerpt
+      ? truncateAtSentenceBoundary(cleanGutenbergRawText(data.excerpt, mode), 1000)
+      : '';
+    if (
+      cleaned.length >= 90 &&
+      findUncleanSourceIssues(cleaned).length === 0
+    ) {
+      gutenbergCache.set(cacheKey, cleaned);
+      if (data.traceNote) gutenbergTraceNotes.set(cacheKey, data.traceNote);
+      return { excerpt: cleaned, traceNote: data.traceNote };
+    }
+    return {
+      excerpt: '',
+      traceNote: data.traceNote || 'The live archive extract did not pass narrative text validation.',
+    };
+  } catch {
+    return {
+      excerpt: '',
+      traceNote: 'The live archive extract could not be fetched; a verified excerpt was used when available.',
+    };
   }
-  return { excerpt: '', traceNote: data.traceNote };
 }
 
 interface GutendexBook {
@@ -652,6 +672,7 @@ export async function fetchPublicArchiveCatalog(params: {
           description?: string;
           audioUrl?: string;
           textUrl?: string;
+          illustrationUrl?: string;
           sourceLabel?: string;
           sourceType?: 'gutenberg' | 'librivox';
           subjects?: string[];
@@ -688,17 +709,36 @@ export async function fetchPublicArchiveCatalog(params: {
           audioUrl: book.audioUrl || '',
           textUrl,
           illustrationUrl:
+            book.illustrationUrl ||
             book.formats?.['image/jpeg'] ||
-            resolveStoryIllustration({ id, title: book.title || '', author, cefrLevel }),
+            '',
           sourceLabel: book.sourceLabel || (provider === 'gutenberg' ? 'Project Gutenberg' : 'LibriVox Public Domain'),
           sourceType: provider,
           attribution: provider === 'gutenberg' ? 'Project Gutenberg Public Domain Text' : 'LibriVox Public Domain Audio',
           description,
-          excerptText: description,
+          excerptText: '',
           topicMatch: subject,
         };
       });
-      return { items, totalAvailable: data.totalAvailable ?? 75000, provider };
+      const itemsWithText = await Promise.all(items.map(async (item) => {
+        const verifiedFallback = getVerifiedClassicExcerpt(item);
+        if (!item.textUrl) {
+          return { ...item, excerptText: verifiedFallback };
+        }
+        const fetched = await fetchGutenbergExcerptWithTrace(item.textUrl, cefrLevel, mode);
+        const excerpt = truncateAtSentenceBoundary(
+          cleanGutenbergRawText(fetched.excerpt, mode),
+          1000
+        );
+        if (
+          excerpt.length >= 80 &&
+          findUncleanSourceIssues(excerpt).length === 0
+        ) {
+          return { ...item, excerptText: excerpt };
+        }
+        return { ...item, excerptText: verifiedFallback };
+      }));
+      return { items: itemsWithText, totalAvailable: data.totalAvailable ?? 75000, provider };
     } finally {
       clearTimeout(timer);
     }
