@@ -29,6 +29,8 @@ import {
   generateSlaDiagnosticDraft,
   getOrCreateNeuralAudioUrl,
   lookupContextualWordDefinition,
+  runAgenticPedagogyPipeline,
+  type AdaptiveMicroDrill,
   type NarratorVoiceName,
 } from '../utils/agenticEngine';
 import { resolveStoryIllustration } from '../utils/storyMedia';
@@ -192,7 +194,7 @@ function safeStoryIllustration(assignment: Assignment): string {
 }
 
 export function ListeningWorkspace({
-  assignment,
+  assignment: initialAssignment,
   studentId,
   studentName,
   existingSubmission,
@@ -200,6 +202,8 @@ export function ListeningWorkspace({
   onSubmitAnswers,
   onSaveFeedbackDraft,
 }: ListeningWorkspaceProps) {
+  const [assignmentOverride, setAssignmentOverride] = useState<Assignment | null>(null);
+  const assignment = assignmentOverride ?? initialAssignment;
   const videoMedia = useMemo(() => resolveVideoMedia(assignment), [assignment]);
   const [useAudioFallback, setUseAudioFallback] = useState<boolean>(false);
 
@@ -289,6 +293,10 @@ export function ListeningWorkspace({
   );
   const [submittedNotice, setSubmittedNotice] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [diagnosing, setDiagnosing] = useState(false);
+  const [microDrill, setMicroDrill] = useState<AdaptiveMicroDrill | null>(null);
+  const [quickCheckAnswer, setQuickCheckAnswer] = useState('');
+  const [quickCheckPassed, setQuickCheckPassed] = useState<boolean | null>(null);
 
   const transcriptSentences = useMemo(() => {
     const raw = (assignment.excerptText ?? '').trim();
@@ -316,7 +324,8 @@ export function ListeningWorkspace({
   useEffect(() => {
     setUseAudioFallback(false);
     setShowTranscript(canViewTranscript);
-  }, [canViewTranscript, assignment.id]);
+    setAssignmentOverride(null);
+  }, [canViewTranscript, initialAssignment.id]);
 
   // Initialize YouTube IFrame API player when in Stage 2 of a YouTube/TED-Ed lesson
   useEffect(() => {
@@ -649,9 +658,13 @@ export function ListeningWorkspace({
         word: clean,
         sentence,
         cefrLevel: assignment.cefrLevel,
-        preListeningVocab: preListening?.keyVocabulary,
       });
-      setSelectedGloss(gloss);
+      setSelectedGloss({
+        word: gloss.word,
+        pos: gloss.partOfSpeech,
+        definition: gloss.definition,
+        example: gloss.example,
+      });
     } finally {
       setLoadingGloss(false);
     }
@@ -669,6 +682,150 @@ export function ListeningWorkspace({
     if (htmlAudioRef.current) {
       htmlAudioRef.current.playbackRate = nextSpeed;
     }
+  }
+
+  function getCurrentObjectiveScore(): number | undefined {
+    let total = 0;
+    let correct = 0;
+    for (const activity of assignment.activities ?? []) {
+      for (const item of activity.clozeItems ?? []) {
+        total += 1;
+        const answer = (clozeAnswers[item.id] ?? '').trim().toLowerCase().replace(/[.!?]+$/, '');
+        if (answer && answer === item.answer.trim().toLowerCase().replace(/[.!?]+$/, '')) {
+          correct += 1;
+        }
+      }
+      for (const question of activity.questions ?? []) {
+        if (question.format !== 'multiple_choice' || !question.correctAnswer) continue;
+        total += 1;
+        if ((compAnswers[question.id] ?? '').trim() === question.correctAnswer.trim()) correct += 1;
+      }
+    }
+    return total > 0 ? Math.round((correct / total) * 100) : undefined;
+  }
+
+  async function runLearnerDiagnosis(scorePercent?: number, steering?: string) {
+    setDiagnosing(true);
+    try {
+      const responses: Record<string, string> = {
+        ...compAnswers,
+        ...clozeAnswers,
+        gist: gistAnswer,
+        mainIdea: mainIdeaAnswer,
+        reflection: reflectionAnswer,
+        ...(preNotes ? { preNotes } : {}),
+        ...customAnswers,
+      };
+      const result = await runAgenticPedagogyPipeline({
+        text: assignment.excerptText,
+        title: assignment.title,
+        author: assignment.author,
+        cefrLevel: assignment.cefrLevel,
+        mode: assignment.mode,
+        topic: assignment.topic,
+        responses,
+        activities: assignment.activities,
+        scorePercent:
+          scorePercent ??
+          (existingSubmission?.autoScore !== undefined && existingSubmission.autoScore >= 0
+            ? existingSubmission.autoScore
+            : getCurrentObjectiveScore()),
+        replayCount: fullReplayCount,
+        steeringDirectives: steering,
+      });
+      setMicroDrill(result.diagnostic);
+      setQuickCheckAnswer('');
+      setQuickCheckPassed(null);
+      setSubmittedNotice(
+        `Agent diagnosis complete: ${result.diagnostic.category}. Review the micro-drill below.`
+      );
+    } finally {
+      setDiagnosing(false);
+    }
+  }
+
+  async function playDrillPhrase(phrase: string) {
+    stopAllAudio();
+    const neuralUrl = await getOrCreateNeuralAudioUrl(
+      phrase,
+      narratorVoice,
+      microDrill?.recommendedCefr ?? assignment.cefrLevel
+    );
+    if (neuralUrl) {
+      const audio = new Audio(neuralUrl);
+      htmlAudioRef.current = audio;
+      audio.onended = () => setIsPlaying(false);
+      audio.onerror = () => setIsPlaying(false);
+      try {
+        await audio.play();
+        setAudioSourceLabel(`Remediation chunk · ${narratorVoice}`);
+        setIsPlaying(true);
+        return;
+      } catch {
+        htmlAudioRef.current = null;
+      }
+    }
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      const utterance = new SpeechSynthesisUtterance(phrase);
+      utterance.lang = 'en-US';
+      utterance.rate = Math.max(0.75, Math.min(1.2, playbackSpeed));
+      utterance.onend = () => setIsPlaying(false);
+      setIsPlaying(true);
+      setAudioSourceLabel('Remediation chunk · Browser Voice');
+      window.speechSynthesis.speak(utterance);
+    }
+  }
+
+  async function applyAgentNextStep() {
+    if (!microDrill) return;
+    setDiagnosing(true);
+    try {
+      const nextLevel = microDrill.recommendedCefr;
+      const result = await runAgenticPedagogyPipeline({
+        text: assignment.excerptText,
+        title: assignment.title,
+        author: assignment.author,
+        cefrLevel: nextLevel,
+        mode: assignment.mode,
+        topic: assignment.topic,
+      });
+      setAssignmentOverride({
+        ...assignment,
+        cefrLevel: nextLevel,
+        audioUrl: '',
+        sourceType: 'custom',
+        sourceLabel: `Agent-adapted passage · CEFR ${nextLevel}`,
+        videoId: undefined,
+        startSeconds: undefined,
+        endSeconds: undefined,
+        attribution: undefined,
+        excerptText: result.calibratedText,
+        preListening: result.lesson.preListening,
+        whileListeningChecks: result.whileListeningChecks,
+        activities: result.lesson.activities,
+        activityTypes: result.lesson.recommendedActivityTypes,
+        updatedAt: new Date().toISOString(),
+      });
+      setMicroDrill(null);
+      setQuickCheckAnswer('');
+      setQuickCheckPassed(null);
+      setStage('listen');
+      setSubmittedNotice(`Passage adapted to CEFR ${nextLevel} (${microDrill.recommendedDirection}).`);
+    } finally {
+      setDiagnosing(false);
+    }
+  }
+
+  function checkMicroDrillAnswer() {
+    if (!microDrill) return;
+    const stopWords = new Set(['the', 'and', 'for', 'with', 'that', 'this', 'first', 'then', 'from', 'your', 'will', 'words']);
+    const keywords = microDrill.scaffoldingHint
+      .toLowerCase()
+      .match(/[a-z]+/g)
+      ?.filter((word) => word.length > 3 && !stopWords.has(word)) ?? [];
+    const responseWords = new Set(quickCheckAnswer.toLowerCase().match(/[a-z]+/g) ?? []);
+    const matches = keywords.filter((word) => responseWords.has(word)).length;
+    setQuickCheckPassed(quickCheckAnswer.trim().length > 0 && matches >= Math.min(2, keywords.length));
   }
 
   async function handleFinishAndSubmit() {
@@ -736,9 +893,52 @@ export function ListeningWorkspace({
 
       await onSubmitAnswers(submission);
 
-      const draft = await generateSlaDiagnosticDraft({ assignment, submission });
+      await runLearnerDiagnosis(submission.autoScore >= 0 ? submission.autoScore : undefined);
+      const diagnosticDraft = await generateSlaDiagnosticDraft({
+        assignment: {
+          title: assignment.title,
+          cefrLevel: assignment.cefrLevel,
+          mode: assignment.mode,
+          topic: assignment.topic,
+          activities: assignment.activities,
+        },
+        student: { displayName: studentName, cefrLevel: assignment.cefrLevel },
+        responses: {
+          ...compAnswers,
+          ...clozeAnswers,
+          gist: gistAnswer,
+          mainIdea: mainIdeaAnswer,
+          reflection: reflectionAnswer,
+          ...customAnswers,
+        },
+        scorePercent: submission.autoScore >= 0 ? submission.autoScore : undefined,
+        replayCount: submission.replayCount,
+        transcriptUsed: showTranscript,
+      });
       if (onSaveFeedbackDraft) {
-        await onSaveFeedbackDraft(draft);
+        const now = new Date().toISOString();
+        await onSaveFeedbackDraft({
+          submissionId: submission.id,
+          assignmentId: assignment.id,
+          teacherId: assignment.teacherId,
+          studentId,
+          draftFeedback: diagnosticDraft.summary,
+          strengths: diagnosticDraft.strengths,
+          growthAreas: diagnosticDraft.areasForGrowth,
+          recommendTranscriptHint: false,
+          transcriptHintReason: '',
+          nextStepRecommendation: {
+            title: assignment.title,
+            author: assignment.author,
+            cefrLevel: diagnosticDraft.recommendedCefr,
+            mode: assignment.mode,
+            topic: assignment.topic,
+            rationale: diagnosticDraft.nextSteps.join(' '),
+          },
+          status: 'pending_review',
+          createdAt: now,
+          updatedAt: now,
+        });
       }
       setSubmittedNotice('Responses submitted for teacher review.');
     } finally {
@@ -887,6 +1087,17 @@ export function ListeningWorkspace({
       {/* STAGE 2: TED VIDEO PLAYER OR AUDIO PLAYER + COMPANION TRANSCRIPT */}
       {stage === 'listen' && (
         <div className="bg-white border border-[#E3E6EC] rounded-xl p-6 sm:p-8 space-y-6">
+          {assignment.whileListeningChecks && assignment.whileListeningChecks.length > 0 && (
+            <div className="p-4 rounded-xl bg-[#EDF2F8]/70 border border-[#C8D6EC] space-y-2">
+              <span className="text-xs font-semibold text-[#244372]">While-Listening Checks</span>
+              {assignment.whileListeningChecks.map((check) => (
+                <p key={check} className="text-xs text-[#141923]">
+                  {check}
+                </p>
+              ))}
+            </div>
+          )}
+
           {videoMedia && (
             <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#E3E6EC]">
               <div className="inline-flex p-1 rounded-lg bg-[#F0F2F5]">
@@ -1264,6 +1475,103 @@ export function ListeningWorkspace({
               your teacher for SLA-informed feedback.
             </p>
           </div>
+
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={diagnosing}
+              onClick={() => void runLearnerDiagnosis()}
+              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-[#244372] rounded-lg disabled:opacity-50 cursor-pointer"
+            >
+              {diagnosing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+              Diagnose &amp; Adapt
+            </button>
+            <button
+              type="button"
+              disabled={diagnosing}
+              onClick={() => void runLearnerDiagnosis(undefined, 'Need scaffolding: focus on weak forms and connected speech.')}
+              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-[#244372] bg-[#EDF2F8] border border-[#C8D6EC] rounded-lg disabled:opacity-50 cursor-pointer"
+            >
+              <Headphones className="w-3.5 h-3.5" />
+              Need Scaffolding
+            </button>
+          </div>
+
+          {microDrill && (
+            <div className="p-5 rounded-xl bg-[#EAF5F3]/60 border border-[#B7E1DA] space-y-4">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <span className="inline-flex px-2.5 py-1 rounded-full bg-white border border-[#B7E1DA] text-[10px] font-semibold text-[#0F766E]">
+                    Autonomous Remediation Micro-Drill
+                  </span>
+                  <h3 className="mt-2 text-sm font-semibold text-[#141923]">
+                    Diagnosed: {microDrill.category}
+                  </h3>
+                  <p className="text-xs text-[#525B6B] mt-1">{microDrill.scaffoldingHint}</p>
+                </div>
+                <button
+                  type="button"
+                  disabled={diagnosing}
+                  onClick={() => void applyAgentNextStep()}
+                  className="inline-flex items-center gap-2 px-3 py-2 text-xs font-medium text-white bg-[#0F766E] rounded-lg disabled:opacity-50 cursor-pointer"
+                >
+                  {diagnosing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ArrowRight className="w-3.5 h-3.5" />}
+                  Apply Agent Next-Step (Step to {microDrill.recommendedCefr})
+                </button>
+              </div>
+              <div className="space-y-2">
+                <p className="text-[11px] font-semibold text-[#0F766E]">Target listening chunks</p>
+                {microDrill.targetPhrases.map((phrase, index) => (
+                  <div
+                    key={`${phrase}_${index}`}
+                    className="flex items-center justify-between gap-3 p-3 rounded-lg bg-white border border-[#D5E6E2] text-xs text-[#141923]"
+                  >
+                    <span>{phrase}</span>
+                    <button
+                      type="button"
+                      onClick={() => void playDrillPhrase(phrase)}
+                      aria-label={`Play listening chunk ${index + 1}`}
+                      className="inline-flex shrink-0 items-center gap-1 px-2.5 py-1 rounded-md bg-[#EDF2F8] text-[#244372] font-medium cursor-pointer"
+                    >
+                      <Play aria-hidden="true" className="w-3 h-3" />
+                      Play
+                    </button>
+                  </div>
+                ))}
+              </div>
+              <div className="space-y-2">
+                <label className="block text-[11px] font-semibold text-[#0F766E]">
+                  Quick remediation check: {microDrill.quickCheck.prompt}
+                </label>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="text"
+                    value={quickCheckAnswer}
+                    onChange={(event) => {
+                      setQuickCheckAnswer(event.target.value);
+                      setQuickCheckPassed(null);
+                    }}
+                    className="flex-1 h-9 px-3 rounded-lg border border-[#CBD1DC] text-xs"
+                    placeholder="Write the listening cue you will use..."
+                  />
+                  <button
+                    type="button"
+                    onClick={checkMicroDrillAnswer}
+                    className="px-3 h-9 rounded-lg border border-[#B7E1DA] text-xs font-medium text-[#0F766E] bg-white cursor-pointer"
+                  >
+                    Check
+                  </button>
+                </div>
+                {quickCheckPassed !== null && (
+                  <p className={`text-xs font-medium ${quickCheckPassed ? 'text-[#0F766E]' : 'text-[#92400E]'}`}>
+                    {quickCheckPassed
+                      ? 'Good work — you identified a useful cue.'
+                      : `Try again. Hint: ${microDrill.scaffoldingHint}`}
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
 
           {(assignment.activities ?? []).map((act) => {
             const meta = ACTIVITY_TYPE_META[act.type];
