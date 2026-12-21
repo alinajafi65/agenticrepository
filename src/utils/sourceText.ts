@@ -4,14 +4,79 @@ const GUTENBERG_END =
   /\*\*\*\s*END OF (?:THE |THIS )?PROJECT GUTENBERG[^\n]*\*\*\*/i;
 const SECTION_HEADING =
   /^\s*(?:(?:chapter|letter|book|part|volume)\s+(?:\d+|[ivxlcdm]+|the\s+\w+)\b|(?:chapter|letter)\s+(?:first|one)\b)/i;
+const NARRATIVE_START_HEADING =
+  /^\s*(?:chapter\s+(?:1|i|first|one)|letter\s+(?:1|i|first|one))\b/i;
 const INDEX_HEADING =
   /^\s*(?:chapter|letter|book|part|volume)\s+(?:\d+|[ivxlcdm]+|the\s+\w+)\s*[.:—-]?\s*$/i;
 const FRONT_MATTER_HEADING =
-  /^\s*(?:table of )?contents\b|^\s*(?:dedication|acknowledg(?:e)?ments?|preface|foreword)\s*[.:—-]?\s*$/i;
+  /^\s*(?:table of )?contents\b|^\s*(?:dedication|acknowledg(?:e)?ments?|preface|foreword|introduction)\s*[.:—-]?\s*$/i;
 const BOILERPLATE_LINE =
   /^\s*(?:project gutenberg(?:'s)?|produced by\b|transcribed by\b|proofread by\b|release date\b|language:\s|ebook #?\d+\b|illustration[s]?\b)/i;
 const WIKIPEDIA_SUMMARY =
   /\(\s*summary from wikipedia\s*\)|\b(?:is|was)\s+(?:a|an)\s+(?:novel|collection of (?:\w+|\d+) stories|short[- ]story collection)\b/i;
+const FRONT_MATTER_MARKERS =
+  /\[Illustration|PUBLISHER|CHISWICK PRESS|CHARING CROSS|Preface by|edited by|translated by/i;
+
+function isNarrativeParagraph(paragraph: string): boolean {
+  const text = paragraph.replace(/\s+/g, ' ').trim();
+  const wordCount = text.split(/\s+/).filter(Boolean).length;
+  const uppercaseCount = (text.match(/[A-Z]/g) ?? []).length;
+  return (
+    text.length >= 120 &&
+    wordCount >= 18 &&
+    /[.!?]["'’”)]*(?:\s|$)/.test(text) &&
+    uppercaseCount <= text.length * 0.45 &&
+    !FRONT_MATTER_MARKERS.test(text)
+  );
+}
+
+function isNarrativeLead(paragraph: string): boolean {
+  const text = paragraph.replace(/\s+/g, ' ').trim();
+  const wordCount = text.split(/\s+/).filter(Boolean).length;
+  const uppercaseCount = (text.match(/[A-Z]/g) ?? []).length;
+  return (
+    text.length >= 20 &&
+    wordCount >= 4 &&
+    /[.!?]["'’”)]*(?:\s|$)/.test(text) &&
+    /\b(?:the|a|an|i|he|she|it|we|they|my|our|who|when|as|of|to|and|but|that|this|there|was|were|is|are|had|has|have)\b/i.test(
+      text
+    ) &&
+    uppercaseCount <= text.length * 0.45 &&
+    !FRONT_MATTER_MARKERS.test(text)
+  );
+}
+
+function findNarrativeStart(lines: string[]): number {
+  const paragraphs: Array<{ start: number; text: string }> = [];
+  let start = 0;
+  while (start < lines.length) {
+    while (start < lines.length && !lines[start].trim()) start += 1;
+    if (start >= lines.length) break;
+    let end = start;
+    while (end + 1 < lines.length && lines[end + 1].trim()) end += 1;
+    paragraphs.push({ start, text: lines.slice(start, end + 1).join(' ').trim() });
+    start = end + 1;
+  }
+
+  for (let index = 0; index < paragraphs.length; index += 1) {
+    const heading = paragraphs[index].text.replace(/\s+/g, ' ').trim();
+    if (!NARRATIVE_START_HEADING.test(heading)) continue;
+
+    let firstProseStart = -1;
+    for (let bodyIndex = index + 1; bodyIndex < paragraphs.length; bodyIndex += 1) {
+      const paragraph = paragraphs[bodyIndex];
+      if (SECTION_HEADING.test(paragraph.text.replace(/\s+/g, ' ').trim())) break;
+      if (isNarrativeParagraph(paragraph.text)) {
+        return firstProseStart >= 0 ? firstProseStart : paragraph.start;
+      }
+      if (firstProseStart < 0 && isNarrativeLead(paragraph.text)) {
+        firstProseStart = paragraph.start;
+      }
+    }
+  }
+
+  return -1;
+}
 
 function isDenseIndexLine(line: string): boolean {
   const labels = line.match(/\b(?:chapter|letter|book|part|volume)\s+(?:\d+|[ivxlcdm]+)\b/gi) ?? [];
@@ -28,22 +93,13 @@ function stripGutenbergEnvelope(raw: string): string {
 }
 
 export function sanitizeSourceText(raw: string): string {
-  const hasGutenbergEnvelope = GUTENBERG_START.test(raw);
-  const text = stripGutenbergEnvelope(raw);
+  const text = stripGutenbergEnvelope(raw)
+    .replace(/\[Illustration:[\s\S]*?\]/gi, '')
+    .replace(/_+([^_]+)_+/g, '$1');
   let lines = text.split('\n');
-  if (hasGutenbergEnvelope) {
-    const firstSection = lines.findIndex((line, index) => {
-      if (!SECTION_HEADING.test(line.trim())) return false;
-      for (const candidate of lines.slice(index + 1, index + 9)) {
-        const nextLine = candidate.trim();
-        if (!nextLine) continue;
-        if (SECTION_HEADING.test(nextLine)) return false;
-        if (nextLine.length >= 120) return true;
-      }
-      return false;
-    });
-    if (firstSection > 0) lines = lines.slice(firstSection);
-  }
+  const narrativeStart = findNarrativeStart(lines);
+  if (narrativeStart >= 0) lines = lines.slice(narrativeStart);
+
   const kept: string[] = [];
   let skippingFrontMatter = false;
   let skippingContents = false;
@@ -89,9 +145,21 @@ export function findUncleanSourceIssues(text: string): string[] {
   if (
     /\*\*\*\s*(?:START|END) OF (?:THE |THIS )?PROJECT GUTENBERG/i.test(text) ||
     /\b(?:produced by|transcribed by|proofread by)\b/i.test(text) ||
-    /^\s*(?:dedication|acknowledg(?:e)?ments?|preface|foreword)\s*$/im.test(text)
+    /^\s*(?:dedication|acknowledg(?:e)?ments?|preface|foreword|introduction)\s*$/im.test(text)
   ) {
     issues.push('Project Gutenberg boilerplate remains in the passage.');
+  }
+  if (FRONT_MATTER_MARKERS.test(text)) {
+    issues.push('Publisher, illustration, or editorial front matter remains in the passage.');
+  }
+  const nonEmptyLines = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  const isAllCapsLine = (line: string) =>
+    /[A-Z]/.test(line) &&
+    !/[a-z]/.test(line) &&
+    (line.match(/[A-Z]/g)?.length ?? 0) >= 4 &&
+    line.length <= 100;
+  if (nonEmptyLines.some((line, index) => isAllCapsLine(line) && isAllCapsLine(nonEmptyLines[index + 1] ?? ''))) {
+    issues.push('Consecutive all-caps printer or imprint lines remain in the passage.');
   }
   if (/^\s*(?:table of )?contents\s*$/im.test(text)) {
     issues.push('A table-of-contents heading remains in the passage.');

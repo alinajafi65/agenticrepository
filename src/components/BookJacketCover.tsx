@@ -28,7 +28,7 @@ export default function BookJacketCover({
         src={src}
         alt={`Cover for ${title}`}
         onError={() => setImageFailed(true)}
-        className={`w-full ${aspectClass} object-cover rounded-lg border border-[#E3E6EC] ${className}`}
+        className={`w-full ${aspectClass} object-contain rounded-lg border border-[#E3E6EC] bg-white ${className}`}
       />
     );
   }
