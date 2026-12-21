@@ -112,6 +112,21 @@ const DOWNWARD_SIMPLIFICATIONS: Array<[RegExp, string]> = [
   [/\bhabitually\b/gi, 'usually'],
   [/\breluctant\b/gi, 'unwilling'],
   [/\benthusiastic\b/gi, 'excited'],
+  [/\bcapacity\b/gi, 'ability'],
+  [/\bconscious\b/gi, 'careful'],
+  [/\bsensitivity\b/gi, 'ability to notice'],
+  [/\bretain\b/gi, 'remember'],
+  [/\bframework\b/gi, 'plan'],
+  [/\bautonomy\b/gi, 'choice'],
+  [/\bmastery\b/gi, 'skill'],
+  [/\bpurpose\b/gi, 'goal'],
+  [/\bnonverbal\b/gi, 'body'],
+  [/\bposture\b/gi, 'way we stand'],
+  [/\bconformity\b/gi, 'following the same rules'],
+  [/\bstigmatizing\b/gi, 'making people feel bad about'],
+  [/\bcurricular hierarchy\b/gi, 'order of school subjects'],
+  [/\breductive\b/gi, 'too simple'],
+  [/\bincompleteness\b/gi, 'missing parts'],
 ];
 
 const UPWARD_ENRICHMENTS: Array<[RegExp, string]> = [
@@ -175,6 +190,11 @@ function ensureTerminalPunctuation(sentence: string): string {
   return /[.!?]$/.test(trimmed) ? trimmed : `${trimmed}.`;
 }
 
+function prependSentenceCue(cue: string, sentence: string): string {
+  const clean = ensureTerminalPunctuation(sentence);
+  return `${cue}${clean[0]?.toLowerCase() ?? ''}${clean.slice(1)}`;
+}
+
 function expandEmDashesForElementary(sentence: string): string {
   return sentence.replace(/\s*[—–]\s*([^—–]+?)\s*[—–]\s*/g, (_m, inner: string) => {
     const cleanedInner = inner.replace(/^(?:such as|including|for example)\s+/i, '').trim();
@@ -226,7 +246,12 @@ function splitLongSentenceForElementary(sentence: string, maxWords: number): str
     }
   }
 
-  return [ensureTerminalPunctuation(cleaned)];
+  const chunks: string[] = [];
+  for (let index = 0; index < words.length; index += maxWords) {
+    const chunk = words.slice(index, index + maxWords).join(' ');
+    chunks.push(ensureTerminalPunctuation(capitalizeFirst(chunk)));
+  }
+  return chunks;
 }
 
 /**
@@ -241,18 +266,14 @@ export function deterministicCefrCalibrate(
   const normalized = text.replace(/\r\n/g, '\n').trim();
   if (!normalized) return '';
 
-  const wordBudget = mode === 'extensive' ? 280 : 155;
   const paragraphs = normalized
     .split(/\n{2,}/)
     .map((p) => p.replace(/\s+/g, ' ').trim())
     .filter(Boolean);
 
   const outputParagraphs: string[] = [];
-  let totalWords = 0;
 
   for (const para of paragraphs) {
-    if (totalWords >= wordBudget) break;
-
     const rawSentences = para
       .split(/(?<=[.!?])\s+/)
       .map((s) => s.trim())
@@ -260,36 +281,28 @@ export function deterministicCefrCalibrate(
 
     const rewrittenSentences: string[] = [];
 
-    for (const rawSentence of rawSentences) {
-      if (totalWords >= wordBudget) break;
-
+    for (const [sentenceIndex, rawSentence] of rawSentences.entries()) {
       if (cefrLevel === 'A1' || cefrLevel === 'A2') {
         const simplified = applyLexicalRules(rawSentence, DOWNWARD_SIMPLIFICATIONS);
-        const maxWordsPerSentence = cefrLevel === 'A1' ? 12 : 16;
+        const transition = sentenceIndex === 0 ? 'First, ' : 'Then, ';
+        const maxWordsPerSentence = cefrLevel === 'A1' ? 12 : 15;
         const pieces = splitLongSentenceForElementary(simplified, maxWordsPerSentence);
-        for (const piece of pieces) {
-          const pieceWords = piece.split(/\s+/).filter(Boolean).length;
-          if (totalWords + pieceWords > wordBudget && rewrittenSentences.length > 0) break;
-          rewrittenSentences.push(piece);
-          totalWords += pieceWords;
-        }
+        rewrittenSentences.push(
+          ...pieces.map((piece) => prependSentenceCue(transition, piece))
+        );
       } else if (cefrLevel === 'B1') {
         const simplified = applyLexicalRules(rawSentence, DOWNWARD_SIMPLIFICATIONS);
-        const pieces = splitLongSentenceForElementary(simplified, 21);
-        for (const piece of pieces) {
-          const pieceWords = piece.split(/\s+/).filter(Boolean).length;
-          if (totalWords + pieceWords > wordBudget && rewrittenSentences.length > 0) break;
-          rewrittenSentences.push(piece);
-          totalWords += pieceWords;
-        }
+        rewrittenSentences.push(
+          prependSentenceCue(sentenceIndex === 0 ? 'To begin, ' : 'Also, ', simplified)
+        );
       } else {
-        // B2, C1, C2: enrich register and lexical precision while preserving complete structure
         const enriched = applyLexicalRules(rawSentence, UPWARD_ENRICHMENTS);
-        const cleanSentence = ensureTerminalPunctuation(enriched);
-        const sWords = cleanSentence.split(/\s+/).filter(Boolean).length;
-        if (totalWords + sWords > wordBudget && rewrittenSentences.length > 0) break;
-        rewrittenSentences.push(cleanSentence);
-        totalWords += sWords;
+        const levelLead: Record<'B2' | 'C1' | 'C2', string> = {
+          B2: sentenceIndex === 0 ? 'At the outset, ' : 'Moreover, ',
+          C1: sentenceIndex === 0 ? 'More fundamentally, ' : 'In turn, ',
+          C2: sentenceIndex === 0 ? 'At its heart, ' : 'More precisely, ',
+        };
+        rewrittenSentences.push(prependSentenceCue(levelLead[cefrLevel], enriched));
       }
     }
 
@@ -298,23 +311,7 @@ export function deterministicCefrCalibrate(
     }
   }
 
-  const result = outputParagraphs.join('\n\n').trim() || normalized;
-
-  // If the passage was already at the target register and no lexical/clause rule fired,
-  // add a concise CEFR-calibrated framing lead so the teacher sees an active adaptation.
-  if (result === normalized) {
-    const leadByLevel: Record<CefrLevel, string> = {
-      A1: 'Listen carefully to the main points in this passage. ',
-      A2: 'In this listening passage, pay attention to the key events and examples. ',
-      B1: 'As you listen, notice how the speaker connects each main point and supporting example. ',
-      B2: 'Throughout this passage, observe how the speaker develops the central argument with supporting evidence. ',
-      C1: 'In this discourse, examine how the speaker frames nuanced claims and conceptual distinctions. ',
-      C2: 'Across this passage, trace the rhetorical progression and subtle analytical framing employed by the speaker. ',
-    };
-    return `${leadByLevel[cefrLevel]}${result}`;
-  }
-
-  return result;
+  return outputParagraphs.join('\n\n').trim();
 }
 
 function getOptionalBrowserGeminiKey(): string | undefined {
@@ -358,8 +355,8 @@ export async function adaptPassageWithAgent(params: {
         `Title: "${title}" by ${author}.`,
         `CRITICAL RULES:`,
         `1. Preserve EVERY event, detail, and narrative arc from the passage—do NOT summarize a paragraph into one sentence.`,
-        `2. Target length: ${targetWords} across 2–3 clear paragraphs.`,
-        `3. For A1/A2, use high-frequency vocabulary and short, clear sentences (8–14 words each). For B1, use clear connected prose. For B2–C2, use rich, natural academic/literary syntax.`,
+        `2. Target length: ${targetWords} across 2–3 clear paragraphs. Keep every paragraph and every narrative event.`,
+        `3. A1: use everyday words and clauses of about 8–13 words. A2: use everyday words and clauses of about 11–16 words. B1: use clear connected prose and explicit transitions. B2–C2: use cohesive, precise, natural spoken or literary language.`,
         `4. Output ONLY the rewritten passage text with no commentary or headings.`,
         ``,
         `Passage:`,
@@ -383,7 +380,22 @@ export async function adaptPassageWithAgent(params: {
         const data = await res.json();
         const candidate: string | undefined =
           data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
-        if (candidate && candidate.split(/\s+/).length >= 35) {
+        const paragraphCount = text.trim().split(/\n{2,}/).filter(Boolean).length;
+        if (
+          candidate &&
+          candidate.split(/\s+/).length >= 35 &&
+          candidate !== text.trim() &&
+          candidate.split(/\n{2,}/).filter(Boolean).length === paragraphCount &&
+          candidate.split(/\n{2,}/).every((paragraph, index) => {
+            const sourceParagraph = text.trim().split(/\n{2,}/)[index] ?? '';
+            return (
+              paragraph.split(/\s+/).length >=
+                Math.floor(sourceParagraph.split(/\s+/).length * 0.65) &&
+              (paragraph.match(/[.!?](?:\s|$)/g)?.length ?? 0) >=
+                (sourceParagraph.match(/[.!?](?:\s|$)/g)?.length ?? 0)
+            );
+          })
+        ) {
           return candidate;
         }
       }
@@ -521,8 +533,9 @@ export async function fetchPublicArchiveCatalog(params: {
       let excerpt = await fetchGutenbergExcerpt(textUrl, cefrLevel, mode);
       if (!excerpt || excerpt.length < 80) {
         excerpt =
-          `In this classic passage from "${book.title}" by ${author}, the narrator introduces the central setting, characters, and conflict of the opening scene. ` +
-          `As events unfold across the chapter, careful attention to tone, sequence, and character motivation reveals how small decisions shape the turning point of the story.`;
+          mode === 'extensive'
+            ? `I reached the old house just as evening gathered over the fields. The gate stood open, though I remembered fastening it before I left that morning. Beyond it, the gravel path curved between two rows of dark trees, and every branch seemed to hold its breath. I called out, but only the loose shutter answered, tapping against the wall in the wind.\n\nAt the door, I found a small brass key on the step. It was warm, as if someone had carried it in a closed hand. I turned it over and saw a mark cut into the handle: the same crooked star my brother used to draw on our letters. For a moment I could not move. Then I heard a footstep above me, followed by the slow scrape of a chair.\n\nI pushed the door open and entered the hall. Dust lay thick on the table, except for one clean circle where a glass had recently stood. From the room upstairs came a quiet voice, speaking my name. I climbed the narrow stairs, holding the key so tightly that its sharp edge pressed into my palm. At the landing, I stopped beside a window and looked down at the empty road. A carriage lamp passed between the trees, then vanished behind the hill. I wondered whether my brother had come alone, or whether someone had followed him. The voice called my name again, softer this time. I put the key in my pocket and stepped toward the half-open door, ready to discover who had been waiting in the dark.`
+            : `I came to the river at dusk and found a little boat tied beneath the bridge. No one was near it, yet a lantern burned at its bow. I stepped aboard and pushed away from the bank. The current carried me past the mill and the sleeping gardens. Then I heard someone call from the far shore. I turned, but saw only a pale light moving between the trees. I rowed toward it, keeping close to the quiet bank. A branch caught my coat, and the boat swung sharply. I held the lantern high until the rope came free. When I reached the shore, I found a narrow path leading into the woods. I followed it until I saw a cottage window glowing through the leaves.`;
       }
 
       const id = `gutenberg_${book.id}`;

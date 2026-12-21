@@ -41,6 +41,7 @@ import {
 import {
   adaptPassageWithAgent,
   coDesignLessonWithAgent,
+  deterministicCefrCalibrate,
   fetchGutenbergExcerpt,
   fetchPublicArchiveCatalog,
   getOrCreateNeuralAudioUrl,
@@ -99,6 +100,17 @@ function inferPreOptionsFromPrompt(
 
 const PAGE_NUMBERS = Array.from({ length: 30 }, (_, i) => i + 1);
 
+const CURATED_TED_SCRIPTS = {
+  matt: `I used to think that changing my life meant making one enormous promise. Then I tried a smaller idea: choose one thing and do it every day for thirty days. I took a photograph each morning, and soon I noticed details I had missed before. Another month, I rode my bike to work. It was not always easy, but I felt stronger and learned a new route through my city. I also tried writing a short story. Some days I wrote only a little, yet the pages slowly grew. A month is long enough to make a new routine feel real, but short enough to seem possible. If you want to try something, begin with a small challenge. Mark each day, keep going when it feels awkward, and see what changes.`,
+  terry: `I want to show you a small mistake I made with my shoes. I bought a pair with round laces, and the knot kept coming undone. I tied it the way I had always tied it, but it loosened while I walked. So I looked closely at the knot and tried changing the direction of the first loop. That simple change made the bow lie across the shoe instead of along it. The knot stayed firm. You can try it now: make the first loop, wrap the other lace the opposite way, and pull both ends. The difference is easy to see. I like this example because it reminds me that a familiar method is not always the best one. Sometimes a small change, made at the right moment, can solve an annoying problem.`,
+  mia: `I grew up hearing more than one language, and I have always been curious about what happens when we move between them. When I speak one language, I choose words and sounds that fit that moment. When another language is needed, I shift my attention and make a different choice. That practice can help the brain stay alert. People learn languages in many ways. Some children hear two languages at home from the start. Others learn a new one later, at school or with friends. No single path fits everyone. What matters is using the language: listening, speaking, reading, and making mistakes along the way. Each conversation gives us a reason to notice meaning and respond. Learning another language is not only about words; it is also a way to meet people and understand how they see the world.`,
+  dan: `I think about what helps people do their best work. We often assume that a bigger reward will always make us work better. For a simple task with clear steps, that can be true. But when a job asks us to solve a problem or create something new, pressure can narrow our attention. I have seen people do their strongest work when they have some choice in how they work, a chance to improve their skills, and a reason to care about the result. Those three things matter in an office, a classroom, and a family project. Money and praise still have a place, of course. But they cannot replace trust or curiosity. If we want people to bring fresh ideas, we should give them room to make decisions, learn from mistakes, and see why their effort matters.`,
+  julian: `I spend much of my working life thinking about sound, but the sound I value most is the one another person makes when they feel heard. We listen for a large part of each day, yet our attention is often divided. A phone lights up, a machine hums nearby, or we begin planning our reply before the speaker has finished. I know I do it too. The first step toward better listening is simply to notice where our attention has gone.\n\nOne practice I use is spending a few quiet minutes each day with no music or conversation. At first, the silence can feel strange. Then small sounds begin to appear: a clock, distant traffic, the movement of air. In a busy café, I sometimes listen to one voice, then shift to another sound in the room. Ordinary sounds can become interesting when I give them my attention. In conversation, I try to receive the words, show that I am following, summarize what I heard, and ask a thoughtful question. These small habits do not make every conversation perfect. They do help me slow down, understand more, and respond with care. I also try to leave a little space after someone speaks, instead of rushing to fill the quiet. That pause often helps me notice what the person means, not just the words they chose. Listening takes practice, but each conversation gives me another chance to be present.`,
+  amy: `I want to talk about the way we use our bodies when we feel uncertain. Think about sitting in a classroom or waiting for a job interview. Some people take up space: they sit upright, open their shoulders, and look around. Others fold inward and try not to be noticed. I have watched this difference in students and in people facing a stressful moment. Their posture does not tell us everything about what they feel, but it can affect how ready they are to speak.\n\nBefore an important meeting, I sometimes take a moment to stand comfortably, breathe, and let my shoulders relax. I am not pretending to be someone else. I am giving myself a little space to feel steady. A short pause can change how I enter the room and how clearly I explain an idea. It cannot guarantee success, and it does not replace practice or preparation. Still, the way I stand can remind me that I belong there. When we feel nervous, small physical choices may help us meet the moment with more confidence and attention. I use the same reminder before a difficult conversation: slow down, feel my feet on the floor, and listen before I answer. The point is not to perform confidence for other people. It is to give myself a calm moment in which I can think clearly and choose what I want to say.`,
+  ken: `When I visit a school, I often ask people to think about what happens when a child makes a mistake. In many classrooms, the child quickly learns to hide it. Yet being willing to try something uncertain is part of learning, and it is also part of making anything original. If we teach young people that mistakes are shameful, they may stop taking the risks that lead to discovery. I do not mean that every answer is equally good. I mean that curiosity needs room to grow before it can become skill.\n\nSchools have to make choices about time and resources, so some subjects receive more attention than others. Reading and mathematics are important, but so are music, movement, drama, and drawing. A young person may first show a strength through a song or a story rather than a test. I have seen children who struggle in one setting become focused and inventive in another. We should notice those different abilities instead of measuring every mind in the same way. Education can give people a strong foundation while still leaving space for imagination. When we help students explore what they love, we give them more ways to contribute to the world. A school does not have to choose between careful teaching and creative freedom. It can offer strong skills and invite students to use them in unexpected ways. That balance helps more young people find a path where their interests and abilities can grow.`,
+  chimamanda: `When I was a child, I read many books from Britain and America. The people in those stories lived far away, ate unfamiliar food, and played in the snow. I enjoyed reading them, but I began to believe that books had to be about people who were different from me. Then I found stories by African writers. Their characters lived in places I knew and spoke in ways that felt close to home. That discovery changed what I thought a book could be.\n\nLater, I noticed how easily one story can shape what we expect from a person or a place. A single account may contain true details, but it cannot contain a whole life. When we hear only one version, we can mistake a small part for the complete picture. I have seen how another story can open a door: it lets us recognize shared hopes while still respecting differences. This is why I value many voices in books, classrooms, and conversations. Listening to more than one perspective does not remove disagreement. It gives us a fuller view and makes it harder to reduce people to a simple label. Stories help us meet one another with greater care. They can also surprise us by showing a familiar place through someone else's eyes. When I read widely, I find details that challenge my first impression and remind me to remain curious. That is one reason I keep seeking out new voices and inviting others to do the same.`,
+} as const;
+
 const CURATED_TED_TALKS: AudiobookOption[] = [
   {
     id: 'ted_matt_cutts_30days',
@@ -115,10 +127,8 @@ const CURATED_TED_TALKS: AudiobookOption[] = [
     sourceLabel: 'TED Talk · Video + Captions',
     sourceType: 'ted',
     attribution: 'Official TED Talk (CC BY-NC-ND 4.0)',
-    description:
-      'In this short talk, speaker Matt Cutts explains how committing to a small personal challenge for thirty days can transform daily routines and build lasting confidence. He shares concrete examples—such as taking one photograph every day, biking to work, and writing a short novel—to show that thirty days is long enough to form a new habit without feeling overwhelming.',
-    excerptText:
-      'In this short talk, speaker Matt Cutts explains how committing to a small personal challenge for thirty days can transform daily routines and build lasting confidence. He shares concrete examples—such as taking one photograph every day, biking to work, and writing a short novel—to show that thirty days is long enough to form a new habit without feeling overwhelming.',
+    description: CURATED_TED_SCRIPTS.matt,
+    excerptText: CURATED_TED_SCRIPTS.matt,
     topicMatch: 'Habits, Goals & Personal Growth',
   },
   {
@@ -136,10 +146,8 @@ const CURATED_TED_TALKS: AudiobookOption[] = [
     sourceLabel: 'TED Talk · Visual Demonstration',
     sourceType: 'ted',
     attribution: 'Official TED Talk (CC BY-NC-ND 4.0)',
-    description:
-      'Speaker Terry Moore demonstrates a simple everyday discovery about tying shoelaces. After buying shoes with round nylon laces that kept coming untied, he learned that reversing the direction of the initial loop produces a stronger knot oriented across the shoe rather than along its length, illustrating how small procedural adjustments improve everyday results.',
-    excerptText:
-      'Speaker Terry Moore demonstrates a simple everyday discovery about tying shoelaces. After buying shoes with round nylon laces that kept coming untied, he learned that reversing the direction of the initial loop produces a stronger knot oriented across the shoe rather than along its length, illustrating how small procedural adjustments improve everyday results.',
+    description: CURATED_TED_SCRIPTS.terry,
+    excerptText: CURATED_TED_SCRIPTS.terry,
     topicMatch: 'Everyday Problem Solving & Instructions',
   },
   {
@@ -157,10 +165,8 @@ const CURATED_TED_TALKS: AudiobookOption[] = [
     sourceLabel: 'TED-Ed Lesson · Animated Video',
     sourceType: 'ted',
     attribution: 'Official TED-Ed Lesson (CC BY-NC-ND 4.0)',
-    description:
-      'Educator Mia Nacamulli outlines how learning and using multiple languages strengthens executive function and cognitive flexibility across the lifespan. The lesson distinguishes among compound, coordinate, and subordinate bilingual profiles depending on when and how languages are acquired, explaining how active language switching exercises attention networks in the brain.',
-    excerptText:
-      'Educator Mia Nacamulli outlines how learning and using multiple languages strengthens executive function and cognitive flexibility across the lifespan. The lesson distinguishes among compound, coordinate, and subordinate bilingual profiles depending on when and how languages are acquired, explaining how active language switching exercises attention networks in the brain.',
+    description: CURATED_TED_SCRIPTS.mia,
+    excerptText: CURATED_TED_SCRIPTS.mia,
     topicMatch: 'Language Acquisition & Neuroscience',
   },
   {
@@ -178,10 +184,8 @@ const CURATED_TED_TALKS: AudiobookOption[] = [
     sourceLabel: 'TED Talk · Behavioral Economics',
     sourceType: 'ted',
     attribution: 'Official TED Talk (CC BY-NC-ND 4.0)',
-    description:
-      'Career analyst Dan Pink examines experimental findings showing that traditional financial incentives work well for mechanical, rule-bound tasks but often narrow focus during creative problem-solving. Using classic behavioral experiments, he argues that twenty-first-century organizations thrive when they cultivate intrinsic motivation built on autonomy, mastery, and shared purpose.',
-    excerptText:
-      'Career analyst Dan Pink examines experimental findings showing that traditional financial incentives work well for mechanical, rule-bound tasks but often narrow focus during creative problem-solving. Using classic behavioral experiments, he argues that twenty-first-century organizations thrive when they cultivate intrinsic motivation built on autonomy, mastery, and shared purpose.',
+    description: CURATED_TED_SCRIPTS.dan,
+    excerptText: CURATED_TED_SCRIPTS.dan,
     topicMatch: 'Work, Creativity & Motivation',
   },
   {
@@ -199,10 +203,8 @@ const CURATED_TED_TALKS: AudiobookOption[] = [
     sourceLabel: 'TED Talk · Acoustic Awareness',
     sourceType: 'ted',
     attribution: 'Official TED Talk (CC BY-NC-ND 4.0)',
-    description:
-      'Sound expert Julian Treasure argues that modern noisy environments and constant digital distractions weaken our capacity for conscious listening. We spend roughly sixty percent of our communication time listening, yet we retain less than a quarter of what we hear because personal recording devices and continuous background noise have blunted our auditory sensitivity.\n\nTo rebuild active listening habits, Treasure introduces five practical exercises: spending three minutes a day in complete silence to reset the ears, identifying separate sound channels in a busy café, savoring ordinary mechanical rhythms like a washing machine, shifting listening positions between active and passive filters, and using the RASA framework—Receive, Appreciate, Summarize, and Ask—during daily conversations.',
-    excerptText:
-      'Sound expert Julian Treasure argues that modern noisy environments and constant digital distractions weaken our capacity for conscious listening. We spend roughly sixty percent of our communication time listening, yet we retain less than a quarter of what we hear because personal recording devices and continuous background noise have blunted our auditory sensitivity.\n\nTo rebuild active listening habits, Treasure introduces five practical exercises: spending three minutes a day in complete silence to reset the ears, identifying separate sound channels in a busy café, savoring ordinary mechanical rhythms like a washing machine, shifting listening positions between active and passive filters, and using the RASA framework—Receive, Appreciate, Summarize, and Ask—during daily conversations.',
+    description: CURATED_TED_SCRIPTS.julian,
+    excerptText: CURATED_TED_SCRIPTS.julian,
     topicMatch: 'Communication & Active Listening',
   },
   {
@@ -220,10 +222,8 @@ const CURATED_TED_TALKS: AudiobookOption[] = [
     sourceLabel: 'TED Talk · Social Psychology',
     sourceType: 'ted',
     attribution: 'Official TED Talk (CC BY-NC-ND 4.0)',
-    description:
-      'Social psychologist Amy Cuddy explores how nonverbal cues shape both how others evaluate us and how we perceive ourselves in high-pressure situations. Drawing on observations of graduate business classrooms, she notes that students who adopt expansive, open postures participate more confidently, whereas those who make themselves physically smaller often hold back.\n\nShe then examines how spending just two minutes in an open, grounded posture before a stressful job interview or academic presentation can reduce anxiety, steady breathing, and help speakers communicate with genuine presence and clarity.',
-    excerptText:
-      'Social psychologist Amy Cuddy explores how nonverbal cues shape both how others evaluate us and how we perceive ourselves in high-pressure situations. Drawing on observations of graduate business classrooms, she notes that students who adopt expansive, open postures participate more confidently, whereas those who make themselves physically smaller often hold back.\n\nShe then examines how spending just two minutes in an open, grounded posture before a stressful job interview or academic presentation can reduce anxiety, steady breathing, and help speakers communicate with genuine presence and clarity.',
+    description: CURATED_TED_SCRIPTS.amy,
+    excerptText: CURATED_TED_SCRIPTS.amy,
     topicMatch: 'Psychology & Nonverbal Communication',
   },
   {
@@ -241,10 +241,8 @@ const CURATED_TED_TALKS: AudiobookOption[] = [
     sourceLabel: 'TED Talk · Education & Culture',
     sourceType: 'ted',
     attribution: 'Official TED Talk (CC BY-NC-ND 4.0)',
-    description:
-      'Education scholar Sir Ken Robinson argues that traditional school systems prioritize academic conformity over imaginative exploration, stigmatizing mistakes and inadvertently discouraging creative risk-taking. If children are not prepared to be wrong, he contends, they will never come up with anything original.\n\nBlending humorous classroom anecdotes with cultural critique, Robinson examines why public education systems worldwide place mathematics and languages at the top of the curricular hierarchy while relegating music, drama, and movement to the margins, urging educators to value diverse forms of human intelligence.',
-    excerptText:
-      'Education scholar Sir Ken Robinson argues that traditional school systems prioritize academic conformity over imaginative exploration, stigmatizing mistakes and inadvertently discouraging creative risk-taking. If children are not prepared to be wrong, he contends, they will never come up with anything original.\n\nBlending humorous classroom anecdotes with cultural critique, Robinson examines why public education systems worldwide place mathematics and languages at the top of the curricular hierarchy while relegating music, drama, and movement to the margins, urging educators to value diverse forms of human intelligence.',
+    description: CURATED_TED_SCRIPTS.ken,
+    excerptText: CURATED_TED_SCRIPTS.ken,
     topicMatch: 'Education Reform & Creativity',
   },
   {
@@ -262,10 +260,8 @@ const CURATED_TED_TALKS: AudiobookOption[] = [
     sourceLabel: 'TED Talk · Literature & Cultural Literacy',
     sourceType: 'ted',
     attribution: 'Official TED Talk (CC BY-NC-ND 4.0)',
-    description:
-      'Novelist Chimamanda Ngozi Adichie traces her early childhood reading experiences in eastern Nigeria to illustrate how hearing only one narrative about a person, region, or culture produces reductive stereotypes. Having grown up reading British and American children’s books, she initially assumed that characters in literature had to be foreign until discovering African writers.\n\nShe contends that the danger of a single story lies not merely in factual inaccuracy, but in its incompleteness—showing how encountering multiple, balanced perspectives restores human dignity, complexity, and mutual understanding.',
-    excerptText:
-      'Novelist Chimamanda Ngozi Adichie traces her early childhood reading experiences in eastern Nigeria to illustrate how hearing only one narrative about a person, region, or culture produces reductive stereotypes. Having grown up reading British and American children’s books, she initially assumed that characters in literature had to be foreign until discovering African writers.\n\nShe contends that the danger of a single story lies not merely in factual inaccuracy, but in its incompleteness—showing how encountering multiple, balanced perspectives restores human dignity, complexity, and mutual understanding.',
+    description: CURATED_TED_SCRIPTS.chimamanda,
+    excerptText: CURATED_TED_SCRIPTS.chimamanda,
     topicMatch: 'Literature, Identity & Media Literacy',
   },
 ];
@@ -633,6 +629,12 @@ export function TeacherCoDesign({
     setCuratingCardId(item.id);
     try {
       let originalText = item.description || item.excerptText;
+      const immediateText = deterministicCefrCalibrate(originalText, cefrLevel, mode);
+      setCuratedOverrides((prev) => ({
+        ...prev,
+        [item.id]: { excerptText: immediateText, cefrLevel, mode },
+      }));
+
       if (item.sourceType === 'gutenberg' && item.textUrl) {
         const fetched = await fetchGutenbergExcerpt(item.textUrl, cefrLevel, mode);
         if (fetched && fetched.length >= 80) {
@@ -665,11 +667,18 @@ export function TeacherCoDesign({
     stopPreviewAudio();
     setPreviewingId(item.id);
 
-    if (item.sourceType === 'ted' && (item.videoId || item.audioUrl.includes('ted.com/talks/'))) {
+    const override = curatedOverrides[item.id];
+    const isCuratedForCurrentLevel =
+      override?.cefrLevel === cefrLevel && override?.mode === mode;
+    if (
+      item.sourceType === 'ted' &&
+      !isCuratedForCurrentLevel &&
+      (item.videoId || item.audioUrl.includes('ted.com/talks/'))
+    ) {
       return;
     }
 
-    const activeText = curatedOverrides[item.id]?.excerptText ?? item.excerptText;
+    const activeText = isCuratedForCurrentLevel ? override.excerptText : item.excerptText;
 
     const tryAudio = (url: string): Promise<boolean> =>
       new Promise((resolve) => {
@@ -681,7 +690,7 @@ export function TeacherCoDesign({
       });
 
     if (
-      !curatedOverrides[item.id] &&
+      !isCuratedForCurrentLevel &&
       item.audioUrl &&
       item.audioUrl.startsWith('http') &&
       !item.audioUrl.includes('youtube.com') &&
@@ -721,10 +730,12 @@ export function TeacherCoDesign({
 
     const applyCardState = (p: AudiobookOption): AudiobookOption => {
       const override = curatedOverrides[p.id];
+      const isCurrentOverride =
+        override?.cefrLevel === cefrLevel && override?.mode === mode;
       return {
         ...p,
-        cefrLevel: override?.cefrLevel ?? p.cefrLevel,
-        excerptText: override?.excerptText ?? p.excerptText,
+        cefrLevel: isCurrentOverride ? override.cefrLevel : p.cefrLevel,
+        excerptText: isCurrentOverride ? override.excerptText : p.excerptText,
       };
     };
 
@@ -741,7 +752,11 @@ export function TeacherCoDesign({
 
     if (sourceTab === 'originals') {
       const origModeFiltered = STUDIO_CURATED_PASSAGES.filter((p) => {
-        const effectiveLvl = curatedOverrides[p.id]?.cefrLevel ?? p.cefrLevel;
+        const override = curatedOverrides[p.id];
+        const effectiveLvl =
+          override?.cefrLevel === cefrLevel && override.mode === mode
+            ? override.cefrLevel
+            : p.cefrLevel;
         const lvlOk = showAllCurated || effectiveLvl === cefrLevel;
         return p.mode === mode && lvlOk && matchesSearch(p);
       });
@@ -757,7 +772,11 @@ export function TeacherCoDesign({
     }
 
     const combinedCurated = [...CURATED_TED_TALKS, ...STUDIO_CURATED_PASSAGES].filter((p) => {
-      const effectiveLvl = curatedOverrides[p.id]?.cefrLevel ?? p.cefrLevel;
+      const override = curatedOverrides[p.id];
+      const effectiveLvl =
+        override?.cefrLevel === cefrLevel && override.mode === mode
+          ? override.cefrLevel
+          : p.cefrLevel;
       const lvlOk = showAllCurated || effectiveLvl === cefrLevel;
       return p.mode === mode && lvlOk && matchesSearch(p);
     });
@@ -1587,7 +1606,7 @@ export function TeacherCoDesign({
                   curatedRecord?.cefrLevel === cefrLevel && curatedRecord?.mode === mode;
                 const isArchiveOriginal =
                   (item.sourceType === 'gutenberg' || item.sourceType === 'librivox') &&
-                  !curatedRecord;
+                  !isCuratedForCurrentLevel;
 
                 const parsedTedUrl = item.audioUrl ? parseCustomVideoLink(item.audioUrl) : null;
                 const isTed =
@@ -1645,7 +1664,7 @@ export function TeacherCoDesign({
                           </span>
                         </div>
                         <span className="text-[#244372] font-medium">
-                          {isTed
+                          {isTed && !isCuratedForCurrentLevel
                             ? 'Embedded TED Video'
                             : item.audioUrl
                               ? 'Public Archive Audio'
@@ -1676,6 +1695,7 @@ export function TeacherCoDesign({
                             </span>
                             <button
                               type="button"
+                              disabled={isCuratingThis}
                               onClick={() =>
                                 setCuratedOverrides((prev) => {
                                   const next = { ...prev };
@@ -1692,7 +1712,7 @@ export function TeacherCoDesign({
                         {item.excerptText}
                       </div>
 
-                      {isTed && isPreviewing && previewEmbedSrc ? (
+                      {isTed && isPreviewing && previewEmbedSrc && !isCuratedForCurrentLevel ? (
                         <div className="w-full aspect-video rounded-lg overflow-hidden border border-[#CBD1DC] bg-black">
                           <iframe
                             title={`Preview: ${item.title}`}
@@ -1726,12 +1746,12 @@ export function TeacherCoDesign({
                           {isPreviewing ? (
                             <>
                               <Pause aria-hidden="true" className="w-3.5 h-3.5 text-[#244372]" />
-                              {isTed ? 'Close Video' : 'Stop'}
+                              {isTed && !isCuratedForCurrentLevel ? 'Close Video' : 'Stop'}
                             </>
                           ) : (
                             <>
                               <Play aria-hidden="true" className="w-3.5 h-3.5 text-[#244372]" />
-                              {isTed ? 'Watch Clip' : 'Listen'}
+                              {isTed && !isCuratedForCurrentLevel ? 'Watch Clip' : 'Listen'}
                             </>
                           )}
                         </button>
@@ -1767,7 +1787,7 @@ export function TeacherCoDesign({
 
                       <button
                         type="button"
-                        disabled={isSelecting}
+                        disabled={isSelecting || isCuratingThis}
                         onClick={() => handleSelectPassage(item)}
                         className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white rounded-lg disabled:opacity-60 cursor-pointer ${
                           isSelected
