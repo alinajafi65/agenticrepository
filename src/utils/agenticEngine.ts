@@ -51,15 +51,24 @@ export interface AgentPipelineRun {
 const gutenbergCache = new Map<string, string>();
 
 const DOWNWARD_SIMPLIFICATIONS: Array<[RegExp, string]> = [
+  [/\brely heavily on\b/gi, 'use'],
+  [/\bdeclarative sentence\b/gi, 'simple statement'],
+  [/\bgenuine enthusiasm\b/gi, 'real excitement'],
+  [/\bironic skepticism\b/gi, 'joking doubt'],
+  [/\bnuclear stress\b/gi, 'the main strong word'],
+  [/\bboundary tone\b/gi, 'voice ending'],
+  [/\butterances\b/gi, 'spoken words'],
+  [/\bseldom\b/gi, 'almost never'],
+  [/\bdecode\b/gi, 'understand'],
+  [/\bsolely\b/gi, 'only'],
+  [/\benthusiasm\b/gi, 'excitement'],
+  [/\bsignal\b/gi, 'show'],
   [/\bspontaneous conversation\b/gi, 'everyday talk'],
   [/\blexical semantics\b/gi, 'word meanings'],
   [/\bprosodic cues\b/gi, 'how a voice goes up and down'],
   [/\bprosody\b/gi, 'how a voice goes up and down'],
   [/\btonic prominence\b/gi, 'stressing a key word'],
-  [/\bnuclear stress\b/gi, 'stress on a key word'],
-  [/\bdeclarative sentence\b/gi, 'statement'],
   [/\bhedged reluctance\b/gi, 'sounding unsure'],
-  [/\bironic skepticism\b/gi, 'joking'],
   [/\breluctance\b/gi, 'not wanting to'],
   [/\bskepticism\b/gi, 'doubt'],
   [/\bspontaneous\b/gi, 'unplanned'],
@@ -311,8 +320,11 @@ function splitLongSentenceForElementary(sentence: string, maxWords: number): str
 
   const splitPatterns: RegExp[] = [
     /;\s+/,
-    /,\s+(and|but|so|yet)\s+/i,
-    /\s+(and|but|so|yet)\s+/i,
+    /:\s+/,
+    /,\s+(who|which|that|where|when|whose)\s+/i,
+    /\s+(who|which|that|where|when|whose)\s+/i,
+    /,\s+(and|but|or|nor|for|so|yet)\s+/i,
+    /\s+(and|but|or|nor|for|so|yet)\s+/i,
   ];
 
   for (const regex of splitPatterns) {
@@ -324,7 +336,15 @@ function splitLongSentenceForElementary(sentence: string, maxWords: number): str
       const right = connector ? `${connector} ${rightContent}` : rightContent;
       const leftWords = left.split(/\s+/).filter(Boolean);
       const rightWords = right.split(/\s+/).filter(Boolean);
-      if (leftWords.length >= 4 && rightWords.length >= 4) {
+      const isCoordinatingConjunction =
+        typeof connector === 'string' &&
+        /^(?:and|but|or|nor|for|so|yet)$/i.test(connector);
+      const beginsIndependentClause =
+        /^(?:(?:I|you|he|she|it|we|they|there|this|that)\s+\w+|(?:the|a|an)\s+\w+\s+(?:is|are|was|were|has|have|had|does|do|did|can|could|will|would|should|may|might|must|[a-z]+s\b|[a-z]+ed\b))/i.test(
+          rightContent
+        );
+      if (isCoordinatingConjunction && !beginsIndependentClause) continue;
+      if (leftWords.length >= 3 && rightWords.length >= 3) {
         return [
           ...splitLongSentenceForElementary(ensureTerminalPunctuation(left), maxWords),
           ...splitLongSentenceForElementary(
@@ -336,12 +356,7 @@ function splitLongSentenceForElementary(sentence: string, maxWords: number): str
     }
   }
 
-  const chunks: string[] = [];
-  for (let index = 0; index < words.length; index += maxWords) {
-    const chunk = words.slice(index, index + maxWords).join(' ');
-    chunks.push(ensureTerminalPunctuation(capitalizeFirst(chunk)));
-  }
-  return chunks;
+  return [ensureTerminalPunctuation(cleaned)];
 }
 
 /**
@@ -1308,7 +1323,11 @@ function auditCalibratedPassage(
       );
     }
 
-    const jargon = /\b(?:lexical semantics|prosodic cues|tonic prominence|nuclear stress|declarative sentence|hedged reluctance|ironic skepticism|methodology|theoretical framework|phonology|morphology|pragmatics|empirical evidence|cohesive|phenomenon|implication|substantial|conversational|cognitive flexibility|executive function|intrinsic motivation)\b/i;
+    if (sentences.some((sentence) => sentence.trim().split(/\s+/).filter(Boolean).length < 3)) {
+      issues.push('Broken sentence fragments shorter than three words remain.');
+    }
+
+    const jargon = /\b(?:utterances|seldom|decode|solely|enthusiasm|skepticism|boundary tone|lexical semantics|prosodic cues|tonic prominence|nuclear stress|declarative sentence|hedged reluctance|ironic skepticism|methodology|theoretical framework|phonology|morphology|pragmatics|empirical evidence|cohesive|phenomenon|implication|substantial|conversational|cognitive flexibility|executive function|intrinsic motivation)\b/i;
     if (jargon.test(text)) {
       issues.push('Advanced academic or SLA jargon remains in the elementary-level passage.');
     }
