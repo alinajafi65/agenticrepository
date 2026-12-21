@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { findUncleanSourceIssues, sanitizeSourceText, truncateAtSentenceBoundary } from './sourceText';
 import { deterministicCefrCalibrate } from './agenticEngine';
+import { getVerifiedClassicExcerpt } from './archiveFallback';
 import type { CefrLevel } from '../types';
 
 test('Frankenstein Gutenberg cleanup removes letter and chapter contents runs', () => {
@@ -45,6 +46,38 @@ It is a truth universally acknowledged, that a single man in possession of a goo
   assert.match(cleaned, /^It is a truth universally acknowledged/);
   assert.doesNotMatch(cleaned, /DEDICATION|ACKNOWLEDGMENTS|Produced by|PROJECT GUTENBERG/);
   assert.deepEqual(findUncleanSourceIssues(cleaned), []);
+});
+
+test('Gutenberg cleanup skips table-of-contents headings before the Critic gate', () => {
+  const contents = Array.from({ length: 5 }, (_, index) => `Chapter ${index + 1}`).join('\n');
+  const raw = `*** START OF THE PROJECT GUTENBERG EBOOK ***
+THE PROJECT GUTENBERG EBOOK
+A CLASSIC NOVEL
+CONTENTS
+${contents}
+
+Chapter 1
+
+The traveler arrived at the house before sunset and found the doors standing open. He called to the family, but nobody answered, so he entered the quiet hall and waited for someone to return.
+*** END OF THE PROJECT GUTENBERG EBOOK ***`;
+
+  const cleaned = sanitizeSourceText(raw);
+  assert.match(cleaned, /The traveler arrived/);
+  assert.doesNotMatch(cleaned, /CONTENTS|Chapter 5|PROJECT GUTENBERG|A CLASSIC NOVEL/);
+  assert.deepEqual(findUncleanSourceIssues(cleaned), []);
+});
+
+test('featured classic fallbacks are clean and Critic-verified', () => {
+  for (const title of [
+    'Pride and Prejudice — Chapter 1',
+    'Frankenstein',
+    'Moby-Dick',
+    "Alice's Adventures in Wonderland",
+  ]) {
+    const excerpt = getVerifiedClassicExcerpt({ title });
+    assert.ok(excerpt.length >= 80, `${title} should have a verified fallback`);
+    assert.deepEqual(findUncleanSourceIssues(excerpt), []);
+  }
 });
 
 test('summary truncation keeps complete sentences and never cuts a word', () => {

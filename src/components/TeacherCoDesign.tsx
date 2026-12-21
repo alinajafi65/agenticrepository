@@ -39,7 +39,7 @@ import {
   type UserProfile,
 } from '../types';
 import {
-  fetchGutenbergExcerpt,
+  fetchGutenbergExcerptWithTrace,
   fetchPublicArchiveCatalog,
   getOrCreateNeuralAudioUrl,
   runAgenticPedagogyPipeline,
@@ -48,6 +48,7 @@ import {
 } from '../utils/agenticEngine';
 import { findUncleanSourceIssues, sanitizeSourceText } from '../utils/sourceText';
 import { resolveStoryIllustration } from '../utils/storyMedia';
+import { getVerifiedClassicExcerpt } from '../utils/archiveFallback';
 
 interface TeacherCoDesignProps {
   teacherId: string;
@@ -61,11 +62,12 @@ type PreListeningOptionId = 'vocab' | 'prediction' | 'context' | 'guiding_questi
 
 function getVerifiedCuratedExcerpt(option: AudiobookOption): string {
   const excerpt = sanitizeSourceText(option.excerptText);
-  return option.excerptText.trim() !== option.description.trim() &&
+  const cardExcerpt = option.excerptText.trim() !== option.description.trim() &&
     excerpt.length >= 80 &&
     findUncleanSourceIssues(excerpt).length === 0
     ? excerpt
     : '';
+  return cardExcerpt || getVerifiedClassicExcerpt(option);
 }
 
 const PRE_LISTENING_OPTIONS: Array<{
@@ -647,10 +649,12 @@ export function TeacherCoDesign({
     try {
       let originalText = sanitizeSourceText(item.excerptText);
       let usedCuratedFallback = false;
+      let extractionTraceNote = '';
 
       if (item.sourceType === 'gutenberg' && item.textUrl) {
-        const fetched = await fetchGutenbergExcerpt(item.textUrl, cefrLevel, mode);
-        const cleanedFetched = sanitizeSourceText(fetched);
+        const fetched = await fetchGutenbergExcerptWithTrace(item.textUrl, cefrLevel, mode);
+        const cleanedFetched = sanitizeSourceText(fetched.excerpt);
+        extractionTraceNote = fetched.traceNote ?? '';
         const curatedFallback = getVerifiedCuratedExcerpt(item);
         if (cleanedFetched.length >= 80 && findUncleanSourceIssues(cleanedFetched).length === 0) {
           originalText = cleanedFetched;
@@ -658,7 +662,9 @@ export function TeacherCoDesign({
           originalText = curatedFallback;
           usedCuratedFallback = true;
         } else {
-          throw new Error('Project Gutenberg extraction was not clean; source curation was blocked.');
+          throw new Error(
+            'No verified clean excerpt was available after retrying alternate Gutenberg slices.'
+          );
         }
       }
 
@@ -669,9 +675,10 @@ export function TeacherCoDesign({
         cefrLevel,
         mode,
       });
+      if (extractionTraceNote) pipeline.trace[0].issues.push(extractionTraceNote);
       if (usedCuratedFallback) {
         pipeline.trace[0].issues.push(
-          'Gutenberg extraction failed; used the verified curated excerpt shown on the source card.'
+          'Live Gutenberg text was unavailable or unclean; used a verified clean excerpt instead.'
         );
       }
       setAgentTrace(pipeline.trace);
@@ -851,10 +858,12 @@ export function TeacherCoDesign({
           ? existingOverride.excerptText
           : sanitizeSourceText(option.excerptText);
       let usedCuratedFallback = false;
+      let extractionTraceNote = '';
 
       if (option.sourceType === 'gutenberg' && option.textUrl && !existingOverride) {
-        const realExcerpt = await fetchGutenbergExcerpt(option.textUrl, cefrLevel, mode);
-        const cleanedFetched = sanitizeSourceText(realExcerpt);
+        const realExcerpt = await fetchGutenbergExcerptWithTrace(option.textUrl, cefrLevel, mode);
+        const cleanedFetched = sanitizeSourceText(realExcerpt.excerpt);
+        extractionTraceNote = realExcerpt.traceNote ?? '';
         const curatedFallback = getVerifiedCuratedExcerpt(option);
         if (cleanedFetched.length >= 80 && findUncleanSourceIssues(cleanedFetched).length === 0) {
           activeExcerpt = cleanedFetched;
@@ -867,7 +876,9 @@ export function TeacherCoDesign({
           activeExcerpt = curatedFallback;
           usedCuratedFallback = true;
         } else {
-          throw new Error('Project Gutenberg extraction was not clean; source selection was blocked.');
+          throw new Error(
+            'No verified clean excerpt was available after retrying alternate Gutenberg slices.'
+          );
         }
       }
 
@@ -880,9 +891,10 @@ export function TeacherCoDesign({
         topic: topicQuery || option.topicMatch,
         selectedActivityTypes: defaultPostTypes,
       });
+      if (extractionTraceNote) pipeline.trace[0].issues.push(extractionTraceNote);
       if (usedCuratedFallback) {
         pipeline.trace[0].issues.push(
-          'Gutenberg extraction failed; used the verified curated excerpt shown on the source card.'
+          'Live Gutenberg text was unavailable or unclean; used a verified clean excerpt instead.'
         );
       }
       activeExcerpt = pipeline.calibratedText;
@@ -1771,7 +1783,7 @@ export function TeacherCoDesign({
                   author: item.author,
                   cefrLevel: item.cefrLevel,
                 });
-                const coverSrc = item.illustrationUrl || fallbackCover;
+                const coverSrc = resolveStoryIllustration(item);
                 const wordCount = item.excerptText.trim().split(/\s+/).filter(Boolean).length;
 
                 const previewEmbedSrc = item.videoId

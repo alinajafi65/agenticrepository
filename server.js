@@ -30,7 +30,16 @@ function sanitizeSourceText(raw) {
   const text = stripGutenbergEnvelope(raw);
   let lines = text.split("\n");
   if (hasGutenbergEnvelope) {
-    const firstSection = lines.findIndex((line) => SECTION_HEADING.test(line.trim()));
+    const firstSection = lines.findIndex((line, index) => {
+      if (!SECTION_HEADING.test(line.trim())) return false;
+      for (const candidate of lines.slice(index + 1, index + 9)) {
+        const nextLine = candidate.trim();
+        if (!nextLine) continue;
+        if (SECTION_HEADING.test(nextLine)) return false;
+        if (nextLine.length >= 120) return true;
+      }
+      return false;
+    });
     if (firstSection > 0) lines = lines.slice(firstSection);
   }
   const kept = [];
@@ -58,6 +67,25 @@ function sanitizeSourceText(raw) {
     kept.push(rawLine);
   }
   return kept.join("\n").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+function findUncleanSourceIssues(text) {
+  const issues = [];
+  if (/\*\*\*\s*(?:START|END) OF (?:THE |THIS )?PROJECT GUTENBERG/i.test(text) || /\b(?:produced by|transcribed by|proofread by)\b/i.test(text) || /^\s*(?:dedication|acknowledg(?:e)?ments?|preface|foreword)\s*$/im.test(text)) {
+    issues.push("Project Gutenberg boilerplate remains in the passage.");
+  }
+  if (/^\s*(?:table of )?contents\s*$/im.test(text)) {
+    issues.push("A table-of-contents heading remains in the passage.");
+  }
+  const indexLabels = text.match(/\b(?:chapter|letter)\s+(?:\d+|[ivxlcdm]+)\b/gi) ?? [];
+  if (indexLabels.length >= 6) {
+    issues.push("Chapter or letter index density remains in the passage.");
+  }
+  if (text.trim() && (!/[.!?]["'’”)]*\s*$/.test(text.trim()) || /\b(?:and|but|because|although|which|that|when|while|if|to|of|with|for),?\s*[.!?]["'’”)]*$/i.test(
+    text.trim()
+  ))) {
+    issues.push("The passage ends mid-clause or without terminal punctuation.");
+  }
+  return issues;
 }
 function truncateAtSentenceBoundary(text, maxLength) {
   const normalized = text.trim();
@@ -352,7 +380,8 @@ function cleanGutenbergExcerpt(rawText) {
     wordCount += paragraph.split(/\s+/).filter(Boolean).length;
     if (wordCount >= targetWords) break;
   }
-  return truncateAtSentenceBoundary(selected.join(" "), 1e3);
+  const excerpt = truncateAtSentenceBoundary(selected.join(" "), 1e3);
+  return excerpt.length >= 80 && findUncleanSourceIssues(excerpt).length === 0 ? excerpt : "";
 }
 function isAllowedGutenbergHost(rawUrl) {
   try {
@@ -361,6 +390,15 @@ function isAllowedGutenbergHost(rawUrl) {
     return parsed.hostname === "www.gutenberg.org" || parsed.hostname === "gutenberg.org";
   } catch {
     return false;
+  }
+}
+function getAlternateGutenbergTextUrl(rawUrl) {
+  try {
+    const parsed = new URL(rawUrl);
+    const ebookId = parsed.pathname.match(/^\/ebooks\/(\d+)\/?$/)?.[1];
+    return ebookId ? `https://www.gutenberg.org/cache/epub/${ebookId}/pg${ebookId}.txt` : "";
+  } catch {
+    return "";
   }
 }
 function parseServerVideoUrl(rawUrl) {
@@ -660,29 +698,54 @@ async function startServer() {
       return;
     }
     try {
-      const resp = await fetchWithTimeout(
-        textUrl.replace(/^http:\/\//i, "https://"),
-        { headers: { Range: "bytes=0-32000", "User-Agent": "TESOL-Listening-Studio/1.0" } },
-        7e3
-      );
-      if (!resp.ok) {
-        res.status(502).json({
-          error: { code: "GUTENBERG_EXCERPT_UNAVAILABLE", message: "Could not retrieve plain-text excerpt." },
-          excerpt: null
-        });
-        return;
+      const sourceUrl = textUrl.replace(/^http:\/\//i, "https://");
+      const alternateUrl = getAlternateGutenbergTextUrl(sourceUrl);
+      const attempts = [
+        { url: sourceUrl, start: 0 },
+        { url: sourceUrl, start: 32e3 },
+        { url: sourceUrl, start: 64e3 },
+        ...alternateUrl ? [{ url: alternateUrl, start: 0 }] : []
+      ];
+      let traceNote = "The opening archive slice was not clean; a later text slice or alternate Gutenberg text file was checked.";
+      for (let index = 0; index < attempts.length; index += 1) {
+        const attempt = attempts[index];
+        const end = attempt.start + 31999;
+        try {
+          const resp = await fetchWithTimeout(
+            attempt.url,
+            {
+              headers: {
+                Range: `bytes=${attempt.start}-${end}`,
+                "User-Agent": "TESOL-Listening-Studio/1.0"
+              }
+            },
+            5e3
+          );
+          if (!resp.ok) continue;
+          const rawText = await resp.text();
+          const chunkStart = resp.status === 200 ? attempt.start : 0;
+          const excerpt = cleanGutenbergExcerpt(rawText.slice(chunkStart, chunkStart + 32e3));
+          if (!excerpt) continue;
+          res.json({
+            excerpt,
+            ...index > 0 ? { traceNote } : {}
+          });
+          return;
+        } catch {
+          traceNote = "The opening archive slice timed out or was blocked; alternate Gutenberg slices were checked.";
+        }
       }
-      const chunk = (await resp.text()).slice(0, 32e3);
-      const excerpt = cleanGutenbergExcerpt(chunk);
-      if (!excerpt) {
-        res.status(422).json({ error: "No readable opening paragraph found.", excerpt: null });
-        return;
-      }
-      res.json({ excerpt });
+      traceNote = "Live Gutenberg text remained unavailable or unclean after alternate slices were checked.";
+      res.status(422).json({
+        error: { code: "GUTENBERG_EXCERPT_UNAVAILABLE", message: "No clean readable excerpt was found." },
+        excerpt: null,
+        traceNote
+      });
     } catch {
       res.status(502).json({
         error: { code: "GUTENBERG_EXCERPT_UNAVAILABLE", message: "Timed out contacting Project Gutenberg." },
-        excerpt: null
+        excerpt: null,
+        traceNote: "Live Gutenberg text could not be fetched after alternate slices were attempted."
       });
     }
   });

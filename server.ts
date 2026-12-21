@@ -4,7 +4,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI } from '@google/genai';
-import { sanitizeSourceText, truncateAtSentenceBoundary } from './src/utils/sourceText';
+import {
+  findUncleanSourceIssues,
+  sanitizeSourceText,
+  truncateAtSentenceBoundary,
+} from './src/utils/sourceText';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -347,7 +351,8 @@ function cleanGutenbergExcerpt(rawText: string): string {
     wordCount += paragraph.split(/\s+/).filter(Boolean).length;
     if (wordCount >= targetWords) break;
   }
-  return truncateAtSentenceBoundary(selected.join(' '), 1000);
+  const excerpt = truncateAtSentenceBoundary(selected.join(' '), 1000);
+  return excerpt.length >= 80 && findUncleanSourceIssues(excerpt).length === 0 ? excerpt : '';
 }
 
 function isAllowedGutenbergHost(rawUrl: string): boolean {
@@ -357,6 +362,16 @@ function isAllowedGutenbergHost(rawUrl: string): boolean {
     return parsed.hostname === 'www.gutenberg.org' || parsed.hostname === 'gutenberg.org';
   } catch {
     return false;
+  }
+}
+
+function getAlternateGutenbergTextUrl(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl);
+    const ebookId = parsed.pathname.match(/^\/ebooks\/(\d+)\/?$/)?.[1];
+    return ebookId ? `https://www.gutenberg.org/cache/epub/${ebookId}/pg${ebookId}.txt` : '';
+  } catch {
+    return '';
   }
 }
 
@@ -762,29 +777,58 @@ async function startServer() {
       return;
     }
     try {
-      const resp = await fetchWithTimeout(
-        textUrl.replace(/^http:\/\//i, 'https://'),
-        { headers: { Range: 'bytes=0-32000', 'User-Agent': 'TESOL-Listening-Studio/1.0' } },
-        7000
-      );
-      if (!resp.ok) {
-        res.status(502).json({
-          error: { code: 'GUTENBERG_EXCERPT_UNAVAILABLE', message: 'Could not retrieve plain-text excerpt.' },
-          excerpt: null,
-        });
-        return;
+      const sourceUrl = textUrl.replace(/^http:\/\//i, 'https://');
+      const alternateUrl = getAlternateGutenbergTextUrl(sourceUrl);
+      const attempts = [
+        { url: sourceUrl, start: 0 },
+        { url: sourceUrl, start: 32000 },
+        { url: sourceUrl, start: 64000 },
+        ...(alternateUrl ? [{ url: alternateUrl, start: 0 }] : []),
+      ];
+      let traceNote = 'The opening archive slice was not clean; a later text slice or alternate Gutenberg text file was checked.';
+
+      for (let index = 0; index < attempts.length; index += 1) {
+        const attempt = attempts[index];
+        const end = attempt.start + 31999;
+        try {
+          const resp = await fetchWithTimeout(
+            attempt.url,
+            {
+              headers: {
+                Range: `bytes=${attempt.start}-${end}`,
+                'User-Agent': 'TESOL-Listening-Studio/1.0',
+              },
+            },
+            5000
+          );
+          if (!resp.ok) continue;
+
+          const rawText = await resp.text();
+          const chunkStart = resp.status === 200 ? attempt.start : 0;
+          const excerpt = cleanGutenbergExcerpt(rawText.slice(chunkStart, chunkStart + 32000));
+          if (!excerpt) continue;
+
+          res.json({
+            excerpt,
+            ...(index > 0 ? { traceNote } : {}),
+          });
+          return;
+        } catch {
+          traceNote = 'The opening archive slice timed out or was blocked; alternate Gutenberg slices were checked.';
+        }
       }
-      const chunk = (await resp.text()).slice(0, 32000);
-      const excerpt = cleanGutenbergExcerpt(chunk);
-      if (!excerpt) {
-        res.status(422).json({ error: 'No readable opening paragraph found.', excerpt: null });
-        return;
-      }
-      res.json({ excerpt });
+
+      traceNote = 'Live Gutenberg text remained unavailable or unclean after alternate slices were checked.';
+      res.status(422).json({
+        error: { code: 'GUTENBERG_EXCERPT_UNAVAILABLE', message: 'No clean readable excerpt was found.' },
+        excerpt: null,
+        traceNote,
+      });
     } catch {
       res.status(502).json({
         error: { code: 'GUTENBERG_EXCERPT_UNAVAILABLE', message: 'Timed out contacting Project Gutenberg.' },
         excerpt: null,
+        traceNote: 'Live Gutenberg text could not be fetched after alternate slices were attempted.',
       });
     }
   });

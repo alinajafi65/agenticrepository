@@ -30,7 +30,16 @@ export function sanitizeSourceText(raw: string): string {
   const text = stripGutenbergEnvelope(raw);
   let lines = text.split('\n');
   if (hasGutenbergEnvelope) {
-    const firstSection = lines.findIndex((line) => SECTION_HEADING.test(line.trim()));
+    const firstSection = lines.findIndex((line, index) => {
+      if (!SECTION_HEADING.test(line.trim())) return false;
+      for (const candidate of lines.slice(index + 1, index + 9)) {
+        const nextLine = candidate.trim();
+        if (!nextLine) continue;
+        if (SECTION_HEADING.test(nextLine)) return false;
+        if (nextLine.length >= 120) return true;
+      }
+      return false;
+    });
     if (firstSection > 0) lines = lines.slice(firstSection);
   }
   const kept: string[] = [];

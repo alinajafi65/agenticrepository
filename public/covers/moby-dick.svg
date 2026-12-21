@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 450">
+  <defs>
+    <linearGradient id="sea" x2="0" y2="1">
+      <stop stop-color="#d8e1d4"/>
+      <stop offset=".48" stop-color="#5a8990"/>
+      <stop offset="1" stop-color="#183c50"/>
+    </linearGradient>
+  </defs>
+  <rect width="800" height="450" fill="#17394b"/>
+  <rect x="28" y="24" width="744" height="402" rx="8" fill="url(#sea)"/>
+  <rect x="43" y="39" width="714" height="372" rx="5" fill="none" stroke="#f0dfb6" stroke-width="2"/>
+  <path d="M52 316 Q155 276 258 316 T464 316 T670 316 T800 316 V450 H0Z" fill="#17394b" opacity=".72"/>
+  <path d="M0 353 Q120 325 240 353 T480 353 T720 353 T960 353" fill="none" stroke="#dce8df" stroke-width="5" opacity=".58"/>
+  <path d="M438 316 Q500 231 560 281 Q597 308 650 302 Q600 345 529 339Z" fill="#eef0df" opacity=".92"/>
+  <text x="400" y="100" text-anchor="middle" fill="#17394b" font-family="Georgia,serif" font-size="22" letter-spacing="7">HERMAN MELVILLE</text>
+  <text x="400" y="174" text-anchor="middle" fill="#17394b" font-family="Georgia,serif" font-size="58" font-weight="bold">MOBY-DICK</text>
+  <text x="400" y="214" text-anchor="middle" fill="#17394b" font-family="Georgia,serif" font-size="18" letter-spacing="5">OR, THE WHALE</text>
+  <text x="400" y="390" text-anchor="middle" fill="#f5ecd7" font-family="Georgia,serif" font-size="16" letter-spacing="4">A CLASSIC NOVEL</text>
+</svg>
