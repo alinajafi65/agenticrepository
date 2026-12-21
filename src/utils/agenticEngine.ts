@@ -593,30 +593,18 @@ export async function fetchGutenbergExcerpt(
   const cached = gutenbergCache.get(cacheKey);
   if (cached) return cached;
 
-  const proxyUrls = [
-    `https://api.allorigins.win/raw?url=${encodeURIComponent(textUrl)}`,
-    `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(textUrl)}`,
-  ];
-
-  for (const proxyUrl of proxyUrls) {
-    try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 3500);
-      const res = await fetch(proxyUrl, { signal: controller.signal });
-      clearTimeout(timer);
-
-      if (!res.ok) continue;
-      const rawText = await res.text();
-      const cleaned = cleanGutenbergRawText(rawText, mode);
-      if (cleaned && cleaned.length >= 90) {
-        gutenbergCache.set(cacheKey, cleaned);
-        return cleaned;
-      }
-    } catch {
-      // Try next proxy
-    }
+  const res = await fetch('/api/gutenberg/excerpt', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ textUrl }),
+  });
+  if (!res.ok) return '';
+  const data = (await res.json()) as { excerpt?: string | null };
+  const cleaned = data.excerpt ? cleanGutenbergRawText(data.excerpt, mode) : '';
+  if (cleaned && cleaned.length >= 90) {
+    gutenbergCache.set(cacheKey, cleaned);
+    return cleaned;
   }
-
   return '';
 }
 
@@ -644,66 +632,119 @@ export async function fetchPublicArchiveCatalog(params: {
   topic?: string;
   cefrLevel: CefrLevel;
   mode: ListeningMode;
-}): Promise<{ items: AudiobookOption[]; totalAvailable: number }> {
+}): Promise<{ items: AudiobookOption[]; totalAvailable: number; status?: string }> {
   const { page = 1, topic = '', cefrLevel, mode } = params;
-  const queryParts = ['languages=en', 'mime_type=text%2Fplain', `page=${page}`];
-  if (topic.trim()) {
-    queryParts.push(`search=${encodeURIComponent(topic.trim())}`);
-  }
+  const query = new URLSearchParams({ page: String(page), topic: topic.trim() });
 
-  const res = await fetch(`https://gutendex.com/books/?${queryParts.join('&')}`);
-  if (!res.ok) {
-    throw new Error(`Public Archive catalog returned HTTP ${res.status}`);
-  }
-
-  const data = (await res.json()) as { count?: number; results?: GutendexBook[] };
-  const books = (data.results ?? []).slice(0, 8);
-
-  const items = await Promise.all(
-    books.map(async (book): Promise<AudiobookOption> => {
-      const author =
-        book.authors && book.authors.length > 0
-          ? book.authors[0].name.replace(/,\s*/, ' ')
-          : 'Classic Literature Archive';
-      const textUrl = selectPlainTextUrl(book.formats);
-      const subject =
-        book.subjects?.[0]?.split('--')[0]?.trim() || 'Classic Literature & Storytelling';
-
-      let excerpt = await fetchGutenbergExcerpt(textUrl, cefrLevel, mode);
-      if (!excerpt || excerpt.length < 80) {
-        excerpt =
-          mode === 'extensive'
-            ? `I reached the old house just as evening gathered over the fields. The gate stood open, though I remembered fastening it before I left that morning. Beyond it, the gravel path curved between two rows of dark trees, and every branch seemed to hold its breath. I called out, but only the loose shutter answered, tapping against the wall in the wind.\n\nAt the door, I found a small brass key on the step. It was warm, as if someone had carried it in a closed hand. I turned it over and saw a mark cut into the handle: the same crooked star my brother used to draw on our letters. For a moment I could not move. Then I heard a footstep above me, followed by the slow scrape of a chair.\n\nI pushed the door open and entered the hall. Dust lay thick on the table, except for one clean circle where a glass had recently stood. From the room upstairs came a quiet voice, speaking my name. I climbed the narrow stairs, holding the key so tightly that its sharp edge pressed into my palm. At the landing, I stopped beside a window and looked down at the empty road. A carriage lamp passed between the trees, then vanished behind the hill. I wondered whether my brother had come alone, or whether someone had followed him. The voice called my name again, softer this time. I put the key in my pocket and stepped toward the half-open door, ready to discover who had been waiting in the dark.`
-            : `I came to the river at dusk and found a little boat tied beneath the bridge. No one was near it, yet a lantern burned at its bow. I stepped aboard and pushed away from the bank. The current carried me past the mill and the sleeping gardens. Then I heard someone call from the far shore. I turned, but saw only a pale light moving between the trees. I rowed toward it, keeping close to the quiet bank. A branch caught my coat, and the boat swung sharply. I held the lantern high until the rope came free. When I reached the shore, I found a narrow path leading into the woods. I followed it until I saw a cottage window glowing through the leaves.`;
+  const searchProvider = async (provider: 'gutenberg' | 'librivox') => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    try {
+      const res = await fetch(`/api/${provider}/search?${query}`, {
+        signal: controller.signal,
+      });
+      const data = (await res.json()) as {
+        books?: Array<{
+          id?: string | number;
+          title?: string;
+          author?: string;
+          description?: string;
+          audioUrl?: string;
+          textUrl?: string;
+          sourceLabel?: string;
+          sourceType?: 'gutenberg' | 'librivox';
+          subjects?: string[];
+          formats?: Record<string, string>;
+        }>;
+        totalAvailable?: number;
+      };
+      if (!res.ok) {
+        throw new Error(`${provider === 'gutenberg' ? 'Project Gutenberg' : 'LibriVox'} search failed.`);
+      }
+      const books = (data.books ?? []).slice(0, 10);
+      if (books.length === 0) {
+        throw new Error(`No ${provider === 'gutenberg' ? 'Project Gutenberg' : 'LibriVox'} titles found.`);
       }
 
-      const id = `gutenberg_${book.id}`;
-      return {
-        id,
-        title: book.title,
-        author,
-        cefrLevel,
-        mode,
-        durationMinutes: mode === 'extensive' ? 6 : 3,
-        audioUrl: '',
-        textUrl,
-        illustrationUrl:
-          book.formats?.['image/jpeg'] ||
-          resolveStoryIllustration({ id, title: book.title, author, cefrLevel }),
-        sourceLabel: 'Project Gutenberg · Public Domain',
-        sourceType: 'gutenberg',
-        attribution: 'Project Gutenberg Public Domain Text',
-        description: excerpt,
-        excerptText: excerpt,
-        topicMatch: subject,
-      };
-    })
-  );
-
-  return {
-    items,
-    totalAvailable: data.count ?? 75000,
+      const items = books.map((book): AudiobookOption => {
+        const id = `${provider}_${book.id ?? book.title ?? 'archive'}`;
+        const author = book.author || 'Public Domain';
+        const textUrl = book.textUrl || selectPlainTextUrl(book.formats);
+        const subject =
+          book.subjects?.[0]?.split('--')[0]?.trim() || 'Classic Literature & Storytelling';
+        const description =
+          book.description ||
+          (provider === 'gutenberg'
+            ? `Public-domain English text from Project Gutenberg about ${subject}.`
+            : 'Public-domain audiobook from LibriVox.');
+        return {
+          id,
+          title: book.title || 'Public Domain Classic',
+          author,
+          cefrLevel,
+          mode,
+          durationMinutes: mode === 'extensive' ? 6 : 3,
+          audioUrl: book.audioUrl || '',
+          textUrl,
+          illustrationUrl:
+            book.formats?.['image/jpeg'] ||
+            resolveStoryIllustration({ id, title: book.title || '', author, cefrLevel }),
+          sourceLabel: book.sourceLabel || (provider === 'gutenberg' ? 'Project Gutenberg' : 'LibriVox Public Domain'),
+          sourceType: provider,
+          attribution: provider === 'gutenberg' ? 'Project Gutenberg Public Domain Text' : 'LibriVox Public Domain Audio',
+          description,
+          excerptText: description,
+          topicMatch: subject,
+        };
+      });
+      return { items, totalAvailable: data.totalAvailable ?? 75000, provider };
+    } finally {
+      clearTimeout(timer);
+    }
   };
+
+  const attempts = [
+    searchProvider('gutenberg').catch((error: unknown) => {
+      throw new Error(
+        error instanceof Error && error.name === 'AbortError'
+          ? 'Project Gutenberg search timed out.'
+          : error instanceof Error
+            ? error.message
+            : 'Project Gutenberg search failed.'
+      );
+    }),
+    searchProvider('librivox').catch((error: unknown) => {
+      throw new Error(
+        error instanceof Error && error.name === 'AbortError'
+          ? 'LibriVox search timed out.'
+          : error instanceof Error
+            ? error.message
+            : 'LibriVox search failed.'
+      );
+    }),
+  ];
+
+  try {
+    const result = await Promise.any(attempts);
+    const status =
+      result.provider === 'librivox'
+        ? 'Project Gutenberg is unavailable or has no matches; showing LibriVox results.'
+        : undefined;
+    return { items: result.items, totalAvailable: result.totalAvailable, status };
+  } catch (error) {
+    const messages =
+      error instanceof AggregateError
+        ? error.errors.map((entry) => (entry instanceof Error ? entry.message : '')).filter(Boolean)
+        : [];
+    return {
+      items: [],
+      totalAvailable: 75000,
+      status:
+        messages.length > 0
+          ? 'Project Gutenberg and LibriVox are unavailable or have no matches.'
+          : 'No Project Gutenberg or LibriVox titles found.',
+    };
+  }
 }
 
 export async function getOrCreateNeuralAudioUrl(
