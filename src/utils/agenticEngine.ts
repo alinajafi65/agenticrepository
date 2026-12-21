@@ -13,6 +13,59 @@ export type NarratorVoiceName = 'Aoede' | 'Kore' | 'Puck' | 'Charon' | 'Zephyr' 
 const gutenbergCache = new Map<string, string>();
 
 const DOWNWARD_SIMPLIFICATIONS: Array<[RegExp, string]> = [
+  [/\bspontaneous conversation\b/gi, 'everyday talk'],
+  [/\blexical semantics\b/gi, 'word meanings'],
+  [/\bprosodic cues\b/gi, 'how a voice goes up and down'],
+  [/\bprosody\b/gi, 'how a voice goes up and down'],
+  [/\btonic prominence\b/gi, 'stressing a key word'],
+  [/\bnuclear stress\b/gi, 'stress on a key word'],
+  [/\bdeclarative sentence\b/gi, 'statement'],
+  [/\bhedged reluctance\b/gi, 'sounding unsure'],
+  [/\bironic skepticism\b/gi, 'joking'],
+  [/\breluctance\b/gi, 'not wanting to'],
+  [/\bskepticism\b/gi, 'doubt'],
+  [/\bspontaneous\b/gi, 'unplanned'],
+  [/\btechnical\b/gi, 'special'],
+  [/\bacademic\b/gi, 'school'],
+  [/\bregister\b/gi, 'way of speaking'],
+  [/\btimbre\b/gi, 'sound of a voice'],
+  [/\bpitch\b/gi, 'how high or low a voice sounds'],
+  [/\brhythm\b/gi, 'beat'],
+  [/\bcohesive\b/gi, 'well connected'],
+  [/\bnuance\b/gi, 'small difference'],
+  [/\bphonology\b/gi, 'speech sounds'],
+  [/\bmorphology\b/gi, 'word parts'],
+  [/\bsyntax\b/gi, 'word order'],
+  [/\bsemantics\b/gi, 'word meaning'],
+  [/\blexicon\b/gi, 'words'],
+  [/\blexical\b/gi, 'word'],
+  [/\bdiscourse\b/gi, 'talk'],
+  [/\bpragmatics\b/gi, 'how words work in a situation'],
+  [/\bintonation\b/gi, 'how the voice rises and falls'],
+  [/\bstress pattern\b/gi, 'way a word is stressed'],
+  [/\bphonetic\b/gi, 'speech sound'],
+  [/\bphonological\b/gi, 'speech sound'],
+  [/\bgrammatical\b/gi, 'word'],
+  [/\bdeclarative\b/gi, 'statement'],
+  [/\bprosodic\b/gi, 'voice'],
+  [/\bempirical evidence\b/gi, 'facts from what people saw'],
+  [/\bmethodology\b/gi, 'way of doing the work'],
+  [/\btheoretical framework\b/gi, 'main idea'],
+  [/\binterpretation\b/gi, 'meaning'],
+  [/\bimplication\b/gi, 'effect'],
+  [/\bphenomenon\b/gi, 'event'],
+  [/\bphenomena\b/gi, 'events'],
+  [/\bconversational\b/gi, 'spoken'],
+  [/\bcommunication\b/gi, 'talk'],
+  [/\binteraction\b/gi, 'conversation'],
+  [/\bintention\b/gi, 'plan'],
+  [/\bconvey\b/gi, 'show'],
+  [/\bindicate\b/gi, 'show'],
+  [/\bperceive\b/gi, 'see'],
+  [/\bperception\b/gi, 'what someone sees'],
+  [/\babstract\b/gi, 'hard to see'],
+  [/\bconceptual\b/gi, 'about ideas'],
+  [/\bcomplexity\b/gi, 'difficulty'],
   [/\bnevertheless\b/gi, 'however'],
   [/\bnonetheless\b/gi, 'still'],
   [/\bsubsequently\b/gi, 'later'],
@@ -220,18 +273,17 @@ function splitLongSentenceForElementary(sentence: string, maxWords: number): str
 
   const splitPatterns: RegExp[] = [
     /;\s+/,
-    /,\s+(?:and|but|so|yet)\s+/i,
-    /\s+(?:however|therefore|meanwhile|consequently),?\s+/i,
-    /,\s+(?:which|while|whereas|although|though|because|since|where|illustrating|showing|explaining)\s+/i,
-    /\s+(?:because|although|whereas|while)\s+/i,
-    /,\s+(?=[a-z]{2,}\s+[a-z]{2,})/i,
+    /,\s+(and|but|so|yet)\s+/i,
+    /\s+(and|but|so|yet)\s+/i,
   ];
 
   for (const regex of splitPatterns) {
     const match = regex.exec(cleaned);
     if (match && match.index !== undefined) {
       const left = cleaned.slice(0, match.index).trim();
-      const right = cleaned.slice(match.index + match[0].length).trim();
+      const connector = match[1];
+      const rightContent = cleaned.slice(match.index + match[0].length).trim();
+      const right = connector ? `${connector} ${rightContent}` : rightContent;
       const leftWords = left.split(/\s+/).filter(Boolean);
       const rightWords = right.split(/\s+/).filter(Boolean);
       if (leftWords.length >= 4 && rightWords.length >= 4) {
@@ -284,12 +336,9 @@ export function deterministicCefrCalibrate(
     for (const [sentenceIndex, rawSentence] of rawSentences.entries()) {
       if (cefrLevel === 'A1' || cefrLevel === 'A2') {
         const simplified = applyLexicalRules(rawSentence, DOWNWARD_SIMPLIFICATIONS);
-        const transition = sentenceIndex === 0 ? 'First, ' : 'Then, ';
-        const maxWordsPerSentence = cefrLevel === 'A1' ? 12 : 15;
+        const maxWordsPerSentence = cefrLevel === 'A1' ? 9 : 13;
         const pieces = splitLongSentenceForElementary(simplified, maxWordsPerSentence);
-        rewrittenSentences.push(
-          ...pieces.map((piece) => prependSentenceCue(transition, piece))
-        );
+        rewrittenSentences.push(...pieces);
       } else if (cefrLevel === 'B1') {
         const simplified = applyLexicalRules(rawSentence, DOWNWARD_SIMPLIFICATIONS);
         rewrittenSentences.push(
@@ -332,28 +381,19 @@ export async function adaptPassageWithAgent(params: {
 
     if (res.ok) {
       const data = (await res.json()) as { adaptedText?: string | null };
-      const candidate = typeof data?.adaptedText === 'string' ? data.adaptedText.trim() : undefined;
-      const paragraphCount = text.trim().split(/\n{2,}/).filter(Boolean).length;
-      if (
-        candidate &&
-        candidate.split(/\s+/).length >= 35 &&
-        candidate !== text.trim() &&
-        candidate.split(/\n{2,}/).filter(Boolean).length === paragraphCount &&
-        candidate.split(/\n{2,}/).every((paragraph, index) => {
-          const sourceParagraph = text.trim().split(/\n{2,}/)[index] ?? '';
-          return (
-            paragraph.split(/\s+/).length >=
-              Math.floor(sourceParagraph.split(/\s+/).length * 0.65) &&
-            (paragraph.match(/[.!?](?:\s|$)/g)?.length ?? 0) >=
-              (sourceParagraph.match(/[.!?](?:\s|$)/g)?.length ?? 0)
-          );
-        })
-      ) {
+      const candidate =
+        typeof data?.adaptedText === 'string' ? data.adaptedText.trim() : '';
+      if (candidate) {
         return candidate;
       }
+      console.warn('Gemini passage adaptation returned no adapted text; using local calibration.');
+    } else {
+      console.warn(
+        `Gemini passage adaptation request failed (${res.status}); using local calibration.`
+      );
     }
-  } catch {
-    // Fall back to deterministic CEFR rewrite below
+  } catch (error) {
+    console.warn('Gemini passage adaptation could not complete; using local calibration.', error);
   }
 
   return deterministicCefrCalibrate(text, cefrLevel, mode);

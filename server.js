@@ -721,17 +721,29 @@ Return ONLY valid JSON with 3 distinct CEFR-${cefrLevel}-appropriate options (ea
     }
     const title = String(body.title ?? "").slice(0, 200);
     const author = String(body.author ?? "").slice(0, 200);
-    const cefrLevel = String(body.cefrLevel ?? "B1");
+    const requestedCefrLevel = String(body.cefrLevel ?? "B1").toUpperCase();
+    const cefrLevel = ["A1", "A2", "B1", "B2", "C1", "C2"].find(
+      (level) => level === requestedCefrLevel
+    ) ?? "B1";
     const mode = String(body.mode ?? "intensive");
     const targetWords = mode === "extensive" ? "200 to 250 words" : "100 to 135 words";
+    const levelConstraints = {
+      A1: "Write 5\u20139 word Subject-Verb-Object sentences using ONLY top-500 everyday concrete words. Replace ALL academic, abstract, or technical vocabulary with plain everyday concepts: \u201Cspontaneous conversation\u201D \u2192 \u201Ceveryday talk\u201D; \u201Clexical semantics\u201D \u2192 \u201Cword meanings\u201D; \u201Cprosodic cues\u201D \u2192 \u201Chow a voice goes up and down\u201D; \u201Ctonic prominence\u201D and \u201Cnuclear stress\u201D \u2192 \u201Cstressing a key word\u201D; \u201Cdeclarative sentence\u201D \u2192 \u201Cstatement\u201D; \u201Chedged reluctance\u201D \u2192 \u201Csounding unsure\u201D; \u201Cironic skepticism\u201D \u2192 \u201Cjoking\u201D. Never start multiple sentences with \u201CFirst,\u201D or \u201CThen,\u201D.",
+      A2: "Write 9\u201313 word sentences with familiar everyday vocabulary and basic connectors such as \u201Cand,\u201D \u201Cbut,\u201D \u201Cbecause,\u201D and \u201Cwhen.\u201D Unpack technical terms into plain words.",
+      B1: "Write clear standard English in 12\u201317 words per sentence. Explain specialized concepts naturally in context.",
+      B2: "Use fluent upper-intermediate phrasing with varied clauses while keeping every idea clear.",
+      C1: "Preserve or elevate the passage into an authentic academic or educated register, with precise lexical nuance and cohesive syntax.",
+      C2: "Preserve or elevate the passage into an authentic academic or educated register, with precise lexical nuance and cohesive syntax."
+    };
     const prompt = [
       `Rewrite the ENTIRE listening passage below for CEFR ${cefrLevel} (${mode} listening mode).`,
       title ? `Title: "${title}"${author ? ` by ${author}` : ""}.` : "",
       `CRITICAL RULES:`,
       `1. Preserve EVERY event, detail, and narrative arc from the passage\u2014do NOT summarize a paragraph into one sentence.`,
-      `2. Target length: ${targetWords} across 2\u20133 clear paragraphs. Keep every paragraph and every narrative event.`,
-      `3. A1: use everyday words and clauses of about 8\u201313 words. A2: use everyday words and clauses of about 11\u201316 words. B1: use clear connected prose and explicit transitions. B2\u2013C2: use cohesive, precise, natural spoken or literary language.`,
-      `4. Return ONLY valid JSON: { "adaptedText": "..." } with paragraph breaks preserved as \\n\\n and no commentary or headings.`,
+      `2. Target length: ${targetWords}. Preserve the source's paragraph breaks and all narrative events.`,
+      `3. CEFR ${cefrLevel} syntax and vocabulary requirements: ${levelConstraints[cefrLevel]}`,
+      `4. Adapt BOTH sentence structure and vocabulary to the requested level; do not merely shorten, summarize, or add transitions.`,
+      `5. Return ONLY valid JSON: { "adaptedText": "..." } with paragraph breaks preserved as \\n\\n and no commentary or headings.`,
       ``,
       `Passage:`,
       sourceText

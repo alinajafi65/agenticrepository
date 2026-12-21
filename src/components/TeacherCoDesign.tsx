@@ -41,7 +41,6 @@ import {
 import {
   adaptPassageWithAgent,
   coDesignLessonWithAgent,
-  deterministicCefrCalibrate,
   fetchGutenbergExcerpt,
   fetchPublicArchiveCatalog,
   getOrCreateNeuralAudioUrl,
@@ -627,13 +626,18 @@ export function TeacherCoDesign({
   async function handleCurateCardToLevel(item: AudiobookOption) {
     stopPreviewAudio();
     setCuratingCardId(item.id);
+    setCuratedOverrides((prev) => {
+      const next = { ...prev };
+      delete next[item.id];
+      return next;
+    });
     try {
-      let originalText = item.description || item.excerptText;
-      const immediateText = deterministicCefrCalibrate(originalText, cefrLevel, mode);
-      setCuratedOverrides((prev) => ({
-        ...prev,
-        [item.id]: { excerptText: immediateText, cefrLevel, mode },
-      }));
+      const sourcePassage =
+        archiveItems.find((passage) => passage.id === item.id) ??
+        CURATED_TED_TALKS.find((passage) => passage.id === item.id) ??
+        STUDIO_CURATED_PASSAGES.find((passage) => passage.id === item.id) ??
+        item;
+      let originalText = sourcePassage.description || sourcePassage.excerptText;
 
       if (item.sourceType === 'gutenberg' && item.textUrl) {
         const fetched = await fetchGutenbergExcerpt(item.textUrl, cefrLevel, mode);
@@ -1740,8 +1744,9 @@ export function TeacherCoDesign({
                       <div className="flex flex-wrap items-center gap-1.5">
                         <button
                           type="button"
+                          disabled={isCuratingThis}
                           onClick={() => handleToggleCardPreview(item)}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#141923] bg-white border border-[#CBD1DC] rounded-lg hover:bg-[#F6F7F9] cursor-pointer"
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#141923] bg-white border border-[#CBD1DC] rounded-lg hover:bg-[#F6F7F9] disabled:opacity-60 cursor-pointer"
                         >
                           {isPreviewing ? (
                             <>
