@@ -46,6 +46,7 @@ import {
   type AgentTraceStep,
   type NarratorVoiceName,
 } from '../utils/agenticEngine';
+import { findUncleanSourceIssues, sanitizeSourceText } from '../utils/sourceText';
 import { resolveStoryIllustration } from '../utils/storyMedia';
 
 interface TeacherCoDesignProps {
@@ -57,6 +58,15 @@ interface TeacherCoDesignProps {
 }
 
 type PreListeningOptionId = 'vocab' | 'prediction' | 'context' | 'guiding_questions';
+
+function getVerifiedCuratedExcerpt(option: AudiobookOption): string {
+  const excerpt = sanitizeSourceText(option.excerptText);
+  return option.excerptText.trim() !== option.description.trim() &&
+    excerpt.length >= 80 &&
+    findUncleanSourceIssues(excerpt).length === 0
+    ? excerpt
+    : '';
+}
 
 const PRE_LISTENING_OPTIONS: Array<{
   id: PreListeningOptionId;
@@ -541,6 +551,7 @@ export function TeacherCoDesign({
   const [loadingArchive, setLoadingArchive] = useState<boolean>(false);
   const [archiveError, setArchiveError] = useState<string | null>(null);
   const [selectingPassageId, setSelectingPassageId] = useState<string | null>(null);
+  const [sourceQualityError, setSourceQualityError] = useState<string | null>(null);
 
   const [curatedOverrides, setCuratedOverrides] = useState<
     Record<string, { excerptText: string; cefrLevel: CefrLevel; mode: ListeningMode }>
@@ -634,17 +645,20 @@ export function TeacherCoDesign({
       return next;
     });
     try {
-      const sourcePassage =
-        archiveItems.find((passage) => passage.id === item.id) ??
-        CURATED_TED_TALKS.find((passage) => passage.id === item.id) ??
-        STUDIO_CURATED_PASSAGES.find((passage) => passage.id === item.id) ??
-        item;
-      let originalText = sourcePassage.description || sourcePassage.excerptText;
+      let originalText = sanitizeSourceText(item.excerptText);
+      let usedCuratedFallback = false;
 
       if (item.sourceType === 'gutenberg' && item.textUrl) {
         const fetched = await fetchGutenbergExcerpt(item.textUrl, cefrLevel, mode);
-        if (fetched && fetched.length >= 80) {
-          originalText = fetched;
+        const cleanedFetched = sanitizeSourceText(fetched);
+        const curatedFallback = getVerifiedCuratedExcerpt(item);
+        if (cleanedFetched.length >= 80 && findUncleanSourceIssues(cleanedFetched).length === 0) {
+          originalText = cleanedFetched;
+        } else if (curatedFallback) {
+          originalText = curatedFallback;
+          usedCuratedFallback = true;
+        } else {
+          throw new Error('Project Gutenberg extraction was not clean; source curation was blocked.');
         }
       }
 
@@ -655,13 +669,19 @@ export function TeacherCoDesign({
         cefrLevel,
         mode,
       });
-
+      if (usedCuratedFallback) {
+        pipeline.trace[0].issues.push(
+          'Gutenberg extraction failed; used the verified curated excerpt shown on the source card.'
+        );
+      }
       setAgentTrace(pipeline.trace);
       setWhileListeningChecks(pipeline.whileListeningChecks);
       setCuratedOverrides((prev) => ({
         ...prev,
         [item.id]: { excerptText: pipeline.calibratedText, cefrLevel, mode },
       }));
+    } catch (error) {
+      setArchiveError(error instanceof Error ? error.message : 'Source curation was blocked.');
     } finally {
       setCuratingCardId(null);
     }
@@ -819,6 +839,8 @@ export function TeacherCoDesign({
 
   async function handleSelectPassage(option: AudiobookOption) {
     stopPreviewAudio();
+    setArchiveError(null);
+    setSourceQualityError(null);
     setSelectingPassageId(option.id);
     const defaultPostTypes: ActivityType[] =
       mode === 'extensive' ? ['gist', 'mainIdea', 'reflection'] : ['comprehension', 'cloze', 'gist'];
@@ -827,12 +849,25 @@ export function TeacherCoDesign({
       let activeExcerpt =
         existingOverride?.cefrLevel === cefrLevel && existingOverride?.mode === mode
           ? existingOverride.excerptText
-          : option.description || option.excerptText;
+          : sanitizeSourceText(option.excerptText);
+      let usedCuratedFallback = false;
 
       if (option.sourceType === 'gutenberg' && option.textUrl && !existingOverride) {
         const realExcerpt = await fetchGutenbergExcerpt(option.textUrl, cefrLevel, mode);
-        if (realExcerpt && realExcerpt.length >= 80) {
-          activeExcerpt = realExcerpt;
+        const cleanedFetched = sanitizeSourceText(realExcerpt);
+        const curatedFallback = getVerifiedCuratedExcerpt(option);
+        if (cleanedFetched.length >= 80 && findUncleanSourceIssues(cleanedFetched).length === 0) {
+          activeExcerpt = cleanedFetched;
+          setArchiveItems((items) =>
+            items.map((item) =>
+              item.id === option.id ? { ...item, excerptText: activeExcerpt } : item
+            )
+          );
+        } else if (curatedFallback) {
+          activeExcerpt = curatedFallback;
+          usedCuratedFallback = true;
+        } else {
+          throw new Error('Project Gutenberg extraction was not clean; source selection was blocked.');
         }
       }
 
@@ -845,6 +880,11 @@ export function TeacherCoDesign({
         topic: topicQuery || option.topicMatch,
         selectedActivityTypes: defaultPostTypes,
       });
+      if (usedCuratedFallback) {
+        pipeline.trace[0].issues.push(
+          'Gutenberg extraction failed; used the verified curated excerpt shown on the source card.'
+        );
+      }
       activeExcerpt = pipeline.calibratedText;
       setAgentTrace(pipeline.trace);
       setWhileListeningChecks(pipeline.whileListeningChecks);
@@ -906,6 +946,8 @@ export function TeacherCoDesign({
           timestamp: ts,
         },
       ]);
+    } catch (error) {
+      setArchiveError(error instanceof Error ? error.message : 'Source selection was blocked.');
     } finally {
       setSelectingPassageId(null);
       setPreCoDesigning(false);
@@ -963,7 +1005,7 @@ export function TeacherCoDesign({
     if (!selectedPassage) return;
     setAdaptingScript(true);
     try {
-      const baseText = selectedPassage.description || selectedPassage.excerptText;
+      const baseText = selectedPassage.excerptText;
       const result = await runAgenticPedagogyPipeline({
         text: baseText,
         title: selectedPassage.title,
@@ -1198,6 +1240,14 @@ export function TeacherCoDesign({
 
   async function handlePublish() {
     if (!selectedPassage) return;
+    const sourceIssues = findUncleanSourceIssues(selectedPassage.excerptText);
+    if (sourceIssues.length > 0) {
+      setSourceQualityError(
+        `Publishing blocked by the Critic Agent: ${sourceIssues.join(' ')}`
+      );
+      return;
+    }
+    setSourceQualityError(null);
     setPublishing(true);
     try {
       const now = new Date().toISOString();
@@ -2012,11 +2062,17 @@ export function TeacherCoDesign({
               <textarea
                 rows={8}
                 value={selectedPassage.excerptText}
-                onChange={(e) =>
-                  setSelectedPassage({ ...selectedPassage, excerptText: e.target.value })
-                }
+                onChange={(e) => {
+                  setSelectedPassage({ ...selectedPassage, excerptText: e.target.value });
+                  setSourceQualityError(null);
+                }}
                 className="w-full p-3 rounded-lg border border-[#CBD1DC] text-xs leading-relaxed text-[#141923]"
               />
+              {sourceQualityError && (
+                <p role="alert" className="text-xs text-red-700">
+                  {sourceQualityError}
+                </p>
+              )}
 
               <div className="flex items-center justify-between text-xs pt-1">
                 <span className="text-[#525B6B]">Companion Notes Policy:</span>
@@ -2431,6 +2487,11 @@ export function TeacherCoDesign({
               post-listening task(s)
             </p>
           </div>
+          {sourceQualityError && (
+            <p role="alert" className="text-xs text-red-700">
+              {sourceQualityError}
+            </p>
+          )}
 
           <div className="space-y-3">
             <label className="block text-xs font-semibold text-[#141923]">
