@@ -297,6 +297,13 @@ export function ListeningWorkspace({
   const [microDrill, setMicroDrill] = useState<AdaptiveMicroDrill | null>(null);
   const [quickCheckAnswer, setQuickCheckAnswer] = useState('');
   const [quickCheckPassed, setQuickCheckPassed] = useState<boolean | null>(null);
+  const microDrillRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (microDrill) {
+      microDrillRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  }, [microDrill]);
 
   const transcriptSentences = useMemo(() => {
     const raw = (assignment.excerptText ?? '').trim();
@@ -1632,7 +1639,10 @@ export function ListeningWorkspace({
           })}
 
           {microDrill && (
-            <div className="p-5 rounded-xl bg-[#EAF5F3]/60 border border-[#B7E1DA] space-y-4">
+            <div
+              ref={microDrillRef}
+              className="p-5 rounded-xl bg-[#EAF5F3]/60 border border-[#B7E1DA] space-y-4"
+            >
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
                   <span className="inline-flex px-2.5 py-1 rounded-full bg-white border border-[#B7E1DA] text-[10px] font-semibold text-[#0F766E]">

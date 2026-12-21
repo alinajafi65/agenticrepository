@@ -359,6 +359,100 @@ function splitLongSentenceForElementary(sentence: string, maxWords: number): str
   return [ensureTerminalPunctuation(cleaned)];
 }
 
+function beginsIndependentClause(text: string): boolean {
+  return /^(?:(?:I|you|he|she|it|we|they|there|this|that)\s+\w+|(?:(?:the|a|an)\s+)?\w+(?:\s+\w+)?\s+(?:is|are|was|were|has|have|had|does|do|did|can|could|will|would|should|may|might|must|[a-z]+s\b|[a-z]+ed\b))/i.test(
+    text
+  );
+}
+
+function splitElementarySentenceForRepair(sentence: string, maxWords: number): string[] {
+  const cleaned = sentence.trim();
+  if (cleaned.split(/\s+/).filter(Boolean).length <= maxWords) {
+    return [ensureTerminalPunctuation(cleaned)];
+  }
+
+  const clauses = [
+    { pattern: /\s+(and|but|or|so)\s+/i, kind: 'coordinate' },
+    { pattern: /,\s*(because|when|whether)\s+/i, kind: 'subordinate' },
+    { pattern: /\s+(because|when|whether)\s+/i, kind: 'subordinate' },
+    { pattern: /,\s*(where|which|that)\s+/i, kind: 'relative' },
+    { pattern: /\s+(where|which|that)\s+/i, kind: 'relative' },
+    { pattern: /\s+(depending(?:\s+\w+)?\s+on)\s+/i, kind: 'depending' },
+  ] as const;
+
+  for (const { pattern, kind } of clauses) {
+    const match = pattern.exec(cleaned);
+    if (!match || match.index === undefined) continue;
+
+    const left = cleaned.slice(0, match.index).trim().replace(/[,;:]+$/, '');
+    const connector = match[1].toLowerCase();
+    const rightContent = cleaned.slice(match.index + match[0].length).trim();
+    const leftWords = left.split(/\s+/).filter(Boolean);
+    const rightWords = rightContent.split(/\s+/).filter(Boolean);
+    if (leftWords.length < 5 || rightWords.length < 5) continue;
+
+    if (kind === 'coordinate') {
+      if (!beginsIndependentClause(rightContent)) continue;
+      return [
+        ...splitElementarySentenceForRepair(ensureTerminalPunctuation(left), maxWords),
+        ...splitElementarySentenceForRepair(
+          ensureTerminalPunctuation(capitalizeFirst(rightContent)),
+          maxWords
+        ),
+      ];
+    }
+
+    if (kind === 'subordinate') {
+      if (!beginsIndependentClause(rightContent)) continue;
+      return [
+        ...splitElementarySentenceForRepair(
+          ensureTerminalPunctuation(rightContent),
+          maxWords
+        ),
+        ...splitElementarySentenceForRepair(
+          ensureTerminalPunctuation(capitalizeFirst(left)),
+          maxWords
+        ),
+      ];
+    }
+
+    if (kind === 'depending') {
+      return [
+        ...splitElementarySentenceForRepair(ensureTerminalPunctuation(left), maxWords),
+        ...splitElementarySentenceForRepair(
+          ensureTerminalPunctuation(`It depends on ${rightContent}`),
+          maxWords
+        ),
+      ];
+    }
+
+    if (connector === 'where') {
+      return [
+        ...splitElementarySentenceForRepair(ensureTerminalPunctuation(left), maxWords),
+        ...splitElementarySentenceForRepair(
+          ensureTerminalPunctuation(`${capitalizeFirst(rightContent)} there`),
+          maxWords
+        ),
+      ];
+    }
+
+    const relativeClause = /^(?:is|are|was|were|has|have|had|does|do|did|can|could|will|would|should|may|might|must|[a-z]+s\b|[a-z]+ed\b)/i.test(
+      rightContent
+    )
+      ? `It ${rightContent}`
+      : rightContent;
+    return [
+      ...splitElementarySentenceForRepair(ensureTerminalPunctuation(left), maxWords),
+      ...splitElementarySentenceForRepair(
+        ensureTerminalPunctuation(capitalizeFirst(relativeClause)),
+        maxWords
+      ),
+    ];
+  }
+
+  return splitLongSentenceForElementary(cleaned, maxWords);
+}
+
 /**
  * Rewrites the FULL passage across all CEFR levels (A1–C2) and listening modes
  * while keeping every narrative event and paragraph intact.
@@ -1315,8 +1409,8 @@ function auditCalibratedPassage(
       ? sentences.reduce((total, sentence) => total + sentence.trim().split(/\s+/).length, 0) /
         sentences.length
       : 0;
-    const minWords = level === 'A1' ? 5 : 9;
-    const maxWords = level === 'A1' ? 9 : 13;
+    const minWords = 5;
+    const maxWords = 9;
     if (averageWords < minWords || averageWords > maxWords) {
       issues.push(
         `Average sentence length (${averageWords.toFixed(1)} words) is outside the ${minWords}-${maxWords} word ${level} target.`
@@ -1347,28 +1441,79 @@ function repairCalibratedPassage(
     repaired = applyLexicalRules(repaired, DOWNWARD_SIMPLIFICATIONS);
     repaired = repaired.replace(/\b(?:First|Then),\s*/gi, '');
     repaired = repaired.replace(/^(.)/gm, (match) => match.toUpperCase());
-    const minWords = level === 'A1' ? 5 : 9;
-    const maxWords = level === 'A1' ? 9 : 13;
+    const minWords = 5;
+    const maxWords = 9;
     repaired = repaired
       .split(/\n{2,}/)
       .map((paragraph) => {
         const sentences = paragraph.match(/[^.!?]+[.!?]+|[^.!?]+$/g) ?? [];
         const joined: string[] = [];
         for (let index = 0; index < sentences.length; index += 1) {
-          let current = sentences[index].trim();
+          let current = sentences[index]
+            .trim()
+            .replace(
+              /^(?:depending|based)\b[^.!?]*\b(?:on|in|at|of|to|for|with|from)\s*[.!?]+$/i,
+              ''
+            )
+            .replace(
+              /\s+\b(?:depending|based)\b[^.!?]*\b(?:on|in|at|of|to|for|with|from)\s*[.!?]+$/i,
+              '.'
+            )
+            .replace(/^(?:because|when|whether)\s+/i, '')
+            .replace(/^where\s+/i, '');
+          const whereClause = /^where\s+(.+?)[.!?]*$/i.exec(sentences[index].trim());
+          if (whereClause) {
+            current = `${whereClause[1].trim().replace(/[.!?]+$/, '')} there.`;
+          }
+          if (!current) continue;
+          current = capitalizeFirst(current);
           while (
-            current.split(/\s+/).length < minWords &&
+            current.split(/\s+/).filter(Boolean).length < minWords &&
             index + 1 < sentences.length &&
-            current.split(/\s+/).length + sentences[index + 1].trim().split(/\s+/).length + 1 <=
+            current.split(/\s+/).filter(Boolean).length +
+              sentences[index + 1].trim().split(/\s+/).filter(Boolean).length +
+              1 <=
               maxWords
           ) {
             const next = sentences[++index].trim();
             const nextSentence = next[0].toLowerCase() + next.slice(1);
             current = `${current.replace(/[.!?]+$/, '')}, and ${nextSentence}`;
           }
-          joined.push(current);
+          if (current.trim()) {
+            joined.push(
+              ...splitElementarySentenceForRepair(
+                current,
+                maxWords
+              )
+            );
+          }
         }
-        return joined.join(' ');
+        const normalized: string[] = [];
+        for (let index = 0; index < joined.length; index += 1) {
+          const sentence = joined[index];
+          const wordCount = sentence.split(/\s+/).filter(Boolean).length;
+          const previous = normalized[normalized.length - 1];
+          if (
+            wordCount < minWords &&
+            previous &&
+            previous.split(/\s+/).filter(Boolean).length + wordCount <= maxWords
+          ) {
+            normalized[normalized.length - 1] =
+              `${previous.replace(/[.!?]+$/, '')}, and ${sentence[0].toLowerCase()}${sentence.slice(1)}`;
+          } else if (
+            wordCount < minWords &&
+            index + 1 < joined.length &&
+            wordCount + joined[index + 1].split(/\s+/).filter(Boolean).length <= maxWords
+          ) {
+            const next = joined[++index];
+            normalized.push(
+              `${sentence.replace(/[.!?]+$/, '')}, and ${next[0].toLowerCase()}${next.slice(1)}`
+            );
+          } else {
+            normalized.push(sentence);
+          }
+        }
+        return normalized.join(' ');
       })
       .join('\n\n');
   }
@@ -1381,6 +1526,16 @@ function repairCalibratedPassage(
       .join('\n\n');
   }
   return repaired || text;
+}
+
+function averageSentenceLength(text: string): number {
+  const sentences = text.match(/[^.!?]+[.!?]+|[^.!?]+$/g) ?? [];
+  return sentences.length
+    ? sentences.reduce(
+        (total, sentence) => total + sentence.trim().split(/\s+/).filter(Boolean).length,
+        0
+      ) / sentences.length
+    : 0;
 }
 
 function createAdaptiveMicroDrill(params: {
@@ -1688,7 +1843,7 @@ export async function runAgenticPedagogyPipeline(params: {
   trace.push({
     role: 'Pedagogical Quality Critic Agent',
     goal: `Verify CEFR ${params.cefrLevel} constraints and preserve source structure.`,
-    rationale: 'An explicit quality gate catches language-level drift and structural loss before lesson tasks are generated.',
+    rationale: `An explicit quality gate catches language-level drift and structural loss before lesson tasks are generated. Post-repair average sentence length: ${averageSentenceLength(calibratedText).toFixed(1)} words.`,
     verificationStatus: quality.value.issues.length ? 'Auto-Repaired' : 'Verified',
     durationMs: quality.durationMs,
     issues: [
