@@ -1,0 +1,322 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: deny everything by default.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isTeacher() {
+      return isVerified() && (
+        request.auth.token.email == 'ali.najafyi@gmail.com' ||
+        exists(/databases/$(database)/documents/teachers/$(request.auth.uid))
+      );
+    }
+
+    function isValidRole(role) {
+      return role in ['teacher', 'student'];
+    }
+
+    function isValidCefr(level) {
+      return level in ['A1', 'A2', 'B1', 'B2', 'C1', 'C2'];
+    }
+
+    function isValidMode(mode) {
+      return mode in ['intensive', 'extensive'];
+    }
+
+    function isValidUser(data, uid) {
+      return data.keys().hasAll(['uid', 'displayName', 'role', 'cefrLevel', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'email', 'role', 'cefrLevel', 'createdAt']) &&
+        data.uid == uid &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+        (!('email' in data) || (data.email is string && data.email.size() <= 160)) &&
+        isValidRole(data.role) &&
+        isValidCefr(data.cefrLevel) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidAssignment(data) {
+      return data.keys().hasAll([
+          'id', 'teacherId', 'title', 'author', 'cefrLevel', 'topic', 'mode',
+          'durationMinutes', 'audioUrl', 'sourceLabel', 'excerptText',
+          'preListening', 'activityTypes', 'activities', 'assignedScope',
+          'assignedStudentIds', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'teacherId', 'title', 'author', 'cefrLevel', 'topic', 'mode',
+          'durationMinutes', 'audioUrl', 'sourceLabel', 'excerptText',
+          'illustrationUrl', 'teacherPostIdeas', 'transcriptPolicy',
+          'preListening', 'activityTypes', 'activities', 'assignedScope',
+          'assignedStudentIds', 'assignedStudentEmails', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.teacherId is string && data.teacherId.size() <= 128 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        data.author is string && data.author.size() <= 120 &&
+        isValidCefr(data.cefrLevel) &&
+        data.topic is string && data.topic.size() >= 1 && data.topic.size() <= 120 &&
+        isValidMode(data.mode) &&
+        data.durationMinutes is number && data.durationMinutes >= 0 && data.durationMinutes <= 300 &&
+        data.audioUrl is string && data.audioUrl.size() <= 1000 &&
+        data.sourceLabel is string && data.sourceLabel.size() <= 120 &&
+        data.excerptText is string && data.excerptText.size() <= 8000 &&
+        (!('illustrationUrl' in data) || (data.illustrationUrl is string && data.illustrationUrl.size() <= 500)) &&
+        (!('teacherPostIdeas' in data) || (data.teacherPostIdeas is string && data.teacherPostIdeas.size() <= 2000)) &&
+        (!('transcriptPolicy' in data) || data.transcriptPolicy in ['realtime', 'teacher_only']) &&
+        data.preListening is map &&
+        data.activityTypes is list && data.activityTypes.size() <= 5 &&
+        data.activities is list && data.activities.size() <= 20 &&
+        data.assignedScope in ['all', 'individual'] &&
+        data.assignedStudentIds is list && data.assignedStudentIds.size() <= 100 &&
+        (!('assignedStudentEmails' in data) || (data.assignedStudentEmails is list && data.assignedStudentEmails.size() <= 100)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSubmission(data) {
+      return data.keys().hasAll([
+          'id', 'assignmentId', 'teacherId', 'studentId', 'studentName',
+          'mode', 'preListeningCompleted', 'replayCount', 'playbackSpeedUsed',
+          'minutesListened', 'answers', 'autoScore', 'status', 'submittedAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'assignmentId', 'teacherId', 'studentId', 'studentName',
+          'mode', 'preListeningCompleted', 'replayCount', 'playbackSpeedUsed',
+          'minutesListened', 'answers', 'autoScore', 'transcriptHintAllowed',
+          'status', 'submittedAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.assignmentId) &&
+        data.teacherId is string && data.teacherId.size() <= 128 &&
+        data.studentId is string && data.studentId.size() <= 128 &&
+        data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 80 &&
+        isValidMode(data.mode) &&
+        data.preListeningCompleted is bool &&
+        data.replayCount is number && data.replayCount >= 0 && data.replayCount <= 500 &&
+        data.playbackSpeedUsed is number && data.playbackSpeedUsed >= 0.5 && data.playbackSpeedUsed <= 2.0 &&
+        data.minutesListened is number && data.minutesListened >= 0 && data.minutesListened <= 600 &&
+        data.answers is map &&
+        data.autoScore is number && data.autoScore >= -1 && data.autoScore <= 100 &&
+        (!('transcriptHintAllowed' in data) || data.transcriptHintAllowed is bool) &&
+        data.status in ['completed', 'feedback_ready'] &&
+        data.submittedAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidFeedbackDraft(data) {
+      return data.keys().hasAll([
+          'submissionId', 'assignmentId', 'teacherId', 'studentId',
+          'draftFeedback', 'strengths', 'growthAreas', 'nextStepRecommendation',
+          'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'submissionId', 'assignmentId', 'teacherId', 'studentId',
+          'draftFeedback', 'strengths', 'growthAreas', 'nextStepRecommendation',
+          'recommendTranscriptHint', 'transcriptHintReason',
+          'status', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.submissionId) &&
+        isValidId(data.assignmentId) &&
+        data.teacherId is string && data.teacherId.size() <= 128 &&
+        data.studentId is string && data.studentId.size() <= 128 &&
+        data.draftFeedback is string && data.draftFeedback.size() <= 4000 &&
+        data.strengths is list && data.strengths.size() <= 6 &&
+        data.growthAreas is list && data.growthAreas.size() <= 6 &&
+        data.nextStepRecommendation is map &&
+        (!('recommendTranscriptHint' in data) || data.recommendTranscriptHint is bool) &&
+        (!('transcriptHintReason' in data) || (data.transcriptHintReason is string && data.transcriptHintReason.size() <= 500)) &&
+        data.status in ['pending_review', 'approved'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidApprovedFeedback(data) {
+      return data.keys().hasAll([
+          'submissionId', 'assignmentId', 'assignmentTitle', 'teacherId',
+          'studentId', 'feedbackText', 'strengths', 'growthAreas',
+          'approvedByName', 'approvedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'submissionId', 'assignmentId', 'assignmentTitle', 'teacherId',
+          'studentId', 'feedbackText', 'strengths', 'growthAreas',
+          'approvedByName', 'approvedAt'
+        ]) &&
+        isValidId(data.submissionId) &&
+        isValidId(data.assignmentId) &&
+        data.assignmentTitle is string && data.assignmentTitle.size() >= 1 && data.assignmentTitle.size() <= 160 &&
+        data.teacherId is string && data.teacherId.size() <= 128 &&
+        data.studentId is string && data.studentId.size() <= 128 &&
+        data.feedbackText is string && data.feedbackText.size() >= 1 && data.feedbackText.size() <= 4000 &&
+        data.strengths is list && data.strengths.size() <= 6 &&
+        data.growthAreas is list && data.growthAreas.size() <= 6 &&
+        data.approvedByName is string && data.approvedByName.size() >= 1 && data.approvedByName.size() <= 80 &&
+        data.approvedAt is timestamp;
+    }
+
+    // Trusted teachers lookup (read-only by owner or verified teacher)
+    match /teachers/{teacherId} {
+      allow get: if isValidId(teacherId) && isVerified() && request.auth.uid == teacherId;
+      allow list, write: if false;
+    }
+
+    // Users collection: PII protected to owner and verified teacher.
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isSignedIn() && (request.auth.uid == userId || isTeacher());
+      allow list: if isTeacher();
+      allow create: if isValidId(userId) && isSignedIn() &&
+        request.auth.uid == userId &&
+        isValidUser(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        (incoming().role == 'student' || isTeacher());
+      allow update: if isValidId(userId) && isSignedIn() &&
+        isValidUser(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().role == existing().role &&
+        (request.auth.uid == userId || isTeacher()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'cefrLevel']);
+      allow delete: if false;
+    }
+
+    // Assignments: teachers create/update/delete; students read only assigned tasks.
+    match /assignments/{assignmentId} {
+      allow get: if isValidId(assignmentId) && isSignedIn() && (
+        isTeacher() ||
+        existing().assignedScope == 'all' ||
+        request.auth.uid in existing().assignedStudentIds ||
+        (isVerified() && ('assignedStudentEmails' in existing()) && request.auth.token.email in existing().assignedStudentEmails)
+      );
+      allow list: if isSignedIn() && (
+        isTeacher() ||
+        resource.data.assignedScope == 'all' ||
+        request.auth.uid in resource.data.assignedStudentIds ||
+        (isVerified() && request.auth.token.email is string && request.auth.token.email in resource.data.assignedStudentEmails)
+      );
+      allow create: if isValidId(assignmentId) && isTeacher() &&
+        isValidAssignment(incoming()) &&
+        incoming().teacherId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(assignmentId) && isTeacher() &&
+        isValidAssignment(incoming()) &&
+        incoming().teacherId == existing().teacherId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'author', 'cefrLevel', 'topic', 'mode', 'durationMinutes',
+          'audioUrl', 'sourceLabel', 'excerptText', 'illustrationUrl',
+          'teacherPostIdeas', 'transcriptPolicy', 'preListening',
+          'activityTypes', 'activities', 'assignedScope', 'assignedStudentIds',
+          'assignedStudentEmails', 'updatedAt'
+        ]);
+      allow delete: if isValidId(assignmentId) && isTeacher() && existing().teacherId == request.auth.uid;
+    }
+
+    // Submissions: student answers & metrics ONLY (no unapproved AI draft feedback).
+    match /submissions/{submissionId} {
+      allow get: if isValidId(submissionId) && isSignedIn() && (
+        existing().studentId == request.auth.uid ||
+        isTeacher()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.studentId == request.auth.uid ||
+        isTeacher()
+      );
+      allow create: if isValidId(submissionId) && isSignedIn() &&
+        isValidSubmission(incoming()) &&
+        incoming().studentId == request.auth.uid &&
+        incoming().status == 'completed' &&
+        (!('transcriptHintAllowed' in incoming()) || incoming().transcriptHintAllowed == false) &&
+        incoming().submittedAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(submissionId) && isSignedIn() &&
+        isValidSubmission(incoming()) &&
+        incoming().studentId == existing().studentId &&
+        incoming().assignmentId == existing().assignmentId &&
+        incoming().teacherId == existing().teacherId &&
+        incoming().submittedAt == existing().submittedAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (isTeacher() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'transcriptHintAllowed', 'updatedAt'])) ||
+          (request.auth.uid == existing().studentId &&
+            existing().status == 'completed' &&
+            incoming().status == 'completed' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'preListeningCompleted', 'replayCount', 'playbackSpeedUsed',
+              'minutesListened', 'answers', 'autoScore', 'updatedAt'
+            ]))
+        );
+      allow delete: if false;
+    }
+
+    // Teacher-only AI draft feedback queue: strictly ZERO student access.
+    match /feedbackDrafts/{submissionId} {
+      allow get: if isValidId(submissionId) && isTeacher();
+      allow list: if isTeacher();
+      allow create: if isValidId(submissionId) && isTeacher() &&
+        isValidFeedbackDraft(incoming()) &&
+        incoming().teacherId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(submissionId) && isTeacher() &&
+        isValidFeedbackDraft(incoming()) &&
+        incoming().submissionId == existing().submissionId &&
+        incoming().teacherId == existing().teacherId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'draftFeedback', 'strengths', 'growthAreas', 'nextStepRecommendation',
+          'recommendTranscriptHint', 'transcriptHintReason', 'status', 'updatedAt'
+        ]);
+      allow delete: if isValidId(submissionId) && isTeacher();
+    }
+
+    // Released teacher-approved feedback: visible only to owning teacher and target student.
+    match /approvedFeedback/{submissionId} {
+      allow get: if isValidId(submissionId) && isSignedIn() && (
+        existing().studentId == request.auth.uid ||
+        isTeacher()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.studentId == request.auth.uid ||
+        isTeacher()
+      );
+      allow create: if isValidId(submissionId) && isTeacher() &&
+        isValidApprovedFeedback(incoming()) &&
+        incoming().teacherId == request.auth.uid &&
+        incoming().approvedAt == request.time;
+      allow update: if isValidId(submissionId) && isTeacher() &&
+        isValidApprovedFeedback(incoming()) &&
+        incoming().submissionId == existing().submissionId &&
+        incoming().teacherId == existing().teacherId &&
+        incoming().studentId == existing().studentId &&
+        incoming().approvedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'feedbackText', 'strengths', 'growthAreas', 'approvedByName', 'approvedAt'
+        ]);
+      allow delete: if isValidId(submissionId) && isTeacher();
+    }
+  }
+}

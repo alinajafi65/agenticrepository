@@ -1,0 +1,6 @@
+{
+  "name": "Agentic Listening Studio",
+  "description": "Co-design CEFR-leveled TESOL listening lessons with Gemini, assign public-domain audio tasks, and guide learners through teacher-approved feedback.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,2380 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertCircle,
+  ArrowLeft,
+  ArrowRight,
+  BookOpen,
+  Check,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Eye,
+  EyeOff,
+  FilePlus2,
+  Headphones,
+  Loader2,
+  MessageSquare,
+  Pause,
+  Play,
+  RefreshCw,
+  Search,
+  Send,
+  Sparkles,
+  Users,
+  Video,
+  Wand2,
+} from 'lucide-react';
+import {
+  ACTIVITY_TYPE_META,
+  CEFR_LEVELS,
+  type ActivityBlock,
+  type ActivityType,
+  type AgentChatTurn,
+  type Assignment,
+  type AudiobookOption,
+  type CefrLevel,
+  type ListeningMode,
+  type PreListeningPlan,
+  type TranscriptPolicy,
+  type UserProfile,
+} from '../types';
+import {
+  adaptPassageWithAgent,
+  coDesignLessonWithAgent,
+  fetchGutenbergExcerpt,
+  fetchPublicArchiveCatalog,
+  getOrCreateNeuralAudioUrl,
+  type NarratorVoiceName,
+} from '../utils/agenticEngine';
+import { resolveStoryIllustration } from '../utils/storyMedia';
+
+interface TeacherCoDesignProps {
+  teacherId: string;
+  teacherName: string;
+  students: UserProfile[];
+  onPublishAssignment: (assignment: Assignment) => Promise<void> | void;
+  onCancel?: () => void;
+}
+
+type PreListeningOptionId = 'vocab' | 'prediction' | 'context' | 'guiding_questions';
+
+const PRE_LISTENING_OPTIONS: Array<{
+  id: PreListeningOptionId;
+  label: string;
+  strategyName: string;
+}> = [
+  { id: 'vocab', label: 'Vocabulary Priming', strategyName: 'Pre-Teaching Key Lexis' },
+  { id: 'prediction', label: 'Prediction & Schema', strategyName: 'Top-Down Schema Activation' },
+  { id: 'context', label: 'Speaker & Topic Context', strategyName: 'Contextual Framing' },
+  { id: 'guiding_questions', label: 'Guiding Questions', strategyName: 'Focused Listening Cues' },
+];
+
+function inferPreOptionsFromPrompt(
+  prompt: string,
+  current: PreListeningOptionId[]
+): { enabled: boolean; options: PreListeningOptionId[] } {
+  const p = prompt.toLowerCase();
+  if (/\b(skip|no pre|disable|without warm|turn off|none)\b/.test(p)) {
+    return { enabled: false, options: [] };
+  }
+
+  const matched: PreListeningOptionId[] = [];
+  if (/\b(vocab|word|lexis|glossary|term|definition)\b/.test(p)) matched.push('vocab');
+  if (/\b(predict|schema|brainstorm|guess|anticipate)\b/.test(p)) matched.push('prediction');
+  if (/\b(context|background|speaker|introduce|setting)\b/.test(p)) matched.push('context');
+  if (/\b(question|guiding|focus|listen for|cue)\b/.test(p)) matched.push('guiding_questions');
+
+  if (matched.length > 0) {
+    const next = /\b(only|just|replace|instead)\b/.test(p)
+      ? matched
+      : Array.from(new Set([...matched, ...current]));
+    return { enabled: true, options: next };
+  }
+
+  return {
+    enabled: true,
+    options: current.length > 0 ? current : ['vocab', 'prediction'],
+  };
+}
+
+const PAGE_NUMBERS = Array.from({ length: 30 }, (_, i) => i + 1);
+
+const CURATED_TED_TALKS: AudiobookOption[] = [
+  {
+    id: 'ted_matt_cutts_30days',
+    title: 'Try Something New for 30 Days',
+    author: 'Matt Cutts · TED',
+    cefrLevel: 'A2',
+    mode: 'intensive',
+    durationMinutes: 3,
+    audioUrl: 'https://www.youtube.com/watch?v=JnfBXjWm7hc',
+    videoId: 'JnfBXjWm7hc',
+    startSeconds: 0,
+    endSeconds: 185,
+    illustrationUrl: 'https://i.ytimg.com/vi/JnfBXjWm7hc/hqdefault.jpg',
+    sourceLabel: 'TED Talk · Video + Captions',
+    sourceType: 'ted',
+    attribution: 'Official TED Talk (CC BY-NC-ND 4.0)',
+    description:
+      'In this short talk, speaker Matt Cutts explains how committing to a small personal challenge for thirty days can transform daily routines and build lasting confidence. He shares concrete examples—such as taking one photograph every day, biking to work, and writing a short novel—to show that thirty days is long enough to form a new habit without feeling overwhelming.',
+    excerptText:
+      'In this short talk, speaker Matt Cutts explains how committing to a small personal challenge for thirty days can transform daily routines and build lasting confidence. He shares concrete examples—such as taking one photograph every day, biking to work, and writing a short novel—to show that thirty days is long enough to form a new habit without feeling overwhelming.',
+    topicMatch: 'Habits, Goals & Personal Growth',
+  },
+  {
+    id: 'ted_terry_moore_shoes',
+    title: 'How to Tie Your Shoes (Strong vs. Weak Knot)',
+    author: 'Terry Moore · TED',
+    cefrLevel: 'A2',
+    mode: 'intensive',
+    durationMinutes: 3,
+    audioUrl: 'https://www.youtube.com/watch?v=zAFcV7zuUDA',
+    videoId: 'zAFcV7zuUDA',
+    startSeconds: 0,
+    endSeconds: 175,
+    illustrationUrl: 'https://i.ytimg.com/vi/zAFcV7zuUDA/hqdefault.jpg',
+    sourceLabel: 'TED Talk · Visual Demonstration',
+    sourceType: 'ted',
+    attribution: 'Official TED Talk (CC BY-NC-ND 4.0)',
+    description:
+      'Speaker Terry Moore demonstrates a simple everyday discovery about tying shoelaces. After buying shoes with round nylon laces that kept coming untied, he learned that reversing the direction of the initial loop produces a stronger knot oriented across the shoe rather than along its length, illustrating how small procedural adjustments improve everyday results.',
+    excerptText:
+      'Speaker Terry Moore demonstrates a simple everyday discovery about tying shoelaces. After buying shoes with round nylon laces that kept coming untied, he learned that reversing the direction of the initial loop produces a stronger knot oriented across the shoe rather than along its length, illustrating how small procedural adjustments improve everyday results.',
+    topicMatch: 'Everyday Problem Solving & Instructions',
+  },
+  {
+    id: 'teded_bilingual_brain',
+    title: 'The Benefits of a Bilingual Brain',
+    author: 'Mia Nacamulli · TED-Ed',
+    cefrLevel: 'B1',
+    mode: 'intensive',
+    durationMinutes: 4,
+    audioUrl: 'https://www.youtube.com/watch?v=MMmOLN5zBLY',
+    videoId: 'MMmOLN5zBLY',
+    startSeconds: 0,
+    endSeconds: 240,
+    illustrationUrl: 'https://i.ytimg.com/vi/MMmOLN5zBLY/hqdefault.jpg',
+    sourceLabel: 'TED-Ed Lesson · Animated Video',
+    sourceType: 'ted',
+    attribution: 'Official TED-Ed Lesson (CC BY-NC-ND 4.0)',
+    description:
+      'Educator Mia Nacamulli outlines how learning and using multiple languages strengthens executive function and cognitive flexibility across the lifespan. The lesson distinguishes among compound, coordinate, and subordinate bilingual profiles depending on when and how languages are acquired, explaining how active language switching exercises attention networks in the brain.',
+    excerptText:
+      'Educator Mia Nacamulli outlines how learning and using multiple languages strengthens executive function and cognitive flexibility across the lifespan. The lesson distinguishes among compound, coordinate, and subordinate bilingual profiles depending on when and how languages are acquired, explaining how active language switching exercises attention networks in the brain.',
+    topicMatch: 'Language Acquisition & Neuroscience',
+  },
+  {
+    id: 'ted_dan_pink_motivation',
+    title: 'The Puzzle of Motivation',
+    author: 'Dan Pink · TED',
+    cefrLevel: 'B2',
+    mode: 'intensive',
+    durationMinutes: 5,
+    audioUrl: 'https://www.youtube.com/watch?v=rrkrvAUbU9Y',
+    videoId: 'rrkrvAUbU9Y',
+    startSeconds: 60,
+    endSeconds: 350,
+    illustrationUrl: 'https://i.ytimg.com/vi/rrkrvAUbU9Y/hqdefault.jpg',
+    sourceLabel: 'TED Talk · Behavioral Economics',
+    sourceType: 'ted',
+    attribution: 'Official TED Talk (CC BY-NC-ND 4.0)',
+    description:
+      'Career analyst Dan Pink examines experimental findings showing that traditional financial incentives work well for mechanical, rule-bound tasks but often narrow focus during creative problem-solving. Using classic behavioral experiments, he argues that twenty-first-century organizations thrive when they cultivate intrinsic motivation built on autonomy, mastery, and shared purpose.',
+    excerptText:
+      'Career analyst Dan Pink examines experimental findings showing that traditional financial incentives work well for mechanical, rule-bound tasks but often narrow focus during creative problem-solving. Using classic behavioral experiments, he argues that twenty-first-century organizations thrive when they cultivate intrinsic motivation built on autonomy, mastery, and shared purpose.',
+    topicMatch: 'Work, Creativity & Motivation',
+  },
+  {
+    id: 'ted_julian_treasure_listen',
+    title: '5 Ways to Listen Better',
+    author: 'Julian Treasure · TED',
+    cefrLevel: 'B1',
+    mode: 'extensive',
+    durationMinutes: 7,
+    audioUrl: 'https://www.youtube.com/watch?v=cSohjlYQI2A',
+    videoId: 'cSohjlYQI2A',
+    startSeconds: 0,
+    endSeconds: 420,
+    illustrationUrl: 'https://i.ytimg.com/vi/cSohjlYQI2A/hqdefault.jpg',
+    sourceLabel: 'TED Talk · Acoustic Awareness',
+    sourceType: 'ted',
+    attribution: 'Official TED Talk (CC BY-NC-ND 4.0)',
+    description:
+      'Sound expert Julian Treasure argues that modern noisy environments and constant digital distractions weaken our capacity for conscious listening. We spend roughly sixty percent of our communication time listening, yet we retain less than a quarter of what we hear because personal recording devices and continuous background noise have blunted our auditory sensitivity.\n\nTo rebuild active listening habits, Treasure introduces five practical exercises: spending three minutes a day in complete silence to reset the ears, identifying separate sound channels in a busy café, savoring ordinary mechanical rhythms like a washing machine, shifting listening positions between active and passive filters, and using the RASA framework—Receive, Appreciate, Summarize, and Ask—during daily conversations.',
+    excerptText:
+      'Sound expert Julian Treasure argues that modern noisy environments and constant digital distractions weaken our capacity for conscious listening. We spend roughly sixty percent of our communication time listening, yet we retain less than a quarter of what we hear because personal recording devices and continuous background noise have blunted our auditory sensitivity.\n\nTo rebuild active listening habits, Treasure introduces five practical exercises: spending three minutes a day in complete silence to reset the ears, identifying separate sound channels in a busy café, savoring ordinary mechanical rhythms like a washing machine, shifting listening positions between active and passive filters, and using the RASA framework—Receive, Appreciate, Summarize, and Ask—during daily conversations.',
+    topicMatch: 'Communication & Active Listening',
+  },
+  {
+    id: 'ted_amy_cuddy_body_language',
+    title: 'Your Body Language May Shape Who You Are',
+    author: 'Amy Cuddy · TED',
+    cefrLevel: 'B2',
+    mode: 'extensive',
+    durationMinutes: 8,
+    audioUrl: 'https://www.youtube.com/watch?v=Ks-_Mh1QhMc',
+    videoId: 'Ks-_Mh1QhMc',
+    startSeconds: 45,
+    endSeconds: 525,
+    illustrationUrl: 'https://i.ytimg.com/vi/Ks-_Mh1QhMc/hqdefault.jpg',
+    sourceLabel: 'TED Talk · Social Psychology',
+    sourceType: 'ted',
+    attribution: 'Official TED Talk (CC BY-NC-ND 4.0)',
+    description:
+      'Social psychologist Amy Cuddy explores how nonverbal cues shape both how others evaluate us and how we perceive ourselves in high-pressure situations. Drawing on observations of graduate business classrooms, she notes that students who adopt expansive, open postures participate more confidently, whereas those who make themselves physically smaller often hold back.\n\nShe then examines how spending just two minutes in an open, grounded posture before a stressful job interview or academic presentation can reduce anxiety, steady breathing, and help speakers communicate with genuine presence and clarity.',
+    excerptText:
+      'Social psychologist Amy Cuddy explores how nonverbal cues shape both how others evaluate us and how we perceive ourselves in high-pressure situations. Drawing on observations of graduate business classrooms, she notes that students who adopt expansive, open postures participate more confidently, whereas those who make themselves physically smaller often hold back.\n\nShe then examines how spending just two minutes in an open, grounded posture before a stressful job interview or academic presentation can reduce anxiety, steady breathing, and help speakers communicate with genuine presence and clarity.',
+    topicMatch: 'Psychology & Nonverbal Communication',
+  },
+  {
+    id: 'ted_ken_robinson_creativity',
+    title: 'Do Schools Kill Creativity?',
+    author: 'Sir Ken Robinson · TED',
+    cefrLevel: 'C1',
+    mode: 'extensive',
+    durationMinutes: 9,
+    audioUrl: 'https://www.youtube.com/watch?v=iG9CE55wbtY',
+    videoId: 'iG9CE55wbtY',
+    startSeconds: 120,
+    endSeconds: 660,
+    illustrationUrl: 'https://i.ytimg.com/vi/iG9CE55wbtY/hqdefault.jpg',
+    sourceLabel: 'TED Talk · Education & Culture',
+    sourceType: 'ted',
+    attribution: 'Official TED Talk (CC BY-NC-ND 4.0)',
+    description:
+      'Education scholar Sir Ken Robinson argues that traditional school systems prioritize academic conformity over imaginative exploration, stigmatizing mistakes and inadvertently discouraging creative risk-taking. If children are not prepared to be wrong, he contends, they will never come up with anything original.\n\nBlending humorous classroom anecdotes with cultural critique, Robinson examines why public education systems worldwide place mathematics and languages at the top of the curricular hierarchy while relegating music, drama, and movement to the margins, urging educators to value diverse forms of human intelligence.',
+    excerptText:
+      'Education scholar Sir Ken Robinson argues that traditional school systems prioritize academic conformity over imaginative exploration, stigmatizing mistakes and inadvertently discouraging creative risk-taking. If children are not prepared to be wrong, he contends, they will never come up with anything original.\n\nBlending humorous classroom anecdotes with cultural critique, Robinson examines why public education systems worldwide place mathematics and languages at the top of the curricular hierarchy while relegating music, drama, and movement to the margins, urging educators to value diverse forms of human intelligence.',
+    topicMatch: 'Education Reform & Creativity',
+  },
+  {
+    id: 'ted_chimamanda_single_story',
+    title: 'The Danger of a Single Story',
+    author: 'Chimamanda Ngozi Adichie · TED',
+    cefrLevel: 'C2',
+    mode: 'extensive',
+    durationMinutes: 9,
+    audioUrl: 'https://www.youtube.com/watch?v=D9Ihs241zeg',
+    videoId: 'D9Ihs241zeg',
+    startSeconds: 0,
+    endSeconds: 540,
+    illustrationUrl: 'https://i.ytimg.com/vi/D9Ihs241zeg/hqdefault.jpg',
+    sourceLabel: 'TED Talk · Literature & Cultural Literacy',
+    sourceType: 'ted',
+    attribution: 'Official TED Talk (CC BY-NC-ND 4.0)',
+    description:
+      'Novelist Chimamanda Ngozi Adichie traces her early childhood reading experiences in eastern Nigeria to illustrate how hearing only one narrative about a person, region, or culture produces reductive stereotypes. Having grown up reading British and American children’s books, she initially assumed that characters in literature had to be foreign until discovering African writers.\n\nShe contends that the danger of a single story lies not merely in factual inaccuracy, but in its incompleteness—showing how encountering multiple, balanced perspectives restores human dignity, complexity, and mutual understanding.',
+    excerptText:
+      'Novelist Chimamanda Ngozi Adichie traces her early childhood reading experiences in eastern Nigeria to illustrate how hearing only one narrative about a person, region, or culture produces reductive stereotypes. Having grown up reading British and American children’s books, she initially assumed that characters in literature had to be foreign until discovering African writers.\n\nShe contends that the danger of a single story lies not merely in factual inaccuracy, but in its incompleteness—showing how encountering multiple, balanced perspectives restores human dignity, complexity, and mutual understanding.',
+    topicMatch: 'Literature, Identity & Media Literacy',
+  },
+];
+
+const STUDIO_CURATED_PASSAGES: AudiobookOption[] = [
+  {
+    id: 'cur_a1_market',
+    title: 'Saturday Morning at the Harbor Market',
+    author: 'TESOL Studio Originals',
+    cefrLevel: 'A1',
+    mode: 'intensive',
+    durationMinutes: 2,
+    audioUrl: '',
+    sourceLabel: 'Studio Original · A1 Intensive',
+    sourceType: 'custom',
+    description:
+      'Every Saturday morning, Elena walks to the harbor market with a blue canvas bag. First, she buys warm bread from the corner bakery. Next, she chooses three red apples and a bunch of yellow bananas. The friendly baker always smiles and gives her a small sprig of fresh mint.',
+    excerptText:
+      'Every Saturday morning, Elena walks to the harbor market with a blue canvas bag. First, she buys warm bread from the corner bakery. Next, she chooses three red apples and a bunch of yellow bananas. The friendly baker always smiles and gives her a small sprig of fresh mint.',
+    topicMatch: 'Everyday Life & Food',
+  },
+  {
+    id: 'cur_a1_train',
+    title: 'The Evening Train to Hillside',
+    author: 'TESOL Studio Originals',
+    cefrLevel: 'A1',
+    mode: 'extensive',
+    durationMinutes: 5,
+    audioUrl: '',
+    sourceLabel: 'Studio Original · A1 Extensive',
+    sourceType: 'custom',
+    description:
+      'The evening train leaves the city station at six o’clock sharp every weekday. Maya sits beside the wide glass window and opens her green notebook. She reviews the new English words from her afternoon class and writes three short sentences about her teachers.\n\nOutside the window, the orange sun sinks slowly behind quiet green hills and small farms. A conductor walks down the aisle, checks every yellow ticket, and wishes the passengers a pleasant evening.\n\nTwenty minutes later, the train slows down and stops at Hillside Station. Maya steps onto the wooden platform, where her brown dog Max waits happily near the station gate with her younger brother.',
+    excerptText:
+      'The evening train leaves the city station at six o’clock sharp every weekday. Maya sits beside the wide glass window and opens her green notebook. She reviews the new English words from her afternoon class and writes three short sentences about her teachers.\n\nOutside the window, the orange sun sinks slowly behind quiet green hills and small farms. A conductor walks down the aisle, checks every yellow ticket, and wishes the passengers a pleasant evening.\n\nTwenty minutes later, the train slows down and stops at Hillside Station. Maya steps onto the wooden platform, where her brown dog Max waits happily near the station gate with her younger brother.',
+    topicMatch: 'Travel & Daily Routines',
+  },
+  {
+    id: 'cur_a2_library',
+    title: 'The Rainy Afternoon in Old Town Library',
+    author: 'TESOL Studio Originals',
+    cefrLevel: 'A2',
+    mode: 'intensive',
+    durationMinutes: 3,
+    audioUrl: '',
+    sourceLabel: 'Studio Original · A2 Intensive',
+    sourceType: 'custom',
+    description:
+      'When heavy rain began tapping against the tall library windows, Daniel and Sara decided to stay inside and finish their geography project. While searching the bottom shelf, Sara pulled out a heavy leather atlas from 1924. Inside the back cover, they found a folded postcard showing a stone bridge that no longer existed.',
+    excerptText:
+      'When heavy rain began tapping against the tall library windows, Daniel and Sara decided to stay inside and finish their geography project. While searching the bottom shelf, Sara pulled out a heavy leather atlas from 1924. Inside the back cover, they found a folded postcard showing a stone bridge that no longer existed.',
+    topicMatch: 'History & Discovery',
+  },
+  {
+    id: 'cur_a2_garden',
+    title: 'Rooftop Honeybees of Valencia',
+    author: 'TESOL Studio Originals',
+    cefrLevel: 'A2',
+    mode: 'extensive',
+    durationMinutes: 6,
+    audioUrl: '',
+    sourceLabel: 'Studio Original · A2 Extensive',
+    sourceType: 'custom',
+    description:
+      'Four years ago, Mateo noticed that very few bees visited the flower boxes on his apartment balcony. He spoke with his neighbors during a Sunday building meeting and asked for permission to turn the empty concrete roof into a small pollinator garden.\n\nTogether, ten families carried bags of soil, wooden planters, and watering cans up the stairs. They planted lavender, rosemary, thyme, and tall yellow sunflowers that bloomed throughout the warm spring and summer months.\n\nToday, three painted wooden beehives sit safely in a shaded corner of the roof. Every autumn, Mateo harvests jars of golden blossom honey to share with everyone in the building, while local schoolchildren visit to learn how urban gardens support city wildlife.',
+    excerptText:
+      'Four years ago, Mateo noticed that very few bees visited the flower boxes on his apartment balcony. He spoke with his neighbors during a Sunday building meeting and asked for permission to turn the empty concrete roof into a small pollinator garden.\n\nTogether, ten families carried bags of soil, wooden planters, and watering cans up the stairs. They planted lavender, rosemary, thyme, and tall yellow sunflowers that bloomed throughout the warm spring and summer months.\n\nToday, three painted wooden beehives sit safely in a shaded corner of the roof. Every autumn, Mateo harvests jars of golden blossom honey to share with everyone in the building, while local schoolchildren visit to learn how urban gardens support city wildlife.',
+    topicMatch: 'Environment & Community',
+  },
+  {
+    id: 'cur_b1_lighthouse',
+    title: 'Keeping the Foghorn Running on Gull Island',
+    author: 'TESOL Studio Originals',
+    cefrLevel: 'B1',
+    mode: 'intensive',
+    durationMinutes: 3,
+    audioUrl: '',
+    sourceLabel: 'Studio Original · B1 Intensive',
+    sourceType: 'custom',
+    description:
+      'Although modern cargo ships rely on satellite navigation, coastal fog still creates serious hazards near rocky islands. Every thirty seconds during dense mist, our automated acoustic beacon sends a low-frequency tone across the water. Before digital sensors were installed, lighthouse keepers had to monitor visibility around the clock and record barometric pressure by hand.',
+    excerptText:
+      'Although modern cargo ships rely on satellite navigation, coastal fog still creates serious hazards near rocky islands. Every thirty seconds during dense mist, our automated acoustic beacon sends a low-frequency tone across the water. Before digital sensors were installed, lighthouse keepers had to monitor visibility around the clock and record barometric pressure by hand.',
+    topicMatch: 'Maritime Technology & Science',
+  },
+  {
+    id: 'cur_b1_cinema',
+    title: 'How Foley Artists Create Everyday Movie Sounds',
+    author: 'TESOL Studio Originals',
+    cefrLevel: 'B1',
+    mode: 'extensive',
+    durationMinutes: 6,
+    audioUrl: '',
+    sourceLabel: 'Studio Original · B1 Extensive',
+    sourceType: 'custom',
+    description:
+      'When you watch an actor walk across crisp winter snow on screen, you are rarely hearing real snow. On set, microphones focus tightly on capturing clean dialogue, which means footsteps, rustling jackets, and clinking coffee cups are often too quiet or masked by background crew noise.\n\nInside a quiet recording studio called a Foley stage, specialized sound artists recreate those everyday sounds from scratch. They keep wooden pits filled with cornstarch, gravel, dry autumn leaves, and wet sand so they can match every step on screen—whether a character is crossing a marble lobby or hiking along a muddy forest trail.\n\nWatching the edited film on a large studio monitor, Foley artists perform each movement in real time with the actors. Their careful timing ensures that every door latch, leather glove, and raindrop feels completely natural to the audience.',
+    excerptText:
+      'When you watch an actor walk across crisp winter snow on screen, you are rarely hearing real snow. On set, microphones focus tightly on capturing clean dialogue, which means footsteps, rustling jackets, and clinking coffee cups are often too quiet or masked by background crew noise.\n\nInside a quiet recording studio called a Foley stage, specialized sound artists recreate those everyday sounds from scratch. They keep wooden pits filled with cornstarch, gravel, dry autumn leaves, and wet sand so they can match every step on screen—whether a character is crossing a marble lobby or hiking along a muddy forest trail.\n\nWatching the edited film on a large studio monitor, Foley artists perform each movement in real time with the actors. Their careful timing ensures that every door latch, leather glove, and raindrop feels completely natural to the audience.',
+    topicMatch: 'Arts, Media & Storytelling',
+  },
+  {
+    id: 'cur_b2_sleep',
+    title: 'Why Micro-Breaks Restore Deep Focus',
+    author: 'TESOL Studio Originals',
+    cefrLevel: 'B2',
+    mode: 'intensive',
+    durationMinutes: 4,
+    audioUrl: '',
+    sourceLabel: 'Studio Original · B2 Intensive',
+    sourceType: 'custom',
+    description:
+      'Sustained concentration places measurable metabolic demands on the prefrontal cortex, gradually reducing our ability to filter out distractions. Rather than pushing through ninety uninterrupted minutes of screen work, recent laboratory trials indicate that stepping away for even three minutes—without checking messages—allows working memory networks to reset and improves subsequent error detection.',
+    excerptText:
+      'Sustained concentration places measurable metabolic demands on the prefrontal cortex, gradually reducing our ability to filter out distractions. Rather than pushing through ninety uninterrupted minutes of screen work, recent laboratory trials indicate that stepping away for even three minutes—without checking messages—allows working memory networks to reset and improves subsequent error detection.',
+    topicMatch: 'Psychology & Learning Science',
+  },
+  {
+    id: 'cur_b2_architecture',
+    title: 'Passive Cooling in Traditional Desert Courtyards',
+    author: 'TESOL Studio Originals',
+    cefrLevel: 'B2',
+    mode: 'extensive',
+    durationMinutes: 7,
+    audioUrl: '',
+    sourceLabel: 'Studio Original · B2 Extensive',
+    sourceType: 'custom',
+    description:
+      'Long before electric air conditioning existed, architects across arid regions designed homes that worked with prevailing breezes rather than fighting extreme afternoon heat. Thick mud-brick and limestone walls absorbed solar radiation slowly during the day, preventing indoor temperatures from spiking until late at night when desert air cooled rapidly.\n\nAt the heart of these dwellings stood an open-air courtyard shaded by deep arcades and slender trees. Tall windcatchers rising above the roofline captured cooler, faster-moving air currents well above dusty street level and channeled them downward into ground-floor living rooms.\n\nAs the incoming breeze passed over shallow stone water basins and planted beds, evaporation absorbed thermal energy and raised humidity just enough to create a comfortable microclimate. Contemporary sustainable architects now study these passive principles to lower energy consumption in modern urban housing.',
+    excerptText:
+      'Long before electric air conditioning existed, architects across arid regions designed homes that worked with prevailing breezes rather than fighting extreme afternoon heat. Thick mud-brick and limestone walls absorbed solar radiation slowly during the day, preventing indoor temperatures from spiking until late at night when desert air cooled rapidly.\n\nAt the heart of these dwellings stood an open-air courtyard shaded by deep arcades and slender trees. Tall windcatchers rising above the roofline captured cooler, faster-moving air currents well above dusty street level and channeled them downward into ground-floor living rooms.\n\nAs the incoming breeze passed over shallow stone water basins and planted beds, evaporation absorbed thermal energy and raised humidity just enough to create a comfortable microclimate. Contemporary sustainable architects now study these passive principles to lower energy consumption in modern urban housing.',
+    topicMatch: 'Architecture & Sustainability',
+  },
+  {
+    id: 'cur_c1_linguistics',
+    title: 'Prosody and Pragmatic Meaning in Spoken English',
+    author: 'TESOL Studio Originals',
+    cefrLevel: 'C1',
+    mode: 'intensive',
+    durationMinutes: 4,
+    audioUrl: '',
+    sourceLabel: 'Studio Original · C1 Intensive',
+    sourceType: 'custom',
+    description:
+      'In spontaneous conversation, listeners seldom decode utterances solely through lexical semantics; instead, they rely heavily on prosodic cues such as pitch movement, rhythm, and tonic prominence. A single declarative sentence can signal genuine enthusiasm, hedged reluctance, or ironic skepticism depending entirely on where the speaker places nuclear stress and whether the final boundary tone rises or falls.',
+    excerptText:
+      'In spontaneous conversation, listeners seldom decode utterances solely through lexical semantics; instead, they rely heavily on prosodic cues such as pitch movement, rhythm, and tonic prominence. A single declarative sentence can signal genuine enthusiasm, hedged reluctance, or ironic skepticism depending entirely on where the speaker places nuclear stress and whether the final boundary tone rises or falls.',
+    topicMatch: 'Applied Linguistics & Communication',
+  },
+  {
+    id: 'cur_c1_ocean',
+    title: 'Mapping Deep-Sea Hydrothermal Ecosystems',
+    author: 'TESOL Studio Originals',
+    cefrLevel: 'C1',
+    mode: 'extensive',
+    durationMinutes: 7,
+    audioUrl: '',
+    sourceLabel: 'Studio Original · C1 Extensive',
+    sourceType: 'custom',
+    description:
+      'Until the late twentieth century, oceanographers widely assumed that all complex marine food webs ultimately depended on sunlight penetrating the upper photic zone through photosynthesis. Beneath roughly two hundred meters, where light fades into perpetual darkness, life was thought to survive solely on organic debris drifting down from surface waters.\n\nThat consensus was overturned in 1977 when deep-diving submersibles exploring the Galápagos Rift discovered mineral-rich hydrothermal vents thriving more than two kilometers below sea level. Superheated seawater, enriched with hydrogen sulfide and dissolved metals from volcanic fissures, sustained dense colonies of giant tubeworms, blind shrimp, and clams.\n\nRather than relying on solar energy, specialized chemosynthetic bacteria oxidize hydrogen sulfide to fix carbon and nourish host organisms—demonstrating that planetary ecosystems can flourish independently of sunlight.',
+    excerptText:
+      'Until the late twentieth century, oceanographers widely assumed that all complex marine food webs ultimately depended on sunlight penetrating the upper photic zone through photosynthesis. Beneath roughly two hundred meters, where light fades into perpetual darkness, life was thought to survive solely on organic debris drifting down from surface waters.\n\nThat consensus was overturned in 1977 when deep-diving submersibles exploring the Galápagos Rift discovered mineral-rich hydrothermal vents thriving more than two kilometers below sea level. Superheated seawater, enriched with hydrogen sulfide and dissolved metals from volcanic fissures, sustained dense colonies of giant tubeworms, blind shrimp, and clams.\n\nRather than relying on solar energy, specialized chemosynthetic bacteria oxidize hydrogen sulfide to fix carbon and nourish host organisms—demonstrating that planetary ecosystems can flourish independently of sunlight.',
+    topicMatch: 'Marine Biology & Earth Science',
+  },
+  {
+    id: 'cur_c2_ethics',
+    title: 'Epistemic Humility in Algorithmic Decision Systems',
+    author: 'TESOL Studio Originals',
+    cefrLevel: 'C2',
+    mode: 'intensive',
+    durationMinutes: 5,
+    audioUrl: '',
+    sourceLabel: 'Studio Original · C2 Intensive',
+    sourceType: 'custom',
+    description:
+      'When statistical models are deployed in high-stakes institutional settings, the primary hazard is rarely overt computational failure; rather, it is the subtle conflation of probabilistic correlation with causal certainty. Designing systems with genuine epistemic humility requires surfacing distributional uncertainty transparently so human practitioners recognize precisely where historical training data ceases to be representative.',
+    excerptText:
+      'When statistical models are deployed in high-stakes institutional settings, the primary hazard is rarely overt computational failure; rather, it is the subtle conflation of probabilistic correlation with causal certainty. Designing systems with genuine epistemic humility requires surfacing distributional uncertainty transparently so human practitioners recognize precisely where historical training data ceases to be representative.',
+    topicMatch: 'Philosophy of Technology & AI',
+  },
+  {
+    id: 'cur_c2_literature',
+    title: 'Memory, Unreliable Narration, and Narrative Time',
+    author: 'TESOL Studio Originals',
+    cefrLevel: 'C2',
+    mode: 'extensive',
+    durationMinutes: 8,
+    audioUrl: '',
+    sourceLabel: 'Studio Original · C2 Extensive',
+    sourceType: 'custom',
+    description:
+      'Retrospective first-person narratives derive much of their aesthetic tension from the subtle dissonance between the experiencing self immersed in immediate events and the narrating self reconstructing those episodes years later. Unlike omniscient third-person chronicles that treat the past as a fixed archive, memory-driven fiction foregrounds the editorial impulses of recollection.\n\nBy weaving subtle contradictions, defensive self-justifications, and shifting emotional emphases into an otherwise articulate voice, modern novelists invite readers to look beyond what is explicitly stated. Every omission becomes a structural clue, revealing how grief, pride, or regret reshapes the chronology of lived experience.\n\nConsequently, attentive reading—and attentive listening—requires tracking two parallel timelines simultaneously: the external sequence of historical incidents and the internal psychological present in which the speaker struggles to make peace with them.',
+    excerptText:
+      'Retrospective first-person narratives derive much of their aesthetic tension from the subtle dissonance between the experiencing self immersed in immediate events and the narrating self reconstructing those episodes years later. Unlike omniscient third-person chronicles that treat the past as a fixed archive, memory-driven fiction foregrounds the editorial impulses of recollection.\n\nBy weaving subtle contradictions, defensive self-justifications, and shifting emotional emphases into an otherwise articulate voice, modern novelists invite readers to look beyond what is explicitly stated. Every omission becomes a structural clue, revealing how grief, pride, or regret reshapes the chronology of lived experience.\n\nConsequently, attentive reading—and attentive listening—requires tracking two parallel timelines simultaneously: the external sequence of historical incidents and the internal psychological present in which the speaker struggles to make peace with them.',
+    topicMatch: 'Literary Criticism & Humanities',
+  },
+];
+
+type ParsedCustomVideo =
+  | {
+      kind: 'youtube';
+      videoId: string;
+      normalizedUrl: string;
+    }
+  | {
+      kind: 'ted_talk';
+      tedUrl: string;
+      embedUrl: string;
+    };
+
+function parseCustomVideoLink(rawUrl: string): ParsedCustomVideo | null {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+
+  if (/^[a-zA-Z0-9_-]{11}$/.test(trimmed)) {
+    return {
+      kind: 'youtube',
+      videoId: trimmed,
+      normalizedUrl: `https://www.youtube.com/watch?v=${trimmed}`,
+    };
+  }
+
+  const ytPatterns = [
+    /(?:youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/embed\/|youtube\.com\/v\/|youtube-nocookie\.com\/embed\/)([a-zA-Z0-9_-]{11})/,
+    /[?&]v=([a-zA-Z0-9_-]{11})/,
+  ];
+  for (const re of ytPatterns) {
+    const match = trimmed.match(re);
+    if (match?.[1]) {
+      return {
+        kind: 'youtube',
+        videoId: match[1],
+        normalizedUrl: `https://www.youtube.com/watch?v=${match[1]}`,
+      };
+    }
+  }
+
+  try {
+    const parsed = new URL(trimmed);
+    const host = parsed.hostname.replace(/^www\./, '').toLowerCase();
+    if (host === 'ted.com' || host === 'embed.ted.com') {
+      const slugMatch = parsed.pathname.replace(/\/+$/, '').match(/^\/talks\/([^/?#]+)/);
+      if (slugMatch?.[1]) {
+        return {
+          kind: 'ted_talk',
+          tedUrl: `https://www.ted.com/talks/${slugMatch[1]}`,
+          embedUrl: `https://embed.ted.com/talks/${slugMatch[1]}`,
+        };
+      }
+    }
+  } catch {
+    return null;
+  }
+
+  return null;
+}
+
+type SourceFilterTab = 'all' | 'ted' | 'originals' | 'archive';
+
+export function TeacherCoDesign({
+  teacherId,
+  teacherName,
+  students,
+  onPublishAssignment,
+  onCancel,
+}: TeacherCoDesignProps) {
+  const [step, setStep] = useState<1 | 2 | 3>(1);
+
+  const [sourceTab, setSourceTab] = useState<SourceFilterTab>('all');
+  const [cefrLevel, setCefrLevel] = useState<CefrLevel>('B1');
+  const [mode, setMode] = useState<ListeningMode>('intensive');
+  const [topicQuery, setTopicQuery] = useState<string>('');
+  const [narratorVoice, setNarratorVoice] = useState<NarratorVoiceName>('Aoede');
+  const [showAllCurated, setShowAllCurated] = useState<boolean>(true);
+
+  const [archivePage, setArchivePage] = useState<number>(1);
+  const [archiveItems, setArchiveItems] = useState<AudiobookOption[]>([]);
+  const [totalArchiveCount, setTotalArchiveCount] = useState<number>(75000);
+  const [loadingArchive, setLoadingArchive] = useState<boolean>(false);
+  const [archiveError, setArchiveError] = useState<string | null>(null);
+  const [selectingPassageId, setSelectingPassageId] = useState<string | null>(null);
+
+  const [curatedOverrides, setCuratedOverrides] = useState<
+    Record<string, { excerptText: string; cefrLevel: CefrLevel; mode: ListeningMode }>
+  >({});
+  const [curatingCardId, setCuratingCardId] = useState<string | null>(null);
+
+  const previewAudioRef = useRef<HTMLAudioElement | null>(null);
+  const [previewingId, setPreviewingId] = useState<string | null>(null);
+
+  const [showCustomForm, setShowCustomForm] = useState<boolean>(false);
+  const [customTitle, setCustomTitle] = useState<string>('');
+  const [customTopic, setCustomTopic] = useState<string>('');
+  const [customYoutubeUrl, setCustomYoutubeUrl] = useState<string>('');
+  const [customStartSec, setCustomStartSec] = useState<number>(0);
+  const [customEndSec, setCustomEndSec] = useState<number>(240);
+  const [customScript, setCustomScript] = useState<string>('');
+
+  const [selectedPassage, setSelectedPassage] = useState<AudiobookOption | null>(null);
+  const [adaptingScript, setAdaptingScript] = useState<boolean>(false);
+  const [transcriptPolicy, setTranscriptPolicy] = useState<TranscriptPolicy>('realtime');
+
+  const [selectedPreOptions, setSelectedPreOptions] = useState<PreListeningOptionId[]>([
+    'vocab',
+    'prediction',
+  ]);
+  const [preListening, setPreListening] = useState<PreListeningPlan>({
+    enabled: true,
+    strategy: 'Schema Activation',
+    title: 'Pre-Listening Warm-Up',
+    prompt: 'Review the key vocabulary cues and predict what the speaker will discuss.',
+    keyVocabulary: [],
+  });
+  const [preChatTurns, setPreChatTurns] = useState<AgentChatTurn[]>([]);
+  const [preChatInput, setPreChatInput] = useState<string>('');
+  const [preCoDesigning, setPreCoDesigning] = useState<boolean>(false);
+
+  const [selectedActivityTypes, setSelectedActivityTypes] = useState<ActivityType[]>([
+    'comprehension',
+    'cloze',
+    'gist',
+  ]);
+  const [activities, setActivities] = useState<ActivityBlock[]>([]);
+  const [postChatTurns, setPostChatTurns] = useState<AgentChatTurn[]>([]);
+  const [postChatInput, setPostChatInput] = useState<string>('');
+  const [postCoDesigning, setPostCoDesigning] = useState<boolean>(false);
+
+  const [assignedScope, setAssignedScope] = useState<'all' | 'individual'>('all');
+  const [selectedStudentIds, setSelectedStudentIds] = useState<string[]>([]);
+  const [publishing, setPublishing] = useState<boolean>(false);
+  const [publishedBanner, setPublishedBanner] = useState<string | null>(null);
+
+  const rosterStudents = useMemo(
+    () => students.filter((s) => s.role === 'student'),
+    [students]
+  );
+
+  useEffect(() => {
+    return () => stopPreviewAudio();
+  }, []);
+
+  // Re-fetch active Public Archive page automatically when Intensive / Extensive changes
+  useEffect(() => {
+    if (sourceTab === 'archive') {
+      handleSelectArchivePage(archivePage, mode);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode]);
+
+  function stopPreviewAudio() {
+    if (previewAudioRef.current) {
+      previewAudioRef.current.pause();
+      previewAudioRef.current.src = '';
+      previewAudioRef.current = null;
+    }
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
+    setPreviewingId(null);
+  }
+
+  async function handleCurateCardToLevel(item: AudiobookOption) {
+    stopPreviewAudio();
+    setCuratingCardId(item.id);
+    try {
+      let originalText = item.description || item.excerptText;
+      if (item.sourceType === 'gutenberg' && item.textUrl) {
+        const fetched = await fetchGutenbergExcerpt(item.textUrl, cefrLevel, mode);
+        if (fetched && fetched.length >= 80) {
+          originalText = fetched;
+        }
+      }
+
+      const curatedText = await adaptPassageWithAgent({
+        text: originalText,
+        title: item.title,
+        author: item.author,
+        cefrLevel,
+        mode,
+      });
+
+      setCuratedOverrides((prev) => ({
+        ...prev,
+        [item.id]: { excerptText: curatedText, cefrLevel, mode },
+      }));
+    } finally {
+      setCuratingCardId(null);
+    }
+  }
+
+  async function handleToggleCardPreview(item: AudiobookOption) {
+    if (previewingId === item.id) {
+      stopPreviewAudio();
+      return;
+    }
+    stopPreviewAudio();
+    setPreviewingId(item.id);
+
+    if (item.sourceType === 'ted' && (item.videoId || item.audioUrl.includes('ted.com/talks/'))) {
+      return;
+    }
+
+    const activeText = curatedOverrides[item.id]?.excerptText ?? item.excerptText;
+
+    const tryAudio = (url: string): Promise<boolean> =>
+      new Promise((resolve) => {
+        const audio = new Audio(url);
+        previewAudioRef.current = audio;
+        audio.onended = () => setPreviewingId(null);
+        audio.onerror = () => resolve(false);
+        audio.play().then(() => resolve(true)).catch(() => resolve(false));
+      });
+
+    if (
+      !curatedOverrides[item.id] &&
+      item.audioUrl &&
+      item.audioUrl.startsWith('http') &&
+      !item.audioUrl.includes('youtube.com') &&
+      !item.audioUrl.includes('youtu.be') &&
+      !item.audioUrl.includes('ted.com')
+    ) {
+      const ok = await tryAudio(item.audioUrl);
+      if (ok) return;
+    }
+
+    const neuralUrl = await getOrCreateNeuralAudioUrl(activeText, narratorVoice, cefrLevel);
+    if (neuralUrl) {
+      const ok = await tryAudio(neuralUrl);
+      if (ok) return;
+    }
+
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      const utter = new SpeechSynthesisUtterance(activeText);
+      utter.lang = 'en-US';
+      utter.rate = cefrLevel === 'A1' || cefrLevel === 'A2' ? 0.88 : 0.96;
+      utter.onend = () => setPreviewingId(null);
+      utter.onerror = () => setPreviewingId(null);
+      window.speechSynthesis.speak(utter);
+    } else {
+      setPreviewingId(null);
+    }
+  }
+
+  const displayedPassages = useMemo(() => {
+    const q = topicQuery.trim().toLowerCase();
+    const matchesSearch = (p: AudiobookOption) =>
+      !q ||
+      p.title.toLowerCase().includes(q) ||
+      p.author.toLowerCase().includes(q) ||
+      p.topicMatch.toLowerCase().includes(q) ||
+      p.excerptText.toLowerCase().includes(q);
+
+    const applyCardState = (p: AudiobookOption): AudiobookOption => {
+      const override = curatedOverrides[p.id];
+      return {
+        ...p,
+        cefrLevel: override?.cefrLevel ?? p.cefrLevel,
+        excerptText: override?.excerptText ?? p.excerptText,
+      };
+    };
+
+    if (sourceTab === 'ted') {
+      const tedModeFiltered = CURATED_TED_TALKS.filter(
+        (p) => p.mode === mode && matchesSearch(p)
+      );
+      const list =
+        tedModeFiltered.length > 0
+          ? tedModeFiltered
+          : CURATED_TED_TALKS.filter((p) => p.mode === mode);
+      return list.map(applyCardState);
+    }
+
+    if (sourceTab === 'originals') {
+      const origModeFiltered = STUDIO_CURATED_PASSAGES.filter((p) => {
+        const effectiveLvl = curatedOverrides[p.id]?.cefrLevel ?? p.cefrLevel;
+        const lvlOk = showAllCurated || effectiveLvl === cefrLevel;
+        return p.mode === mode && lvlOk && matchesSearch(p);
+      });
+      const list =
+        origModeFiltered.length > 0
+          ? origModeFiltered
+          : STUDIO_CURATED_PASSAGES.filter((p) => p.mode === mode);
+      return list.map(applyCardState);
+    }
+
+    if (sourceTab === 'archive') {
+      return archiveItems.map(applyCardState);
+    }
+
+    const combinedCurated = [...CURATED_TED_TALKS, ...STUDIO_CURATED_PASSAGES].filter((p) => {
+      const effectiveLvl = curatedOverrides[p.id]?.cefrLevel ?? p.cefrLevel;
+      const lvlOk = showAllCurated || effectiveLvl === cefrLevel;
+      return p.mode === mode && lvlOk && matchesSearch(p);
+    });
+    const base =
+      combinedCurated.length > 0
+        ? combinedCurated
+        : [...CURATED_TED_TALKS, ...STUDIO_CURATED_PASSAGES].filter((p) => p.mode === mode);
+    const mappedArchive = archiveItems.map(applyCardState);
+    return mappedArchive.length > 0
+      ? [...base.map(applyCardState), ...mappedArchive]
+      : base.map(applyCardState);
+  }, [sourceTab, archiveItems, cefrLevel, mode, topicQuery, showAllCurated, curatedOverrides]);
+
+  async function handleSelectArchivePage(
+    targetPage: number,
+    modeOverride: ListeningMode = mode
+  ) {
+    const clampedPage = Math.max(1, Math.min(30, targetPage));
+    stopPreviewAudio();
+    setArchivePage(clampedPage);
+    setSourceTab('archive');
+    setLoadingArchive(true);
+    setArchiveError(null);
+
+    try {
+      const res = await fetchPublicArchiveCatalog({
+        page: clampedPage,
+        topic: topicQuery,
+        cefrLevel,
+        mode: modeOverride,
+      });
+      setTotalArchiveCount(res.totalAvailable);
+      setArchiveItems(res.items);
+    } catch (err) {
+      setArchiveError(
+        err instanceof Error ? err.message : 'Could not reach Public Archive catalog.'
+      );
+    } finally {
+      setLoadingArchive(false);
+    }
+  }
+
+  async function handleSelectPassage(option: AudiobookOption) {
+    stopPreviewAudio();
+    setSelectingPassageId(option.id);
+    try {
+      const existingOverride = curatedOverrides[option.id];
+      let activeExcerpt =
+        existingOverride?.cefrLevel === cefrLevel && existingOverride?.mode === mode
+          ? existingOverride.excerptText
+          : option.description || option.excerptText;
+
+      if (option.sourceType === 'gutenberg' && option.textUrl && !existingOverride) {
+        const realExcerpt = await fetchGutenbergExcerpt(option.textUrl, cefrLevel, mode);
+        if (realExcerpt && realExcerpt.length >= 80) {
+          activeExcerpt = realExcerpt;
+        }
+      }
+
+      if (
+        (option.sourceType === 'gutenberg' || option.sourceType === 'librivox') &&
+        (existingOverride?.cefrLevel !== cefrLevel || existingOverride?.mode !== mode)
+      ) {
+        activeExcerpt = await adaptPassageWithAgent({
+          text: activeExcerpt,
+          title: option.title,
+          author: option.author,
+          cefrLevel,
+          mode,
+        });
+        setCuratedOverrides((prev) => ({
+          ...prev,
+          [option.id]: { excerptText: activeExcerpt, cefrLevel, mode },
+        }));
+      }
+
+      const enrichedOption: AudiobookOption = {
+        ...option,
+        cefrLevel,
+        mode,
+        excerptText: activeExcerpt,
+        illustrationUrl: resolveStoryIllustration(option),
+      };
+
+      setSelectedPassage(enrichedOption);
+      const defaultPreOpts: PreListeningOptionId[] = ['vocab', 'prediction'];
+      const defaultPostTypes: ActivityType[] =
+        mode === 'extensive' ? ['gist', 'mainIdea', 'reflection'] : ['comprehension', 'cloze', 'gist'];
+      setSelectedPreOptions(defaultPreOpts);
+      setSelectedActivityTypes(defaultPostTypes);
+      setStep(2);
+
+      setPreCoDesigning(true);
+      setPostCoDesigning(true);
+      const initial = await coDesignLessonWithAgent({
+        passage: enrichedOption,
+        cefrLevel,
+        mode,
+        topic: topicQuery || enrichedOption.topicMatch,
+        targetStage: 'both',
+        chatHistory: [],
+        selectedActivityTypes: defaultPostTypes,
+      });
+
+      setPreListening({
+        ...initial.preListening,
+        enabled: initial.preListeningEnabled ?? initial.preListening.enabled !== false,
+      });
+      setActivities(initial.activities);
+      if (initial.recommendedActivityTypes?.length) {
+        setSelectedActivityTypes(initial.recommendedActivityTypes);
+      }
+
+      const ts = new Date().toISOString();
+      setPreChatTurns([
+        {
+          id: `pre_init_${Date.now()}`,
+          role: 'agent',
+          text: `Pre-listening warm-up drafted for "${enrichedOption.title}" (CEFR ${cefrLevel} · ${mode}). Tell me what scaffolds you want—your chat instructions automatically override and update the ticked options above.`,
+          options: [
+            'Pre-teach 4 key vocabulary items',
+            'Focus on prediction & schema questions',
+            'Skip pre-listening warm-up',
+          ],
+          timestamp: ts,
+        },
+      ]);
+      setPostChatTurns([
+        {
+          id: `post_init_${Date.now()}`,
+          role: 'agent',
+          text: initial.agentReply,
+          options: initial.quickOptions,
+          timestamp: ts,
+        },
+      ]);
+    } finally {
+      setSelectingPassageId(null);
+      setPreCoDesigning(false);
+      setPostCoDesigning(false);
+    }
+  }
+
+  function handleUseCustomScript() {
+    if (!customTitle.trim() || !customScript.trim()) return;
+    const parsedVideo = parseCustomVideoLink(customYoutubeUrl);
+    const isVideo = Boolean(parsedVideo);
+    const id = isVideo ? `ted_custom_${Date.now()}` : `custom_${Date.now()}`;
+
+    const customOption: AudiobookOption = {
+      id,
+      title: customTitle.trim(),
+      author: isVideo ? `${teacherName} · TED / YouTube` : teacherName,
+      cefrLevel,
+      mode,
+      durationMinutes: isVideo
+        ? Math.max(1, Math.round(Math.max(60, customEndSec - customStartSec) / 60))
+        : mode === 'intensive'
+          ? 3
+          : 6,
+      audioUrl:
+        parsedVideo?.kind === 'youtube'
+          ? parsedVideo.normalizedUrl
+          : parsedVideo?.kind === 'ted_talk'
+            ? parsedVideo.tedUrl
+            : '',
+      videoId: parsedVideo?.kind === 'youtube' ? parsedVideo.videoId : undefined,
+      startSeconds: isVideo ? Math.max(0, customStartSec) : undefined,
+      endSeconds: isVideo && customEndSec > customStartSec ? customEndSec : undefined,
+      illustrationUrl:
+        parsedVideo?.kind === 'youtube'
+          ? `https://i.ytimg.com/vi/${parsedVideo.videoId}/hqdefault.jpg`
+          : resolveStoryIllustration({
+              id,
+              title: customTitle.trim(),
+              author: teacherName,
+              cefrLevel,
+            }),
+      sourceLabel: isVideo ? `TED / YouTube Clip · ${cefrLevel}` : `Teacher Script · ${cefrLevel}`,
+      sourceType: isVideo ? 'ted' : 'custom',
+      attribution: isVideo ? 'Embedded TED / YouTube Video' : undefined,
+      description: customScript.trim(),
+      excerptText: customScript.trim(),
+      topicMatch: customTopic.trim() || 'Classroom Listening',
+    };
+    setShowCustomForm(false);
+    handleSelectPassage(customOption);
+  }
+
+  async function handleAdaptSelectedScript() {
+    if (!selectedPassage) return;
+    setAdaptingScript(true);
+    try {
+      const baseText = selectedPassage.description || selectedPassage.excerptText;
+      const adapted = await adaptPassageWithAgent({
+        text: baseText,
+        title: selectedPassage.title,
+        author: selectedPassage.author,
+        cefrLevel,
+        mode,
+      });
+      setSelectedPassage({ ...selectedPassage, excerptText: adapted, cefrLevel, mode });
+      setCuratedOverrides((prev) => ({
+        ...prev,
+        [selectedPassage.id]: { excerptText: adapted, cefrLevel, mode },
+      }));
+    } finally {
+      setAdaptingScript(false);
+    }
+  }
+
+  function togglePreOption(id: PreListeningOptionId) {
+    setSelectedPreOptions((prev) => {
+      const next = prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id];
+      const labels = PRE_LISTENING_OPTIONS.filter((o) => next.includes(o.id)).map(
+        (o) => o.strategyName
+      );
+      setPreListening((curr) => ({
+        ...curr,
+        enabled: next.length > 0 ? true : curr.enabled,
+        strategy: labels.length > 0 ? labels.join(' + ') : curr.strategy,
+      }));
+      return next;
+    });
+  }
+
+  async function handleSendPreChatTurn(messageOverride?: string) {
+    if (!selectedPassage) return;
+    const msg = (messageOverride ?? preChatInput).trim();
+    if (!msg) return;
+
+    const teacherTurn: AgentChatTurn = {
+      id: `pret_${Date.now()}`,
+      role: 'teacher',
+      text: msg,
+      timestamp: new Date().toISOString(),
+    };
+    const nextHistory = [...preChatTurns, teacherTurn];
+    setPreChatTurns(nextHistory);
+    if (!messageOverride) setPreChatInput('');
+    setPreCoDesigning(true);
+
+    const inferred = inferPreOptionsFromPrompt(msg, selectedPreOptions);
+    setSelectedPreOptions(inferred.options);
+    const activeLabels = PRE_LISTENING_OPTIONS.filter((o) =>
+      inferred.options.includes(o.id)
+    ).map((o) => o.label);
+
+    try {
+      const guidedPrompt =
+        activeLabels.length > 0
+          ? `${msg} (Selected pre-listening scaffolds: ${activeLabels.join(', ')})`
+          : msg;
+
+      const res = await coDesignLessonWithAgent({
+        passage: selectedPassage,
+        cefrLevel,
+        mode,
+        topic: topicQuery || selectedPassage.topicMatch,
+        teacherPrompt: guidedPrompt,
+        targetStage: 'pre',
+        chatHistory: nextHistory.map((t) => ({ role: t.role, text: t.text })),
+        currentPreListening: { ...preListening, enabled: inferred.enabled },
+        currentActivities: activities,
+        selectedActivityTypes,
+      });
+
+      const finalEnabled =
+        inferred.enabled === false
+          ? false
+          : (res.preListeningEnabled ?? res.preListening.enabled !== false);
+
+      setPreListening({
+        ...res.preListening,
+        enabled: finalEnabled,
+        strategy:
+          activeLabels.length > 0 ? activeLabels.join(' · ') : res.preListening.strategy,
+      });
+
+      setPreChatTurns([
+        ...nextHistory,
+        {
+          id: `prea_${Date.now()}`,
+          role: 'agent',
+          text: res.agentReply,
+          options: res.quickOptions,
+          timestamp: new Date().toISOString(),
+        },
+      ]);
+    } finally {
+      setPreCoDesigning(false);
+    }
+  }
+
+  function toggleActivityType(type: ActivityType) {
+    setSelectedActivityTypes((prev) =>
+      prev.includes(type) ? (prev.length > 1 ? prev.filter((t) => t !== type) : prev) : [...prev, type]
+    );
+  }
+
+  async function handleRegenerateFromPostTicks() {
+    if (!selectedPassage) return;
+    setPostCoDesigning(true);
+    try {
+      const labels = selectedActivityTypes.map((t) => ACTIVITY_TYPE_META[t].shortLabel);
+      const res = await coDesignLessonWithAgent({
+        passage: selectedPassage,
+        cefrLevel,
+        mode,
+        topic: topicQuery || selectedPassage.topicMatch,
+        teacherPrompt: `Generate tasks matching only these ticked post-listening types: ${labels.join(', ')}`,
+        targetStage: 'post',
+        chatHistory: postChatTurns.map((t) => ({ role: t.role, text: t.text })),
+        currentPreListening: preListening,
+        currentActivities: activities,
+        selectedActivityTypes,
+      });
+      setActivities(res.activities);
+    } finally {
+      setPostCoDesigning(false);
+    }
+  }
+
+  async function handleSendPostChatTurn(messageOverride?: string) {
+    if (!selectedPassage) return;
+    const msg = (messageOverride ?? postChatInput).trim();
+    if (!msg) return;
+
+    const teacherTurn: AgentChatTurn = {
+      id: `postt_${Date.now()}`,
+      role: 'teacher',
+      text: msg,
+      timestamp: new Date().toISOString(),
+    };
+    const nextHistory = [...postChatTurns, teacherTurn];
+    setPostChatTurns(nextHistory);
+    if (!messageOverride) setPostChatInput('');
+    setPostCoDesigning(true);
+
+    try {
+      const res = await coDesignLessonWithAgent({
+        passage: selectedPassage,
+        cefrLevel,
+        mode,
+        topic: topicQuery || selectedPassage.topicMatch,
+        teacherPrompt: msg,
+        targetStage: 'post',
+        chatHistory: nextHistory.map((t) => ({ role: t.role, text: t.text })),
+        currentPreListening: preListening,
+        currentActivities: activities,
+        selectedActivityTypes,
+      });
+
+      if (Array.isArray(res.recommendedActivityTypes) && res.recommendedActivityTypes.length > 0) {
+        setSelectedActivityTypes(res.recommendedActivityTypes);
+      }
+      setActivities(res.activities);
+      setPostChatTurns([
+        ...nextHistory,
+        {
+          id: `posta_${Date.now()}`,
+          role: 'agent',
+          text: res.agentReply,
+          options: res.quickOptions,
+          timestamp: new Date().toISOString(),
+        },
+      ]);
+    } finally {
+      setPostCoDesigning(false);
+    }
+  }
+
+  async function handlePublish() {
+    if (!selectedPassage) return;
+    setPublishing(true);
+    try {
+      const now = new Date().toISOString();
+      const targetStudents =
+        assignedScope === 'all'
+          ? rosterStudents
+          : rosterStudents.filter((s) => selectedStudentIds.includes(s.uid));
+
+      const assignment: Assignment = {
+        id: `asg_${Date.now()}`,
+        teacherId,
+        title: selectedPassage.title,
+        author: selectedPassage.author,
+        cefrLevel,
+        topic: topicQuery.trim() || selectedPassage.topicMatch,
+        mode,
+        durationMinutes: selectedPassage.durationMinutes,
+        audioUrl:
+          selectedPassage.audioUrl ||
+          (selectedPassage.videoId
+            ? `https://www.youtube.com/watch?v=${selectedPassage.videoId}`
+            : ''),
+        videoId: selectedPassage.videoId,
+        startSeconds: selectedPassage.startSeconds,
+        endSeconds: selectedPassage.endSeconds,
+        attribution: selectedPassage.attribution,
+        illustrationUrl: resolveStoryIllustration(selectedPassage),
+        sourceLabel: selectedPassage.sourceLabel,
+        sourceType: selectedPassage.sourceType ?? 'custom',
+        narratorVoice,
+        excerptText: selectedPassage.excerptText,
+        preListening,
+        transcriptPolicy,
+        activityTypes: selectedActivityTypes,
+        activities,
+        assignedScope,
+        assignedStudentIds: targetStudents.map((s) => s.uid),
+        assignedStudentEmails: targetStudents.map((s) => s.email ?? '').filter(Boolean),
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      await onPublishAssignment(assignment);
+      setPublishedBanner(
+        `Published "${assignment.title}" (${cefrLevel} · ${mode}) to ${
+          assignedScope === 'all'
+            ? `all ${rosterStudents.length} learners`
+            : `${targetStudents.length} selected learner(s)`
+        }.`
+      );
+    } finally {
+      setPublishing(false);
+    }
+  }
+
+  function renderPageDropdown(ariaLabel: string) {
+    return (
+      <div className="inline-flex items-center gap-1">
+        <button
+          type="button"
+          disabled={loadingArchive || archivePage <= 1}
+          onClick={() => handleSelectArchivePage(archivePage - 1)}
+          aria-label="Previous catalog page"
+          className="h-8 w-8 inline-flex items-center justify-center rounded-lg bg-white border border-[#CBD1DC] text-[#141923] hover:bg-[#F6F7F9] disabled:opacity-40 cursor-pointer"
+        >
+          <ChevronLeft aria-hidden="true" className="w-3.5 h-3.5" />
+        </button>
+
+        <label className="inline-flex items-center gap-1.5 text-xs font-medium text-[#141923] bg-white border border-[#CBD1DC] rounded-lg px-3 h-8">
+          <Headphones aria-hidden="true" className="w-3.5 h-3.5 text-[#244372]" />
+          <span>Page:</span>
+          <select
+            aria-label={ariaLabel}
+            disabled={loadingArchive}
+            value={archivePage}
+            onChange={(e) => handleSelectArchivePage(Number(e.target.value))}
+            className="font-mono text-xs font-semibold text-[#244372] bg-transparent focus:outline-none cursor-pointer"
+          >
+            {PAGE_NUMBERS.map((p) => (
+              <option key={p} value={p}>
+                Page {p}
+              </option>
+            ))}
+          </select>
+          {loadingArchive && (
+            <Loader2 aria-hidden="true" className="w-3.5 h-3.5 animate-spin text-[#244372]" />
+          )}
+        </label>
+
+        <button
+          type="button"
+          disabled={loadingArchive || archivePage >= 30}
+          onClick={() => handleSelectArchivePage(archivePage + 1)}
+          aria-label="Next catalog page"
+          className="h-8 w-8 inline-flex items-center justify-center rounded-lg bg-white border border-[#CBD1DC] text-[#141923] hover:bg-[#F6F7F9] disabled:opacity-40 cursor-pointer"
+        >
+          <ChevronRight aria-hidden="true" className="w-3.5 h-3.5" />
+        </button>
+      </div>
+    );
+  }
+
+  const tedModeCount = CURATED_TED_TALKS.filter((p) => p.mode === mode).length;
+  const origModeCount = STUDIO_CURATED_PASSAGES.filter((p) => p.mode === mode).length;
+
+  return (
+    <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 space-y-6">
+      <div className="border-b border-[#E3E6EC] pb-5 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div>
+          <p className="text-xs font-medium text-[#525B6B] mb-1">
+            Teacher Studio · Agentic Pedagogical Co-Design ({teacherName})
+          </p>
+          <h1 className="font-display text-3xl sm:text-4xl font-semibold text-[#141923]">
+            Design a Listening Lesson
+          </h1>
+        </div>
+
+        <div className="flex items-center gap-2">
+          {([1, 2, 3] as const).map((s) => (
+            <button
+              key={s}
+              type="button"
+              disabled={s > 1 && !selectedPassage}
+              onClick={() => setStep(s)}
+              className={`px-3.5 py-2 rounded-lg text-xs font-medium transition-colors cursor-pointer disabled:opacity-40 ${
+                step === s
+                  ? 'bg-[#244372] text-white'
+                  : 'bg-white border border-[#E3E6EC] text-[#525B6B]'
+              }`}
+            >
+              {s === 1 ? '1. Select Passage' : s === 2 ? '2. Co-Design Tasks' : '3. Assign & Publish'}
+            </button>
+          ))}
+          {onCancel && (
+            <button
+              type="button"
+              onClick={onCancel}
+              className="px-3 py-2 text-xs text-[#525B6B] hover:text-[#141923] cursor-pointer"
+            >
+              Close
+            </button>
+          )}
+        </div>
+      </div>
+
+      {publishedBanner && (
+        <div
+          role="status"
+          className="p-4 rounded-xl bg-[#EAF5F3] border border-[#B7E1DA] text-sm text-[#0F766E] flex items-center justify-between gap-3"
+        >
+          <span className="inline-flex items-center gap-2 font-medium">
+            <CheckCircle2 aria-hidden="true" className="w-4 h-4 shrink-0" />
+            {publishedBanner}
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              setPublishedBanner(null);
+              setStep(1);
+            }}
+            className="text-xs underline underline-offset-4 cursor-pointer"
+          >
+            Design Another Lesson
+          </button>
+        </div>
+      )}
+
+      {step === 1 && (
+        <div className="space-y-6">
+          <div className="bg-white border border-[#E3E6EC] rounded-xl p-5 grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
+            <div className="md:col-span-3">
+              <label className="block text-xs font-medium text-[#525B6B] mb-1.5">
+                Target CEFR Level
+              </label>
+              <div className="grid grid-cols-6 gap-1">
+                {CEFR_LEVELS.map((lvl) => (
+                  <button
+                    key={lvl}
+                    type="button"
+                    onClick={() => {
+                      setCefrLevel(lvl);
+                      setArchiveError(null);
+                    }}
+                    className={`h-9 rounded-lg font-mono text-xs font-semibold cursor-pointer ${
+                      cefrLevel === lvl
+                        ? 'bg-[#244372] text-white'
+                        : 'bg-[#F6F7F9] text-[#525B6B] hover:text-[#141923]'
+                    }`}
+                  >
+                    {lvl}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="md:col-span-3">
+              <label className="block text-xs font-medium text-[#525B6B] mb-1.5">
+                Listening Mode
+              </label>
+              <div className="grid grid-cols-2 gap-1.5">
+                {(['intensive', 'extensive'] as ListeningMode[]).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => setMode(m)}
+                    className={`h-9 rounded-lg text-xs font-medium capitalize cursor-pointer ${
+                      mode === m
+                        ? 'bg-[#244372] text-white'
+                        : 'bg-[#F6F7F9] text-[#525B6B] hover:text-[#141923]'
+                    }`}
+                  >
+                    {m}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="md:col-span-4">
+              <label className="block text-xs font-medium text-[#525B6B] mb-1.5">
+                Topic, Speaker, or Author Keyword
+              </label>
+              <div className="relative">
+                <Search aria-hidden="true" className="w-4 h-4 text-[#525B6B] absolute left-3 top-2.5" />
+                <input
+                  type="text"
+                  value={topicQuery}
+                  onChange={(e) => setTopicQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && sourceTab === 'archive') {
+                      handleSelectArchivePage(1);
+                    }
+                  }}
+                  placeholder="e.g., Dickens, Sherlock, TED, bilingual, Austen…"
+                  className="w-full h-9 pl-9 pr-3 rounded-lg border border-[#CBD1DC] text-sm focus:outline-none focus:border-[#244372]"
+                />
+              </div>
+            </div>
+
+            <div className="md:col-span-2">
+              <label className="block text-xs font-medium text-[#525B6B] mb-1.5">
+                Studio Voice
+              </label>
+              <select
+                value={narratorVoice}
+                onChange={(e) => setNarratorVoice(e.target.value as NarratorVoiceName)}
+                className="w-full h-9 px-2.5 rounded-lg border border-[#CBD1DC] bg-white text-xs font-medium text-[#141923]"
+              >
+                <option value="Aoede">Aoede (Warm)</option>
+                <option value="Kore">Kore (Clear)</option>
+                <option value="Puck">Puck (Bright)</option>
+                <option value="Charon">Charon (Deep)</option>
+                <option value="Zephyr">Zephyr (Calm)</option>
+                <option value="Fenrir">Fenrir (Measured)</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex flex-wrap p-1 rounded-xl bg-white border border-[#E3E6EC] gap-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    stopPreviewAudio();
+                    setSourceTab('all');
+                  }}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer ${
+                    sourceTab === 'all' ? 'bg-[#244372] text-white' : 'text-[#525B6B]'
+                  }`}
+                >
+                  All {mode === 'extensive' ? 'Extensive' : 'Intensive'} ({tedModeCount + origModeCount})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    stopPreviewAudio();
+                    setSourceTab('ted');
+                  }}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer ${
+                    sourceTab === 'ted' ? 'bg-[#B91C1C] text-white' : 'text-[#525B6B]'
+                  }`}
+                >
+                  <Video aria-hidden="true" className="w-3.5 h-3.5" />
+                  TED &amp; TED-Ed ({tedModeCount})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    stopPreviewAudio();
+                    setSourceTab('originals');
+                  }}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer ${
+                    sourceTab === 'originals' ? 'bg-[#244372] text-white' : 'text-[#525B6B]'
+                  }`}
+                >
+                  Studio Originals ({origModeCount})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (archiveItems.length === 0) {
+                      handleSelectArchivePage(1);
+                    } else {
+                      setSourceTab('archive');
+                    }
+                  }}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer ${
+                    sourceTab === 'archive' ? 'bg-[#244372] text-white' : 'text-[#525B6B]'
+                  }`}
+                >
+                  <BookOpen aria-hidden="true" className="w-3.5 h-3.5" />
+                  Public Archive ({totalArchiveCount.toLocaleString()}+)
+                </button>
+              </div>
+
+              {renderPageDropdown('Choose catalog page')}
+
+              <button
+                type="button"
+                onClick={() => setShowCustomForm((prev) => !prev)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#141923] bg-white border border-[#CBD1DC] rounded-lg hover:bg-[#F6F7F9] cursor-pointer"
+              >
+                <FilePlus2 aria-hidden="true" className="w-3.5 h-3.5 text-[#244372]" />
+                Custom Script or TED / YouTube Link
+              </button>
+            </div>
+
+            {sourceTab !== 'archive' && sourceTab !== 'ted' && (
+              <button
+                type="button"
+                onClick={() => setShowAllCurated((prev) => !prev)}
+                className="text-xs font-medium text-[#244372] underline underline-offset-4 cursor-pointer"
+              >
+                {showAllCurated
+                  ? `Filter Originals to CEFR ${cefrLevel} Only`
+                  : 'Show All CEFR Levels (A1–C2)'}
+              </button>
+            )}
+          </div>
+
+          {archiveError && (
+            <div className="p-3.5 rounded-xl bg-[#FDF6EC] border border-[#F5D0A9] text-xs text-[#A1520B] flex items-center gap-2">
+              <AlertCircle aria-hidden="true" className="w-4 h-4 shrink-0" />
+              <span>{archiveError}</span>
+            </div>
+          )}
+
+          {showCustomForm && (
+            <div className="bg-white border border-[#244372]/30 rounded-xl p-5 space-y-4">
+              <h3 className="font-display text-lg font-semibold text-[#141923]">
+                Create Lesson from Custom Script or TED / YouTube Video Link
+              </h3>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <input
+                  type="text"
+                  value={customTitle}
+                  onChange={(e) => setCustomTitle(e.target.value)}
+                  placeholder="Lesson Title (e.g., How to Speak So People Listen)"
+                  className="h-9 px-3 rounded-lg border border-[#CBD1DC] text-sm"
+                />
+                <input
+                  type="text"
+                  value={customTopic}
+                  onChange={(e) => setCustomTopic(e.target.value)}
+                  placeholder="Topic Tag (e.g., Public Speaking & Prosody)"
+                  className="h-9 px-3 rounded-lg border border-[#CBD1DC] text-sm"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-center bg-[#F6F7F9] p-3 rounded-lg border border-[#E3E6EC]">
+                <div className="sm:col-span-6">
+                  <label className="block text-[11px] font-medium text-[#525B6B] mb-1">
+                    Optional TED or YouTube URL (leave blank for audio-only script)
+                  </label>
+                  <input
+                    type="url"
+                    value={customYoutubeUrl}
+                    onChange={(e) => setCustomYoutubeUrl(e.target.value)}
+                    placeholder="https://www.ted.com/talks/... or https://www.youtube.com/watch?v=..."
+                    className="w-full h-8 px-2.5 rounded bg-white border border-[#CBD1DC] text-xs"
+                  />
+                </div>
+                <div className="sm:col-span-3">
+                  <label className="block text-[11px] font-medium text-[#525B6B] mb-1">
+                    Clip Start (seconds)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={customStartSec}
+                    onChange={(e) => setCustomStartSec(Math.max(0, Number(e.target.value)))}
+                    className="w-full h-8 px-2.5 rounded bg-white border border-[#CBD1DC] text-xs font-mono"
+                  />
+                </div>
+                <div className="sm:col-span-3">
+                  <label className="block text-[11px] font-medium text-[#525B6B] mb-1">
+                    Clip End (seconds)
+                  </label>
+                  <input
+                    type="number"
+                    min={10}
+                    value={customEndSec}
+                    onChange={(e) => setCustomEndSec(Math.max(10, Number(e.target.value)))}
+                    className="w-full h-8 px-2.5 rounded bg-white border border-[#CBD1DC] text-xs font-mono"
+                  />
+                </div>
+              </div>
+
+              <textarea
+                rows={4}
+                value={customScript}
+                onChange={(e) => setCustomScript(e.target.value)}
+                placeholder="Paste your companion study summary, key points, or teacher-authored script here..."
+                className="w-full p-3 rounded-lg border border-[#CBD1DC] text-sm"
+              />
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowCustomForm(false)}
+                  className="px-3.5 py-2 text-xs text-[#525B6B] cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={!customTitle.trim() || !customScript.trim()}
+                  onClick={handleUseCustomScript}
+                  className="px-4 py-2 text-xs font-medium text-white bg-[#244372] rounded-lg disabled:opacity-50 cursor-pointer"
+                >
+                  Use Source &amp; Co-Design Tasks
+                </button>
+              </div>
+            </div>
+          )}
+
+          {loadingArchive && sourceTab === 'archive' ? (
+            <div className="bg-white border border-[#E3E6EC] rounded-xl p-10 flex flex-col items-center justify-center gap-2 text-xs text-[#525B6B]">
+              <Loader2 aria-hidden="true" className="w-5 h-5 animate-spin text-[#244372]" />
+              <span>
+                Fetching {mode === 'extensive' ? 'full extensive' : 'focused intensive'} Project
+                Gutenberg passages (Page {archivePage})…
+              </span>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+              {displayedPassages.map((item) => {
+                const isSelecting = selectingPassageId === item.id;
+                const isCuratingThis = curatingCardId === item.id;
+                const isPreviewing = previewingId === item.id;
+                const isSelected = selectedPassage?.id === item.id;
+                const curatedRecord = curatedOverrides[item.id];
+                const isCuratedForCurrentLevel =
+                  curatedRecord?.cefrLevel === cefrLevel && curatedRecord?.mode === mode;
+                const isArchiveOriginal =
+                  (item.sourceType === 'gutenberg' || item.sourceType === 'librivox') &&
+                  !curatedRecord;
+
+                const parsedTedUrl = item.audioUrl ? parseCustomVideoLink(item.audioUrl) : null;
+                const isTed =
+                  item.sourceType === 'ted' && (Boolean(item.videoId) || Boolean(parsedTedUrl));
+                const fallbackCover = resolveStoryIllustration({
+                  id: item.id,
+                  title: item.title,
+                  author: item.author,
+                  cefrLevel: item.cefrLevel,
+                });
+                const coverSrc = item.illustrationUrl || fallbackCover;
+                const wordCount = item.excerptText.trim().split(/\s+/).filter(Boolean).length;
+
+                const previewEmbedSrc = item.videoId
+                  ? `https://www.youtube-nocookie.com/embed/${item.videoId}?autoplay=1&rel=0&cc_load_policy=1&start=${item.startSeconds ?? 0}${
+                      item.endSeconds ? `&end=${item.endSeconds}` : ''
+                    }`
+                  : parsedTedUrl?.kind === 'ted_talk'
+                    ? parsedTedUrl.embedUrl
+                    : null;
+
+                return (
+                  <article
+                    key={item.id}
+                    className={`bg-white rounded-xl p-5 flex flex-col justify-between gap-4 transition-colors ${
+                      isSelected
+                        ? 'border-2 border-[#0F766E]'
+                        : 'border border-[#E3E6EC] hover:border-[#244372]/50'
+                    }`}
+                  >
+                    <div className="space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className={`px-2 py-0.5 rounded font-semibold ${
+                              isCuratedForCurrentLevel
+                                ? 'bg-[#EAF5F3] text-[#0F766E]'
+                                : isArchiveOriginal
+                                  ? 'bg-[#FDF6EC] text-[#A1520B]'
+                                  : isTed
+                                    ? 'bg-[#FEE2E2] text-[#B91C1C]'
+                                    : 'bg-[#EDF2F8] text-[#244372]'
+                            }`}
+                          >
+                            {isCuratedForCurrentLevel
+                              ? `Curated · CEFR ${cefrLevel}`
+                              : isArchiveOriginal
+                                ? 'Original Book Excerpt'
+                                : isTed
+                                  ? `TED · CEFR ${item.cefrLevel}`
+                                  : `CEFR ${item.cefrLevel}`}
+                          </span>
+                          <span className="px-2 py-0.5 rounded bg-[#F6F7F9] text-[#525B6B] capitalize">
+                            {item.mode} · {isTed ? `${item.durationMinutes}m` : `${wordCount}w`}
+                          </span>
+                        </div>
+                        <span className="text-[#244372] font-medium">
+                          {isTed
+                            ? 'Embedded TED Video'
+                            : item.audioUrl
+                              ? 'Public Archive Audio'
+                              : '1:1 Neural Voice Sync'}
+                        </span>
+                      </div>
+
+                      <div>
+                        <h2 className="font-display text-xl font-semibold text-[#141923]">
+                          {item.title}
+                        </h2>
+                        <p className="text-xs text-[#525B6B]">
+                          {item.author} · {item.topicMatch}
+                        </p>
+                      </div>
+
+                      <div
+                        className={`text-xs text-[#141923] p-3 rounded-lg border leading-relaxed max-h-56 overflow-y-auto whitespace-pre-line ${
+                          isCuratedForCurrentLevel
+                            ? 'bg-[#EAF5F3]/50 border-[#B7E1DA]'
+                            : 'bg-[#F6F7F9] border-[#E3E6EC]'
+                        }`}
+                      >
+                        {isCuratedForCurrentLevel && (
+                          <div className="flex items-center justify-between text-[11px] font-mono text-[#0F766E] pb-1.5 mb-1.5 border-b border-[#B7E1DA]">
+                            <span>
+                              ✓ Curated to CEFR {cefrLevel} ({wordCount} words)
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setCuratedOverrides((prev) => {
+                                  const next = { ...prev };
+                                  delete next[item.id];
+                                  return next;
+                                })
+                              }
+                              className="underline hover:text-[#0B5A54] cursor-pointer"
+                            >
+                              Reset
+                            </button>
+                          </div>
+                        )}
+                        {item.excerptText}
+                      </div>
+
+                      {isTed && isPreviewing && previewEmbedSrc ? (
+                        <div className="w-full aspect-video rounded-lg overflow-hidden border border-[#CBD1DC] bg-black">
+                          <iframe
+                            title={`Preview: ${item.title}`}
+                            src={previewEmbedSrc}
+                            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                            allowFullScreen
+                            className="w-full h-full border-0"
+                          />
+                        </div>
+                      ) : (
+                        <img
+                          src={coverSrc}
+                          onError={(e) => {
+                            if (e.currentTarget.src !== fallbackCover) {
+                              e.currentTarget.src = fallbackCover;
+                            }
+                          }}
+                          alt={`Cover for ${item.title}`}
+                          className="w-full aspect-video object-cover rounded-lg border border-[#E3E6EC]"
+                        />
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#E3E6EC]">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => handleToggleCardPreview(item)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#141923] bg-white border border-[#CBD1DC] rounded-lg hover:bg-[#F6F7F9] cursor-pointer"
+                        >
+                          {isPreviewing ? (
+                            <>
+                              <Pause aria-hidden="true" className="w-3.5 h-3.5 text-[#244372]" />
+                              {isTed ? 'Close Video' : 'Stop'}
+                            </>
+                          ) : (
+                            <>
+                              <Play aria-hidden="true" className="w-3.5 h-3.5 text-[#244372]" />
+                              {isTed ? 'Watch Clip' : 'Listen'}
+                            </>
+                          )}
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={isCuratingThis}
+                          onClick={() => handleCurateCardToLevel(item)}
+                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border cursor-pointer disabled:opacity-60 ${
+                            isCuratedForCurrentLevel
+                              ? 'bg-[#EAF5F3] text-[#0F766E] border-[#B7E1DA]'
+                              : 'bg-[#EDF2F8] text-[#244372] border-[#C8D6EC] hover:bg-[#DCE6F5]'
+                          }`}
+                        >
+                          {isCuratingThis ? (
+                            <>
+                              <Loader2 aria-hidden="true" className="w-3.5 h-3.5 animate-spin" />
+                              Curating {cefrLevel}…
+                            </>
+                          ) : isCuratedForCurrentLevel ? (
+                            <>
+                              <Check aria-hidden="true" className="w-3.5 h-3.5" />
+                              Curated · {cefrLevel}
+                            </>
+                          ) : (
+                            <>
+                              <Wand2 aria-hidden="true" className="w-3.5 h-3.5" />
+                              Curate for {cefrLevel}
+                            </>
+                          )}
+                        </button>
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={isSelecting}
+                        onClick={() => handleSelectPassage(item)}
+                        className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white rounded-lg disabled:opacity-60 cursor-pointer ${
+                          isSelected
+                            ? 'bg-[#0F766E] hover:bg-[#0B5A54]'
+                            : 'bg-[#244372] hover:bg-[#1B3459]'
+                        }`}
+                      >
+                        {isSelecting ? (
+                          <>
+                            <Loader2 aria-hidden="true" className="w-3.5 h-3.5 animate-spin" />
+                            Preparing…
+                          </>
+                        ) : isSelected ? (
+                          <>
+                            <CheckCircle2 aria-hidden="true" className="w-3.5 h-3.5" />
+                            Selected
+                          </>
+                        ) : (
+                          <>
+                            Select Source
+                            <ArrowRight aria-hidden="true" className="w-3.5 h-3.5" />
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+
+          <div className="pt-4 border-t border-[#E3E6EC] flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2.5">
+              {renderPageDropdown('Choose page from dropdown')}
+
+              <button
+                type="button"
+                onClick={() => setSourceTab('ted')}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#B91C1C] bg-[#FEF2F2] border border-[#FECACA] rounded-lg hover:bg-[#FEE2E2] cursor-pointer"
+              >
+                <Video aria-hidden="true" className="w-3.5 h-3.5" />
+                Show {mode === 'extensive' ? 'Extensive' : 'Intensive'} TED Talks ({tedModeCount})
+              </button>
+            </div>
+
+            <span className="text-xs font-mono text-[#525B6B]">
+              Page {archivePage} · CEFR {cefrLevel} · {mode} · Showing {displayedPassages.length}{' '}
+              sources
+            </span>
+          </div>
+        </div>
+      )}
+
+      {step === 2 && selectedPassage && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          <div className="lg:col-span-4 space-y-5">
+            <div className="bg-white border border-[#E3E6EC] rounded-xl p-5 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-mono text-[#244372] font-semibold">
+                  {selectedPassage.title} · CEFR {cefrLevel}
+                </span>
+                <button
+                  type="button"
+                  disabled={adaptingScript}
+                  onClick={handleAdaptSelectedScript}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#EDF2F8] text-[11px] font-medium text-[#244372] hover:bg-[#DCE6F5] cursor-pointer"
+                >
+                  {adaptingScript ? (
+                    <Loader2 aria-hidden="true" className="w-3 h-3 animate-spin" />
+                  ) : (
+                    <Wand2 aria-hidden="true" className="w-3 h-3" />
+                  )}
+                  Calibrate Notes to {cefrLevel}
+                </button>
+              </div>
+
+              {selectedPassage.sourceType === 'ted' && selectedPassage.videoId && (
+                <div className="grid grid-cols-2 gap-2 p-2.5 rounded-lg bg-[#FEF2F2]/70 border border-[#FECACA] text-xs">
+                  <label className="flex flex-col gap-1">
+                    <span className="text-[11px] text-[#7F1D1D] font-medium">
+                      Clip Start (sec)
+                    </span>
+                    <input
+                      type="number"
+                      min={0}
+                      value={selectedPassage.startSeconds ?? 0}
+                      onChange={(e) =>
+                        setSelectedPassage({
+                          ...selectedPassage,
+                          startSeconds: Math.max(0, Number(e.target.value)),
+                        })
+                      }
+                      className="h-7 px-2 rounded bg-white border border-[#FCA5A5] font-mono text-xs"
+                    />
+                  </label>
+                  <label className="flex flex-col gap-1">
+                    <span className="text-[11px] text-[#7F1D1D] font-medium">
+                      Clip End (sec)
+                    </span>
+                    <input
+                      type="number"
+                      min={10}
+                      value={selectedPassage.endSeconds ?? 240}
+                      onChange={(e) =>
+                        setSelectedPassage({
+                          ...selectedPassage,
+                          endSeconds: Math.max(10, Number(e.target.value)),
+                        })
+                      }
+                      className="h-7 px-2 rounded bg-white border border-[#FCA5A5] font-mono text-xs"
+                    />
+                  </label>
+                </div>
+              )}
+
+              <textarea
+                rows={8}
+                value={selectedPassage.excerptText}
+                onChange={(e) =>
+                  setSelectedPassage({ ...selectedPassage, excerptText: e.target.value })
+                }
+                className="w-full p-3 rounded-lg border border-[#CBD1DC] text-xs leading-relaxed text-[#141923]"
+              />
+
+              <div className="flex items-center justify-between text-xs pt-1">
+                <span className="text-[#525B6B]">Companion Notes Policy:</span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setTranscriptPolicy((p) => (p === 'realtime' ? 'teacher_only' : 'realtime'))
+                  }
+                  className="inline-flex items-center gap-1.5 font-medium text-[#244372] cursor-pointer"
+                >
+                  {transcriptPolicy === 'realtime' ? (
+                    <>
+                      <Eye aria-hidden="true" className="w-3.5 h-3.5" />
+                      Study Guide / Transcript Visible
+                    </>
+                  ) : (
+                    <>
+                      <EyeOff aria-hidden="true" className="w-3.5 h-3.5" />
+                      Media-First (Teacher Hint Only)
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => setStep(1)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#525B6B] bg-white border border-[#CBD1DC] rounded-lg cursor-pointer"
+              >
+                <ArrowLeft aria-hidden="true" className="w-3.5 h-3.5" />
+                Change Source
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setStep(3)}
+                className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-white bg-[#244372] rounded-lg hover:bg-[#1B3459] cursor-pointer"
+              >
+                Assign &amp; Publish
+                <ArrowRight aria-hidden="true" className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+
+          <div className="lg:col-span-8 space-y-6">
+            <div className="flex flex-wrap items-center justify-between gap-2 bg-white border border-[#E3E6EC] rounded-xl px-5 py-3.5">
+              <h2 className="font-display text-2xl font-semibold text-[#141923]">
+                Lesson Blueprint (Editable)
+              </h2>
+              <span className="inline-flex items-center gap-1 text-xs text-[#244372]">
+                <Sparkles aria-hidden="true" className="w-3.5 h-3.5" />
+                {preCoDesigning || postCoDesigning
+                  ? 'Agent updating stage…'
+                  : 'Chat instructions override & guide ticked options'}
+              </span>
+            </div>
+
+            <div className="bg-white border border-[#E3E6EC] rounded-xl p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E3E6EC] pb-3">
+                <div>
+                  <span className="text-xs font-semibold text-[#244372]">
+                    Stage 1 · Pre-Listening ({preListening.strategy})
+                  </span>
+                  <p className="text-[11px] text-[#525B6B]">
+                    Tick scaffold options or instruct the Pre-Listening Agent below (chat overrides ticks).
+                  </p>
+                </div>
+                <label className="inline-flex items-center gap-1.5 text-xs font-medium text-[#141923] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={preListening.enabled !== false}
+                    onChange={(e) =>
+                      setPreListening({ ...preListening, enabled: e.target.checked })
+                    }
+                  />
+                  Include Warm-Up
+                </label>
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                {PRE_LISTENING_OPTIONS.map((opt) => {
+                  const active =
+                    preListening.enabled !== false && selectedPreOptions.includes(opt.id);
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => togglePreOption(opt.id)}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border cursor-pointer ${
+                        active
+                          ? 'bg-[#244372] text-white border-[#244372]'
+                          : 'bg-[#F6F7F9] text-[#525B6B] border-[#CBD1DC]'
+                      }`}
+                    >
+                      {active && <Check aria-hidden="true" className="w-3 h-3" />}
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {preListening.enabled !== false && (
+                <div className="space-y-2.5">
+                  <textarea
+                    rows={2}
+                    value={preListening.prompt}
+                    onChange={(e) => setPreListening({ ...preListening, prompt: e.target.value })}
+                    className="w-full p-2.5 rounded-lg bg-[#F6F7F9] border border-[#CBD1DC] text-xs"
+                  />
+                  {preListening.keyVocabulary && preListening.keyVocabulary.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {preListening.keyVocabulary.map((item, i) => (
+                        <span
+                          key={`${item.term}_${i}`}
+                          title={item.definition}
+                          className="px-2.5 py-1 rounded-md bg-[#EDF2F8] border border-[#C8D6EC] text-[11px] text-[#244372]"
+                        >
+                          <strong>{item.term}</strong>: {item.definition}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div className="rounded-xl border border-[#CBD1DC] bg-[#F6F7F9]/60 overflow-hidden">
+                <div className="px-3.5 py-2 border-b border-[#E3E6EC] bg-[#F6F7F9] flex items-center justify-between text-[11px] font-semibold text-[#244372]">
+                  <span className="inline-flex items-center gap-1.5">
+                    <MessageSquare aria-hidden="true" className="w-3.5 h-3.5" />
+                    Pre-Listening Agent Chat
+                  </span>
+                  <span className="font-normal text-[#525B6B]">
+                    Guides Stage 1 ticks &amp; warm-up
+                  </span>
+                </div>
+
+                <div className="p-3 space-y-2 max-h-44 overflow-y-auto">
+                  {preChatTurns.map((turn) => (
+                    <div
+                      key={turn.id}
+                      className={`space-y-1.5 ${turn.role === 'teacher' ? 'text-right' : 'text-left'}`}
+                    >
+                      <div
+                        className={`inline-block max-w-[92%] rounded-xl px-3 py-2 text-xs leading-relaxed text-left ${
+                          turn.role === 'teacher'
+                            ? 'bg-[#244372] text-white'
+                            : 'bg-white border border-[#E3E6EC] text-[#141923]'
+                        }`}
+                      >
+                        {turn.text}
+                      </div>
+                      {turn.role === 'agent' && turn.options && turn.options.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {turn.options.map((opt) => (
+                            <button
+                              key={opt}
+                              type="button"
+                              disabled={preCoDesigning}
+                              onClick={() => handleSendPreChatTurn(opt)}
+                              className="text-left text-[11px] font-medium text-[#244372] bg-white hover:bg-[#EDF2F8] border border-[#C8D6EC] rounded-lg px-2 py-0.5 cursor-pointer"
+                            >
+                              {opt}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    handleSendPreChatTurn();
+                  }}
+                  className="p-2.5 border-t border-[#E3E6EC] bg-white flex gap-2"
+                >
+                  <input
+                    type="text"
+                    value={preChatInput}
+                    onChange={(e) => setPreChatInput(e.target.value)}
+                    placeholder="Direct Pre-Listening scaffolds (e.g., 'Only pre-teach 4 key words' or 'Skip warm-up')…"
+                    className="flex-1 h-8 px-3 rounded-lg border border-[#CBD1DC] text-xs"
+                  />
+                  <button
+                    type="submit"
+                    disabled={preCoDesigning || !preChatInput.trim()}
+                    className="inline-flex items-center gap-1 px-3 h-8 text-xs font-medium text-white bg-[#244372] rounded-lg disabled:opacity-50 cursor-pointer"
+                  >
+                    <Send aria-hidden="true" className="w-3 h-3" />
+                    Send
+                  </button>
+                </form>
+              </div>
+            </div>
+
+            <div className="bg-white border border-[#E3E6EC] rounded-xl p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E3E6EC] pb-3">
+                <div>
+                  <span className="text-xs font-semibold text-[#0F766E]">
+                    Stage 2 · Post-Listening Activity Mix
+                  </span>
+                  <p className="text-[11px] text-[#525B6B]">
+                    Tick task types or direct the Post-Listening Agent below (chat overrides &amp; updates ticks).
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={postCoDesigning}
+                  onClick={handleRegenerateFromPostTicks}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#EAF5F3] border border-[#B7E1DA] text-[11px] font-medium text-[#0F766E] hover:bg-[#D5EFEA] cursor-pointer"
+                >
+                  <RefreshCw
+                    aria-hidden="true"
+                    className={`w-3 h-3 ${postCoDesigning ? 'animate-spin' : ''}`}
+                  />
+                  Update Tasks from Ticks
+                </button>
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                {(Object.keys(ACTIVITY_TYPE_META) as ActivityType[]).map((t) => {
+                  const active = selectedActivityTypes.includes(t);
+                  return (
+                    <button
+                      key={t}
+                      type="button"
+                      onClick={() => toggleActivityType(t)}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border cursor-pointer ${
+                        active
+                          ? 'bg-[#0F766E] text-white border-[#0F766E]'
+                          : 'bg-[#F6F7F9] text-[#525B6B] border-[#CBD1DC]'
+                      }`}
+                    >
+                      {active && <Check aria-hidden="true" className="w-3 h-3" />}
+                      {ACTIVITY_TYPE_META[t].shortLabel}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="rounded-xl border border-[#B7E1DA] bg-[#EAF5F3]/40 overflow-hidden">
+                <div className="px-3.5 py-2 border-b border-[#B7E1DA] bg-[#EAF5F3]/80 flex items-center justify-between text-[11px] font-semibold text-[#0F766E]">
+                  <span className="inline-flex items-center gap-1.5">
+                    <MessageSquare aria-hidden="true" className="w-3.5 h-3.5" />
+                    Post-Listening Agent Chat
+                  </span>
+                  <span className="font-normal text-[#141923]/70">
+                    Overrides Stage 2 ticks &amp; generates tasks
+                  </span>
+                </div>
+
+                <div className="p-3 space-y-2 max-h-48 overflow-y-auto">
+                  {postChatTurns.map((turn) => (
+                    <div
+                      key={turn.id}
+                      className={`space-y-1.5 ${turn.role === 'teacher' ? 'text-right' : 'text-left'}`}
+                    >
+                      <div
+                        className={`inline-block max-w-[92%] rounded-xl px-3 py-2 text-xs leading-relaxed text-left ${
+                          turn.role === 'teacher'
+                            ? 'bg-[#0F766E] text-white'
+                            : 'bg-white border border-[#E3E6EC] text-[#141923]'
+                        }`}
+                      >
+                        {turn.text}
+                      </div>
+                      {turn.role === 'agent' && turn.options && turn.options.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {turn.options.map((opt) => (
+                            <button
+                              key={opt}
+                              type="button"
+                              disabled={postCoDesigning}
+                              onClick={() => handleSendPostChatTurn(opt)}
+                              className="text-left text-[11px] font-medium text-[#0F766E] bg-white hover:bg-[#EAF5F3] border border-[#B7E1DA] rounded-lg px-2 py-0.5 cursor-pointer"
+                            >
+                              {opt}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    handleSendPostChatTurn();
+                  }}
+                  className="p-2.5 border-t border-[#B7E1DA] bg-white flex gap-2"
+                >
+                  <input
+                    type="text"
+                    value={postChatInput}
+                    onChange={(e) => setPostChatInput(e.target.value)}
+                    placeholder="Direct Post-Listening tasks (e.g., 'Only analytical comprehension & connected-speech cloze')…"
+                    className="flex-1 h-8 px-3 rounded-lg border border-[#CBD1DC] text-xs"
+                  />
+                  <button
+                    type="submit"
+                    disabled={postCoDesigning || !postChatInput.trim()}
+                    className="inline-flex items-center gap-1 px-3 h-8 text-xs font-medium text-white bg-[#0F766E] rounded-lg disabled:opacity-50 cursor-pointer"
+                  >
+                    <Send aria-hidden="true" className="w-3 h-3" />
+                    Send
+                  </button>
+                </form>
+              </div>
+
+              <div className="space-y-3 pt-1">
+                {activities.map((act, idx) => (
+                  <div
+                    key={act.id}
+                    className="p-4 rounded-xl bg-[#F6F7F9] border border-[#E3E6EC] space-y-2"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-mono uppercase text-[#244372]">
+                        Task {idx + 1} · {ACTIVITY_TYPE_META[act.type]?.label ?? act.type}
+                      </span>
+                    </div>
+                    <input
+                      type="text"
+                      value={act.title}
+                      onChange={(e) =>
+                        setActivities((prev) =>
+                          prev.map((a) => (a.id === act.id ? { ...a, title: e.target.value } : a))
+                        )
+                      }
+                      className="w-full h-8 px-2.5 rounded bg-white border border-[#CBD1DC] text-xs font-semibold"
+                    />
+                    <textarea
+                      rows={2}
+                      value={act.instructions}
+                      onChange={(e) =>
+                        setActivities((prev) =>
+                          prev.map((a) =>
+                            a.id === act.id ? { ...a, instructions: e.target.value } : a
+                          )
+                        )
+                      }
+                      className="w-full p-2 rounded bg-white border border-[#CBD1DC] text-xs"
+                    />
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end pt-1">
+              <button
+                type="button"
+                onClick={() => setStep(3)}
+                className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium text-white bg-[#244372] rounded-lg hover:bg-[#1B3459] cursor-pointer"
+              >
+                Proceed to Assign &amp; Publish
+                <ArrowRight aria-hidden="true" className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {step === 3 && selectedPassage && (
+        <div className="max-w-3xl mx-auto bg-white border border-[#E3E6EC] rounded-xl p-6 sm:p-8 space-y-6">
+          <div className="border-b border-[#E3E6EC] pb-4">
+            <h2 className="font-display text-2xl font-semibold text-[#141923]">
+              Assign &amp; Publish Lesson
+            </h2>
+            <p className="text-xs text-[#525B6B] mt-1">
+              {selectedPassage.title} · CEFR {cefrLevel} · {mode} listening · {activities.length}{' '}
+              post-listening task(s)
+            </p>
+          </div>
+
+          <div className="space-y-3">
+            <label className="block text-xs font-semibold text-[#141923]">
+              Target Learner Group
+            </label>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={() => setAssignedScope('all')}
+                className={`p-4 rounded-xl border text-left cursor-pointer ${
+                  assignedScope === 'all'
+                    ? 'bg-[#EDF2F8] border-[#244372]'
+                    : 'bg-white border-[#E3E6EC]'
+                }`}
+              >
+                <p className="text-sm font-semibold text-[#141923] inline-flex items-center gap-2">
+                  <Users aria-hidden="true" className="w-4 h-4 text-[#244372]" />
+                  Entire Cohort ({rosterStudents.length} students)
+                </p>
+                <p className="text-xs text-[#525B6B] mt-1">
+                  Appears immediately on every enrolled student’s dashboard.
+                </p>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setAssignedScope('individual')}
+                className={`p-4 rounded-xl border text-left cursor-pointer ${
+                  assignedScope === 'individual'
+                    ? 'bg-[#EDF2F8] border-[#244372]'
+                    : 'bg-white border-[#E3E6EC]'
+                }`}
+              >
+                <p className="text-sm font-semibold text-[#141923]">Differentiated Group</p>
+                <p className="text-xs text-[#525B6B] mt-1">
+                  Select specific students for targeted CEFR scaffolding.
+                </p>
+              </button>
+            </div>
+          </div>
+
+          {assignedScope === 'individual' && (
+            <div className="p-4 rounded-xl bg-[#F6F7F9] border border-[#E3E6EC] space-y-2">
+              {rosterStudents.length === 0 ? (
+                <p className="text-xs text-[#525B6B]">
+                  No student accounts registered yet. Switch to Entire Cohort so new students see it
+                  as soon as they sign in.
+                </p>
+              ) : (
+                rosterStudents.map((stu) => {
+                  const checked = selectedStudentIds.includes(stu.uid);
+                  return (
+                    <label
+                      key={stu.uid}
+                      className="flex items-center justify-between p-2.5 rounded-lg bg-white border border-[#E3E6EC] text-xs cursor-pointer"
+                    >
+                      <span className="font-medium text-[#141923]">
+                        {stu.displayName} ({stu.cefrLevel})
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() =>
+                          setSelectedStudentIds((prev) =>
+                            checked ? prev.filter((id) => id !== stu.uid) : [...prev, stu.uid]
+                          )
+                        }
+                      />
+                    </label>
+                  );
+                })
+              )}
+            </div>
+          )}
+
+          <div className="flex items-center justify-between pt-4 border-t border-[#E3E6EC]">
+            <button
+              type="button"
+              onClick={() => setStep(2)}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-[#525B6B] bg-white border border-[#CBD1DC] rounded-lg cursor-pointer"
+            >
+              <ArrowLeft aria-hidden="true" className="w-3.5 h-3.5" />
+              Back to Blueprint
+            </button>
+
+            <button
+              type="button"
+              disabled={publishing}
+              onClick={handlePublish}
+              className="inline-flex items-center gap-2 px-6 py-2.5 text-sm font-medium text-white bg-[#0F766E] rounded-lg hover:bg-[#0B5A54] disabled:opacity-60 cursor-pointer"
+            >
+              {publishing ? (
+                <>
+                  <Loader2 aria-hidden="true" className="w-4 h-4 animate-spin" />
+                  Publishing…
+                </>
+              ) : (
+                <>
+                  <CheckCircle2 aria-hidden="true" className="w-4 h-4" />
+                  Publish Lesson to Students
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
+export default TeacherCoDesign;

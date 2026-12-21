@@ -1,0 +1,123 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated teacher or student profile with PII restricted to owner and teacher.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "email": { "type": "string", "maxLength": 160 },
+        "role": { "type": "string", "enum": ["teacher", "student"] },
+        "cefrLevel": { "type": "string", "enum": ["A1", "A2", "B1", "B2", "C1", "C2"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "role", "cefrLevel", "createdAt"]
+    },
+    "Assignment": {
+      "title": "Assignment",
+      "description": "Listening lesson co-designed by a teacher with Gemini.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "teacherId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "author": { "type": "string", "maxLength": 120 },
+        "cefrLevel": { "type": "string", "enum": ["A1", "A2", "B1", "B2", "C1", "C2"] },
+        "topic": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "mode": { "type": "string", "enum": ["intensive", "extensive"] },
+        "durationMinutes": { "type": "number" },
+        "audioUrl": { "type": "string", "maxLength": 1000 },
+        "sourceLabel": { "type": "string", "maxLength": 120 },
+        "excerptText": { "type": "string", "maxLength": 8000 },
+        "illustrationUrl": { "type": "string", "maxLength": 500 },
+        "teacherPostIdeas": { "type": "string", "maxLength": 2000 },
+        "transcriptPolicy": { "type": "string", "enum": ["realtime", "teacher_only"] },
+        "assignedScope": { "type": "string", "enum": ["all", "individual"] },
+        "assignedStudentIds": { "type": "array" },
+        "assignedStudentEmails": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "teacherId", "title", "cefrLevel", "topic", "mode", "durationMinutes", "assignedScope", "createdAt", "updatedAt"]
+    },
+    "Submission": {
+      "title": "Submission",
+      "description": "Student answers, replay count, and listening duration. Never stores unapproved AI draft feedback.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "assignmentId": { "type": "string", "maxLength": 128 },
+        "teacherId": { "type": "string", "maxLength": 128 },
+        "studentId": { "type": "string", "maxLength": 128 },
+        "studentName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "mode": { "type": "string", "enum": ["intensive", "extensive"] },
+        "replayCount": { "type": "number" },
+        "playbackSpeedUsed": { "type": "number" },
+        "minutesListened": { "type": "number" },
+        "autoScore": { "type": "number" },
+        "transcriptHintAllowed": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["completed", "feedback_ready"] },
+        "submittedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "assignmentId", "teacherId", "studentId", "studentName", "mode", "replayCount", "minutesListened", "status", "submittedAt", "updatedAt"]
+    },
+    "FeedbackDraft": {
+      "title": "FeedbackDraft",
+      "description": "Teacher-only AI-drafted pedagogical feedback and adaptive next-step suggestion. Strictly unreadable by students.",
+      "type": "object",
+      "properties": {
+        "submissionId": { "type": "string", "maxLength": 128 },
+        "assignmentId": { "type": "string", "maxLength": 128 },
+        "teacherId": { "type": "string", "maxLength": 128 },
+        "studentId": { "type": "string", "maxLength": 128 },
+        "draftFeedback": { "type": "string", "maxLength": 4000 },
+        "recommendTranscriptHint": { "type": "boolean" },
+        "transcriptHintReason": { "type": "string", "maxLength": 500 },
+        "status": { "type": "string", "enum": ["pending_review", "approved"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["submissionId", "assignmentId", "teacherId", "studentId", "draftFeedback", "status", "createdAt", "updatedAt"]
+    },
+    "ApprovedFeedback": {
+      "title": "ApprovedFeedback",
+      "description": "Feedback explicitly approved or edited by the teacher and released to the student.",
+      "type": "object",
+      "properties": {
+        "submissionId": { "type": "string", "maxLength": 128 },
+        "assignmentId": { "type": "string", "maxLength": 128 },
+        "assignmentTitle": { "type": "string", "maxLength": 160 },
+        "teacherId": { "type": "string", "maxLength": 128 },
+        "studentId": { "type": "string", "maxLength": 128 },
+        "feedbackText": { "type": "string", "minLength": 1, "maxLength": 4000 },
+        "approvedByName": { "type": "string", "maxLength": 80 },
+        "approvedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["submissionId", "assignmentId", "assignmentTitle", "teacherId", "studentId", "feedbackText", "approvedByName", "approvedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Teacher and student profile records with PII isolated to owner and verified teacher."
+    },
+    "/assignments/{assignmentId}": {
+      "schema": { "$ref": "#/entities/Assignment" },
+      "description": "Intensive and extensive listening lessons created by teachers."
+    },
+    "/submissions/{submissionId}": {
+      "schema": { "$ref": "#/entities/Submission" },
+      "description": "Student listening submissions and replay telemetry without AI draft feedback."
+    },
+    "/feedbackDrafts/{submissionId}": {
+      "schema": { "$ref": "#/entities/FeedbackDraft" },
+      "description": "Teacher-only Gemini draft feedback queue enforcing the human approval gate."
+    },
+    "/approvedFeedback/{submissionId}": {
+      "schema": { "$ref": "#/entities/ApprovedFeedback" },
+      "description": "Teacher-approved feedback visible only to the owning teacher and target student."
+    }
+  }
+}
