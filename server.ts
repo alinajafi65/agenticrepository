@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI } from '@google/genai';
+import { sanitizeSourceText, truncateAtSentenceBoundary } from './src/utils/sourceText';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -334,26 +335,19 @@ function setArchiveCache(key: string, value: Record<string, unknown>) {
 }
 
 function cleanGutenbergExcerpt(rawText: string): string {
-  let text = rawText.replace(/\r\n/g, '\n');
-  const startMatch = text.match(/\*\*\*\s*START OF (?:THE|THIS) PROJECT GUTENBERG[^\n]*\*\*\*/i);
-  if (startMatch && startMatch.index !== undefined) {
-    text = text.slice(startMatch.index + startMatch[0].length);
-  }
-  const endMatch = text.match(/\*\*\*\s*END OF (?:THE|THIS) PROJECT GUTENBERG/i);
-  if (endMatch && endMatch.index !== undefined) {
-    text = text.slice(0, endMatch.index);
-  }
-  const paragraphs = text
+  const paragraphs = sanitizeSourceText(rawText)
     .split(/\n{2,}/)
     .map((p) => p.replace(/\s+/g, ' ').trim())
-    .filter(
-      (p) =>
-        p.length >= 120 &&
-        !/^(chapter|book|part|contents|preface|introduction|produced by|transcribed by|illustration)/i.test(p)
-    );
-  const selected = paragraphs.slice(0, 2).join(' ').trim();
-  const words = selected.split(/\s+/);
-  return words.length > 130 ? `${words.slice(0, 130).join(' ')}…` : selected;
+    .filter((p) => p.length >= 120);
+  const targetWords = 130;
+  const selected: string[] = [];
+  let wordCount = 0;
+  for (const paragraph of paragraphs) {
+    selected.push(paragraph);
+    wordCount += paragraph.split(/\s+/).filter(Boolean).length;
+    if (wordCount >= targetWords) break;
+  }
+  return truncateAtSentenceBoundary(selected.join(' '), 1000);
 }
 
 function isAllowedGutenbergHost(rawUrl: string): boolean {
@@ -426,7 +420,8 @@ type GeminiJsonResult<T> =
 
 async function callGeminiJson<T>(
   prompt: string,
-  systemInstruction?: string
+  systemInstruction?: string,
+  maxOutputTokens?: number
 ): Promise<GeminiJsonResult<T>> {
   if (!hasGeminiApiKey()) {
     return {
@@ -439,6 +434,7 @@ async function callGeminiJson<T>(
     const interaction = await ai.interactions.create({
       model: TEXT_MODEL,
       input: prompt,
+      ...(maxOutputTokens ? { max_output_tokens: maxOutputTokens } : {}),
       ...(systemInstruction ? { system_instruction: systemInstruction } : {}),
       response_format: {
         type: 'text',
@@ -609,7 +605,7 @@ async function startServer() {
             id: `lv_${book.id ?? Math.random().toString(36).slice(2, 8)}`,
             title: book.title ?? 'Public Domain Audiobook',
             author,
-            description: stripHtml(book.description ?? '').slice(0, 420),
+            description: truncateAtSentenceBoundary(stripHtml(book.description ?? ''), 420),
             audioUrl: mp3 || extractArchiveAudioUrl(book),
             totalSeconds: Number.isFinite(secs) && secs > 0 ? secs : 900,
             sourceLabel: 'LibriVox Public Domain',
@@ -713,7 +709,7 @@ async function startServer() {
           title: book.title,
           author: formattedAuthor,
           description:
-            book.summaries?.[0]?.slice(0, 260) ||
+            truncateAtSentenceBoundary(book.summaries?.[0] ?? '', 260) ||
             (subjectSummary
               ? `Project Gutenberg classic covering: ${subjectSummary}.`
               : 'Public-domain English text from Project Gutenberg ready for read-aloud and close reading.'),
@@ -972,7 +968,11 @@ Return ONLY valid JSON with 3 distinct CEFR-${cefrLevel}-appropriate options (ea
   ]
 }`;
 
-    const result = await callGeminiJson<{ options?: Array<Record<string, unknown>> }>(prompt);
+    const result = await callGeminiJson<{ options?: Array<Record<string, unknown>> }>(
+      prompt,
+      undefined,
+      1200
+    );
     if (!result.ok) {
       res.status(result.status).json({ error: result.error, options: [] });
       return;
@@ -992,7 +992,10 @@ Return ONLY valid JSON with 3 distinct CEFR-${cefrLevel}-appropriate options (ea
   // 5B. CEFR Text Adaptation (supports both /adapt-text and /adapt-passage)
   const handleAdaptText = async (req: express.Request, res: express.Response) => {
     const body = req.body ?? {};
-    const sourceText = String(body.text ?? body.excerptText ?? '').trim().slice(0, 4000);
+    const sourceText = truncateAtSentenceBoundary(
+      sanitizeSourceText(String(body.text ?? body.excerptText ?? '')),
+      4000
+    );
     if (!sourceText) {
       res.status(400).json({ error: 'Passage text is required.', adaptedText: null });
       return;

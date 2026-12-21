@@ -7,6 +7,7 @@ import type {
   PreListeningPlan,
 } from '../types';
 import { resolveStoryIllustration } from './storyMedia';
+import { findUncleanSourceIssues, sanitizeSourceText } from './sourceText';
 
 export type NarratorVoiceName = 'Aoede' | 'Kore' | 'Puck' | 'Charon' | 'Zephyr' | 'Fenrir';
 
@@ -488,9 +489,7 @@ export function deterministicCefrCalibrate(
         rewrittenSentences.push(...pieces);
       } else if (cefrLevel === 'B1') {
         const simplified = applyLexicalRules(rawSentence, DOWNWARD_SIMPLIFICATIONS);
-        rewrittenSentences.push(
-          prependSentenceCue(sentenceIndex === 0 ? 'To begin, ' : 'Also, ', simplified)
-        );
+        rewrittenSentences.push(simplified);
       } else {
         const enriched = applyLexicalRules(rawSentence, UPWARD_ENRICHMENTS);
         const levelLead: Record<'B2' | 'C1' | 'C2', string> = {
@@ -548,16 +547,7 @@ export async function adaptPassageWithAgent(params: {
 
 function cleanGutenbergRawText(raw: string, mode: ListeningMode): string {
   const targetWords = mode === 'extensive' ? 240 : 120;
-
-  let body = raw.replace(/\r\n/g, '\n');
-  const startMatch = body.match(/\*\*\*\s*START OF (?:THE |THIS )?PROJECT GUTENBERG[^*]*\*\*\*/i);
-  if (startMatch && startMatch.index !== undefined) {
-    body = body.slice(startMatch.index + startMatch[0].length);
-  }
-  const endMatch = body.match(/\*\*\*\s*END OF (?:THE |THIS )?PROJECT GUTENBERG[^*]*\*\*\*/i);
-  if (endMatch && endMatch.index !== undefined) {
-    body = body.slice(0, endMatch.index);
-  }
+  const body = sanitizeSourceText(raw);
 
   const rawParagraphs = body
     .split(/\n{2,}/)
@@ -1829,6 +1819,15 @@ export async function runAgenticPedagogyPipeline(params: {
   selectedActivityTypes?: ActivityType[];
 }): Promise<AgentPipelineRun> {
   const trace: AgentTraceStep[] = [];
+  const sourceText = sanitizeSourceText(params.text);
+  const sourceIssues = findUncleanSourceIssues(sourceText);
+  if (!sourceText || sourceIssues.length > 0) {
+    throw new Error(
+      `Source text failed the corpus quality gate: ${
+        sourceIssues.join(' ') || 'No readable passage remained after cleanup.'
+      }`
+    );
+  }
   const timed = async <T>(run: () => Promise<T>): Promise<{ value: T; durationMs: number }> => {
     const start = Date.now();
     const value = await run();
@@ -1836,11 +1835,11 @@ export async function runAgenticPedagogyPipeline(params: {
   };
 
   const calibration = await timed(async () => {
-    const localFallback = deterministicCefrCalibrate(params.text, params.cefrLevel, params.mode);
+    const localFallback = deterministicCefrCalibrate(sourceText, params.cefrLevel, params.mode);
     try {
       const adapted = await withTimeoutFallback(
         adaptPassageWithAgent({
-          text: params.text,
+          text: sourceText,
           title: params.title,
           author: params.author,
           cefrLevel: params.cefrLevel,
@@ -1861,14 +1860,22 @@ export async function runAgenticPedagogyPipeline(params: {
     rationale: 'Level-appropriate language and listening-mode length support comprehensible input without losing the source narrative.',
     verificationStatus: 'Verified',
     durationMs: calibration.durationMs,
-    issues: [],
+    issues:
+      params.text.trim() === sourceText
+        ? []
+        : ['Removed front matter, index entries, or archive boilerplate before calibration.'],
   });
 
   const quality = await timed(async () => {
-    const issues = auditCalibratedPassage(calibratedText, params.text, params.cefrLevel);
+    const cleanedCandidate = sanitizeSourceText(calibratedText);
+    const issues = [
+      ...auditCalibratedPassage(cleanedCandidate, sourceText, params.cefrLevel),
+      ...findUncleanSourceIssues(cleanedCandidate),
+    ];
+    calibratedText = cleanedCandidate;
     if (issues.length) {
       calibratedText = repairCalibratedPassage(
-        params.text,
+        sourceText,
         calibratedText,
         params.cefrLevel,
         params.mode
@@ -1877,15 +1884,27 @@ export async function runAgenticPedagogyPipeline(params: {
     return {
       issues,
       remainingIssues: issues.length
-        ? auditCalibratedPassage(calibratedText, params.text, params.cefrLevel)
+        ? [
+            ...auditCalibratedPassage(calibratedText, sourceText, params.cefrLevel),
+            ...findUncleanSourceIssues(calibratedText),
+          ]
         : [],
     };
   });
+  if (quality.value.remainingIssues.length > 0) {
+    calibratedText = sourceText;
+    quality.value.remainingIssues.push(
+      'Calibration was quarantined; using the verified, sanitized source excerpt instead.'
+    );
+  }
   trace.push({
     role: 'Pedagogical Quality Critic Agent',
     goal: `Verify CEFR ${params.cefrLevel} constraints and preserve source structure.`,
     rationale: `An explicit quality gate catches language-level drift and structural loss before lesson tasks are generated. Post-repair average sentence length: ${averageSentenceLength(calibratedText).toFixed(1)} words.`,
-    verificationStatus: quality.value.issues.length ? 'Auto-Repaired' : 'Verified',
+    verificationStatus:
+      quality.value.issues.length || quality.value.remainingIssues.length
+        ? 'Auto-Repaired'
+        : 'Verified',
     durationMs: quality.durationMs,
     issues: [
       ...quality.value.issues,

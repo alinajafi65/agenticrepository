@@ -5,6 +5,72 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createServer as createViteServer } from "vite";
 import { GoogleGenAI } from "@google/genai";
+
+// src/utils/sourceText.ts
+var GUTENBERG_START = /\*\*\*\s*START OF (?:THE |THIS )?PROJECT GUTENBERG[^\n]*\*\*\*/i;
+var GUTENBERG_END = /\*\*\*\s*END OF (?:THE |THIS )?PROJECT GUTENBERG[^\n]*\*\*\*/i;
+var SECTION_HEADING = /^\s*(?:(?:chapter|letter|book|part|volume)\s+(?:\d+|[ivxlcdm]+|the\s+\w+)\b|(?:chapter|letter)\s+(?:first|one)\b)/i;
+var INDEX_HEADING = /^\s*(?:chapter|letter|book|part|volume)\s+(?:\d+|[ivxlcdm]+|the\s+\w+)\s*[.:—-]?\s*$/i;
+var FRONT_MATTER_HEADING = /^\s*(?:table of )?contents\b|^\s*(?:dedication|acknowledg(?:e)?ments?|preface|foreword)\s*[.:—-]?\s*$/i;
+var BOILERPLATE_LINE = /^\s*(?:project gutenberg(?:'s)?|produced by\b|transcribed by\b|proofread by\b|release date\b|language:\s|ebook #?\d+\b|illustration[s]?\b)/i;
+function isDenseIndexLine(line) {
+  const labels = line.match(/\b(?:chapter|letter|book|part|volume)\s+(?:\d+|[ivxlcdm]+)\b/gi) ?? [];
+  return labels.length >= 3;
+}
+function stripGutenbergEnvelope(raw) {
+  let text = raw.replace(/\r\n?/g, "\n");
+  const start = GUTENBERG_START.exec(text);
+  if (start?.index !== void 0) text = text.slice(start.index + start[0].length);
+  const end = GUTENBERG_END.exec(text);
+  if (end?.index !== void 0) text = text.slice(0, end.index);
+  return text;
+}
+function sanitizeSourceText(raw) {
+  const hasGutenbergEnvelope = GUTENBERG_START.test(raw);
+  const text = stripGutenbergEnvelope(raw);
+  let lines = text.split("\n");
+  if (hasGutenbergEnvelope) {
+    const firstSection = lines.findIndex((line) => SECTION_HEADING.test(line.trim()));
+    if (firstSection > 0) lines = lines.slice(firstSection);
+  }
+  const kept = [];
+  let skippingFrontMatter = false;
+  let skippingContents = false;
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line || BOILERPLATE_LINE.test(line)) continue;
+    if (isDenseIndexLine(line)) continue;
+    if (FRONT_MATTER_HEADING.test(line)) {
+      skippingFrontMatter = !/contents/i.test(line);
+      skippingContents = /contents/i.test(line);
+      continue;
+    }
+    if (skippingFrontMatter) {
+      if (SECTION_HEADING.test(line)) skippingFrontMatter = false;
+      else continue;
+    }
+    if (skippingContents) {
+      if (INDEX_HEADING.test(line)) continue;
+      if (SECTION_HEADING.test(line)) continue;
+      skippingContents = false;
+    }
+    if (INDEX_HEADING.test(line)) continue;
+    kept.push(rawLine);
+  }
+  return kept.join("\n").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+function truncateAtSentenceBoundary(text, maxLength) {
+  const normalized = text.trim();
+  if (normalized.length <= maxLength) return normalized;
+  const sentenceEnds = Array.from(normalized.matchAll(/[.!?]["'’”)]*(?=\s|$)/g));
+  const beforeLimit = sentenceEnds.filter((match) => (match.index ?? -1) + match[0].length <= maxLength);
+  const end = beforeLimit.at(-1);
+  if (end) return normalized.slice(0, (end.index ?? 0) + end[0].length).trim();
+  const wordBoundary = normalized.lastIndexOf(" ", maxLength);
+  return wordBoundary > 0 ? `${normalized.slice(0, wordBoundary).trimEnd()}\u2026` : normalized;
+}
+
+// server.ts
 var __filename = fileURLToPath(import.meta.url);
 var __dirname = path.dirname(__filename);
 var envPath = path.resolve(__dirname, ".env");
@@ -277,21 +343,16 @@ function setArchiveCache(key, value) {
   archiveSearchCache.set(key, { expiresAt: Date.now() + ARCHIVE_CACHE_TTL_MS, value });
 }
 function cleanGutenbergExcerpt(rawText) {
-  let text = rawText.replace(/\r\n/g, "\n");
-  const startMatch = text.match(/\*\*\*\s*START OF (?:THE|THIS) PROJECT GUTENBERG[^\n]*\*\*\*/i);
-  if (startMatch && startMatch.index !== void 0) {
-    text = text.slice(startMatch.index + startMatch[0].length);
+  const paragraphs = sanitizeSourceText(rawText).split(/\n{2,}/).map((p) => p.replace(/\s+/g, " ").trim()).filter((p) => p.length >= 120);
+  const targetWords = 130;
+  const selected = [];
+  let wordCount = 0;
+  for (const paragraph of paragraphs) {
+    selected.push(paragraph);
+    wordCount += paragraph.split(/\s+/).filter(Boolean).length;
+    if (wordCount >= targetWords) break;
   }
-  const endMatch = text.match(/\*\*\*\s*END OF (?:THE|THIS) PROJECT GUTENBERG/i);
-  if (endMatch && endMatch.index !== void 0) {
-    text = text.slice(0, endMatch.index);
-  }
-  const paragraphs = text.split(/\n{2,}/).map((p) => p.replace(/\s+/g, " ").trim()).filter(
-    (p) => p.length >= 120 && !/^(chapter|book|part|contents|preface|introduction|produced by|transcribed by|illustration)/i.test(p)
-  );
-  const selected = paragraphs.slice(0, 2).join(" ").trim();
-  const words = selected.split(/\s+/);
-  return words.length > 130 ? `${words.slice(0, 130).join(" ")}\u2026` : selected;
+  return truncateAtSentenceBoundary(selected.join(" "), 1e3);
 }
 function isAllowedGutenbergHost(rawUrl) {
   try {
@@ -342,7 +403,7 @@ function parseServerVideoUrl(rawUrl) {
     return null;
   }
 }
-async function callGeminiJson(prompt, systemInstruction) {
+async function callGeminiJson(prompt, systemInstruction, maxOutputTokens) {
   if (!hasGeminiApiKey()) {
     return {
       ok: false,
@@ -354,6 +415,7 @@ async function callGeminiJson(prompt, systemInstruction) {
     const interaction = await ai.interactions.create({
       model: TEXT_MODEL,
       input: prompt,
+      ...maxOutputTokens ? { max_output_tokens: maxOutputTokens } : {},
       ...systemInstruction ? { system_instruction: systemInstruction } : {},
       response_format: {
         type: "text",
@@ -481,7 +543,7 @@ async function startServer() {
             id: `lv_${book.id ?? Math.random().toString(36).slice(2, 8)}`,
             title: book.title ?? "Public Domain Audiobook",
             author,
-            description: stripHtml(book.description ?? "").slice(0, 420),
+            description: truncateAtSentenceBoundary(stripHtml(book.description ?? ""), 420),
             audioUrl: mp3 || extractArchiveAudioUrl(book),
             totalSeconds: Number.isFinite(secs) && secs > 0 ? secs : 900,
             sourceLabel: "LibriVox Public Domain",
@@ -557,7 +619,7 @@ async function startServer() {
           id: `pg_${book.id}`,
           title: book.title,
           author: formattedAuthor,
-          description: book.summaries?.[0]?.slice(0, 260) || (subjectSummary ? `Project Gutenberg classic covering: ${subjectSummary}.` : "Public-domain English text from Project Gutenberg ready for read-aloud and close reading."),
+          description: truncateAtSentenceBoundary(book.summaries?.[0] ?? "", 260) || (subjectSummary ? `Project Gutenberg classic covering: ${subjectSummary}.` : "Public-domain English text from Project Gutenberg ready for read-aloud and close reading."),
           audioUrl: "",
           textUrl: safeTextUrl || `https://www.gutenberg.org/ebooks/${book.id}`,
           totalSeconds: 900,
@@ -767,7 +829,11 @@ Return ONLY valid JSON with 3 distinct CEFR-${cefrLevel}-appropriate options (ea
     }
   ]
 }`;
-    const result = await callGeminiJson(prompt);
+    const result = await callGeminiJson(
+      prompt,
+      void 0,
+      1200
+    );
     if (!result.ok) {
       res.status(result.status).json({ error: result.error, options: [] });
       return;
@@ -785,7 +851,10 @@ Return ONLY valid JSON with 3 distinct CEFR-${cefrLevel}-appropriate options (ea
   });
   const handleAdaptText = async (req, res) => {
     const body = req.body ?? {};
-    const sourceText = String(body.text ?? body.excerptText ?? "").trim().slice(0, 4e3);
+    const sourceText = truncateAtSentenceBoundary(
+      sanitizeSourceText(String(body.text ?? body.excerptText ?? "")),
+      4e3
+    );
     if (!sourceText) {
       res.status(400).json({ error: "Passage text is required.", adaptedText: null });
       return;

@@ -1,0 +1,74 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { findUncleanSourceIssues, sanitizeSourceText, truncateAtSentenceBoundary } from './sourceText';
+import { deterministicCefrCalibrate } from './agenticEngine';
+import type { CefrLevel } from '../types';
+
+test('Frankenstein Gutenberg cleanup removes letter and chapter contents runs', () => {
+  const letterIndex = Array.from({ length: 4 }, (_, index) => `Letter ${index + 1}`).join(' ');
+  const chapterIndex = Array.from({ length: 24 }, (_, index) => `Chapter ${index + 1}`).join(' ');
+  const raw = `*** START OF THE PROJECT GUTENBERG EBOOK FRANKENSTEIN ***
+FRANKENSTEIN
+CONTENTS
+${letterIndex}
+${chapterIndex}
+
+Letter 1
+
+You will rejoice to hear that no disaster has accompanied the commencement of an enterprise which you have regarded with such evil forebodings. I arrived here yesterday, and my first task is to assure my dear sister of my welfare.
+*** END OF THE PROJECT GUTENBERG EBOOK FRANKENSTEIN ***`;
+
+  const cleaned = sanitizeSourceText(raw);
+  assert.match(cleaned, /You will rejoice to hear/);
+  assert.doesNotMatch(cleaned, /CONTENTS|Letter 2|Chapter 24|PROJECT GUTENBERG/);
+  assert.deepEqual(findUncleanSourceIssues(cleaned), []);
+});
+
+test('Pride and Prejudice cleanup removes front matter and preserves its first passage', () => {
+  const raw = `*** START OF THE PROJECT GUTENBERG EBOOK PRIDE AND PREJUDICE ***
+THE PROJECT GUTENBERG EBOOK
+PRIDE AND PREJUDICE
+Produced by Anonymous
+
+DEDICATION
+To the memory of my father.
+
+ACKNOWLEDGMENTS
+Thanks to the volunteers who prepared this edition.
+
+Chapter 1
+
+It is a truth universally acknowledged, that a single man in possession of a good fortune, must be in want of a wife. However little known the feelings or views of such a man may be on his first entering a neighbourhood, this truth is so well fixed in the minds of the surrounding families.
+*** END OF THE PROJECT GUTENBERG EBOOK PRIDE AND PREJUDICE ***`;
+
+  const cleaned = sanitizeSourceText(raw);
+  assert.match(cleaned, /^It is a truth universally acknowledged/);
+  assert.doesNotMatch(cleaned, /DEDICATION|ACKNOWLEDGMENTS|Produced by|PROJECT GUTENBERG/);
+  assert.deepEqual(findUncleanSourceIssues(cleaned), []);
+});
+
+test('summary truncation keeps complete sentences and never cuts a word', () => {
+  const summary = 'A complete opening sentence. A second sentence continues beyond the limit.';
+  assert.equal(truncateAtSentenceBoundary(summary, 35), 'A complete opening sentence.');
+  const longSentence = `A ${'long '.repeat(30)}sentence has no earlier full stop`;
+  const truncated = truncateAtSentenceBoundary(longSentence, 45);
+  assert.ok(truncated.length <= 45);
+  assert.match(truncated, /…$/);
+  assert.match(truncated, /\blong…$/);
+});
+
+test('B1 calibration does not add a scripted opening prefix', () => {
+  const adapted = deterministicCefrCalibrate(
+    'The family arrived before noon. They waited near the station.',
+    'B1' satisfies CefrLevel,
+    'intensive'
+  );
+  assert.doesNotMatch(adapted, /^To begin,/);
+  assert.match(adapted, /^The family arrived/);
+});
+
+test('Critic flags unclean indexes, archive markers, and incomplete endings', () => {
+  assert.ok(findUncleanSourceIssues('Letter 1 Letter 2 Chapter 1 Chapter 2 Chapter 3 Chapter 4.').some((issue) => /index density/i.test(issue)));
+  assert.ok(findUncleanSourceIssues('Produced by Project Gutenberg.').some((issue) => /boilerplate/i.test(issue)));
+  assert.ok(findUncleanSourceIssues('The traveler continued along the road').some((issue) => /mid-clause/i.test(issue)));
+});
