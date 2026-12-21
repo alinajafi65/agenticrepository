@@ -61,8 +61,18 @@ export const STORY_ILLUSTRATIONS: Record<string, string> = new Proxy(
   }
 );
 
+const CLASSIC_COVERS: Array<{ title: RegExp; path: string }> = [
+  { title: /pride and prejudice/i, path: '/covers/pride-and-prejudice.svg' },
+  { title: /frankenstein/i, path: '/covers/frankenstein.svg' },
+  { title: /moby[- ]dick/i, path: '/covers/moby-dick.svg' },
+  { title: /alice['’]s adventures in wonderland/i, path: '/covers/alice-in-wonderland.svg' },
+];
+
 export function resolveStoryIllustration(input?: StoryMediaInput | null): string {
   if (!input) return SCENE_PALETTE.default;
+
+  const classicCover = CLASSIC_COVERS.find(({ title }) => title.test(input.title ?? ''));
+  if (classicCover) return classicCover.path;
 
   if (input.illustrationUrl && input.illustrationUrl.trim()) {
     return input.illustrationUrl.trim();

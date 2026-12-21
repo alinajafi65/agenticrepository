@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 450">
+  <defs>
+    <linearGradient id="night" x2="0" y2="1">
+      <stop stop-color="#18293a"/>
+      <stop offset="1" stop-color="#476b70"/>
+    </linearGradient>
+  </defs>
+  <rect width="800" height="450" fill="#172533"/>
+  <rect x="28" y="24" width="744" height="402" rx="8" fill="url(#night)"/>
+  <rect x="43" y="39" width="714" height="372" rx="5" fill="none" stroke="#d0b77c" stroke-width="2"/>
+  <path d="M0 350 L190 238 330 350 470 210 800 350 V450 H0Z" fill="#14222d" opacity=".72"/>
+  <path d="M535 204 V143 H575 V204 M555 143 V113" fill="none" stroke="#e0c986" stroke-width="5"/>
+  <circle cx="565" cy="118" r="29" fill="#e0c986" opacity=".16"/>
+  <text x="400" y="115" text-anchor="middle" fill="#e0c986" font-family="Georgia,serif" font-size="23" letter-spacing="6">MARY SHELLEY</text>
+  <text x="400" y="222" text-anchor="middle" fill="#f3ead4" font-family="Georgia,serif" font-size="65" font-weight="bold">FRANKENSTEIN</text>
+  <text x="400" y="279" text-anchor="middle" fill="#d0b77c" font-family="Georgia,serif" font-size="19" letter-spacing="5">THE MODERN PROMETHEUS</text>
+  <text x="400" y="371" text-anchor="middle" fill="#f3ead4" font-family="Georgia,serif" font-size="16" letter-spacing="4">A CLASSIC NOVEL</text>
+</svg>

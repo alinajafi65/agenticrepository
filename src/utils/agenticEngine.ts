@@ -50,6 +50,7 @@ export interface AgentPipelineRun {
 }
 
 const gutenbergCache = new Map<string, string>();
+const gutenbergTraceNotes = new Map<string, string>();
 
 const DOWNWARD_SIMPLIFICATIONS: Array<[RegExp, string]> = [
   [/\brely heavily on\b/gi, 'use'],
@@ -575,27 +576,37 @@ function cleanGutenbergRawText(raw: string, mode: ListeningMode): string {
 
 export async function fetchGutenbergExcerpt(
   textUrl: string,
-  _cefrLevel: CefrLevel,
+  cefrLevel: CefrLevel,
   mode: ListeningMode
 ): Promise<string> {
-  if (!textUrl) return '';
+  const result = await fetchGutenbergExcerptWithTrace(textUrl, cefrLevel, mode);
+  return result.excerpt;
+}
+
+export async function fetchGutenbergExcerptWithTrace(
+  textUrl: string,
+  _cefrLevel: CefrLevel,
+  mode: ListeningMode
+): Promise<{ excerpt: string; traceNote?: string }> {
+  if (!textUrl) return { excerpt: '' };
   const cacheKey = `${textUrl}::${mode}`;
   const cached = gutenbergCache.get(cacheKey);
-  if (cached) return cached;
+  if (cached) return { excerpt: cached, traceNote: gutenbergTraceNotes.get(cacheKey) };
 
   const res = await fetch('/api/gutenberg/excerpt', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ textUrl }),
   });
-  if (!res.ok) return '';
-  const data = (await res.json()) as { excerpt?: string | null };
+  const data = (await res.json()) as { excerpt?: string | null; traceNote?: string };
+  if (!res.ok) return { excerpt: '', traceNote: data.traceNote };
   const cleaned = data.excerpt ? cleanGutenbergRawText(data.excerpt, mode) : '';
   if (cleaned && cleaned.length >= 90) {
     gutenbergCache.set(cacheKey, cleaned);
-    return cleaned;
+    if (data.traceNote) gutenbergTraceNotes.set(cacheKey, data.traceNote);
+    return { excerpt: cleaned, traceNote: data.traceNote };
   }
-  return '';
+  return { excerpt: '', traceNote: data.traceNote };
 }
 
 interface GutendexBook {
