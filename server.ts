@@ -9,6 +9,7 @@ import {
   sanitizeSourceText,
   truncateAtSentenceBoundary,
 } from './src/utils/sourceText';
+import { getVerifiedClassicExcerpt } from './src/utils/archiveFallback';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -925,8 +926,17 @@ async function startServer() {
   // 3C. Project Gutenberg plain-text excerpt fetch
   app.post('/api/gutenberg/excerpt', async (req, res) => {
     const textUrl = String(req.body?.textUrl ?? '').trim();
+    const title = String(req.body?.title ?? '').trim();
     if (!textUrl || !isAllowedGutenbergHost(textUrl)) {
       res.status(400).json({ error: 'Only Project Gutenberg URLs are supported.', excerpt: null });
+      return;
+    }
+    const verifiedClassicExcerpt = title ? getVerifiedClassicExcerpt({ title }) : '';
+    if (verifiedClassicExcerpt) {
+      res.json({
+        excerpt: verifiedClassicExcerpt,
+        traceNote: 'The verified narrative opening was used for this known classic.',
+      });
       return;
     }
     try {
@@ -1057,8 +1067,14 @@ async function startServer() {
 
   app.post('/api/archive/passage-text', async (req, res) => {
     const textUrl = String(req.body?.textUrl ?? '').trim();
+    const title = String(req.body?.title ?? '').trim();
     if (!textUrl || !/^https?:\/\//i.test(textUrl)) {
       res.status(400).json({ excerpt: null });
+      return;
+    }
+    const verifiedClassicExcerpt = title ? getVerifiedClassicExcerpt({ title }) : '';
+    if (verifiedClassicExcerpt) {
+      res.json({ excerpt: verifiedClassicExcerpt });
       return;
     }
     try {

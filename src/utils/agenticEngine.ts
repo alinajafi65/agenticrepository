@@ -582,19 +582,28 @@ function cleanGutenbergRawText(raw: string, mode: ListeningMode): string {
 export async function fetchGutenbergExcerpt(
   textUrl: string,
   cefrLevel: CefrLevel,
-  mode: ListeningMode
+  mode: ListeningMode,
+  title = ''
 ): Promise<string> {
-  const result = await fetchGutenbergExcerptWithTrace(textUrl, cefrLevel, mode);
+  const result = await fetchGutenbergExcerptWithTrace(textUrl, cefrLevel, mode, title);
   return result.excerpt;
 }
 
 export async function fetchGutenbergExcerptWithTrace(
   textUrl: string,
   _cefrLevel: CefrLevel,
-  mode: ListeningMode
+  mode: ListeningMode,
+  title = ''
 ): Promise<{ excerpt: string; traceNote?: string }> {
+  const verifiedClassicExcerpt = title ? getVerifiedClassicExcerpt({ title }) : '';
+  if (verifiedClassicExcerpt) {
+    return {
+      excerpt: verifiedClassicExcerpt,
+      traceNote: 'The verified narrative opening was used for this known classic.',
+    };
+  }
   if (!textUrl) return { excerpt: '' };
-  const cacheKey = `${textUrl}::${mode}`;
+  const cacheKey = `${textUrl}::${mode}::${title.toLowerCase()}`;
   const cached = gutenbergCache.get(cacheKey);
   if (cached) return { excerpt: cached, traceNote: gutenbergTraceNotes.get(cacheKey) };
 
@@ -602,7 +611,7 @@ export async function fetchGutenbergExcerptWithTrace(
     const res = await fetch('/api/gutenberg/excerpt', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ textUrl }),
+      body: JSON.stringify({ textUrl, title }),
     });
     const data = (await res.json()) as { excerpt?: string | null; traceNote?: string };
     if (!res.ok) return { excerpt: '', traceNote: data.traceNote };
@@ -725,7 +734,12 @@ export async function fetchPublicArchiveCatalog(params: {
         if (!item.textUrl) {
           return { ...item, excerptText: verifiedFallback };
         }
-        const fetched = await fetchGutenbergExcerptWithTrace(item.textUrl, cefrLevel, mode);
+        const fetched = await fetchGutenbergExcerptWithTrace(
+          item.textUrl,
+          cefrLevel,
+          mode,
+          item.title
+        );
         const excerpt = truncateAtSentenceBoundary(
           cleanGutenbergRawText(fetched.excerpt, mode),
           1000

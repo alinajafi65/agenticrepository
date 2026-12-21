@@ -75,6 +75,16 @@ function isArchiveOption(option: AudiobookOption): boolean {
   return option.sourceType === 'gutenberg' || option.sourceType === 'librivox';
 }
 
+function hasCleanCuratedOverride(
+  override: { excerptText: string; cefrLevel: CefrLevel; mode: ListeningMode } | undefined,
+  cefrLevel: CefrLevel,
+  mode: ListeningMode
+): boolean {
+  if (override?.cefrLevel !== cefrLevel || override.mode !== mode) return false;
+  const excerpt = override.excerptText.trim();
+  return excerpt.length >= 80 && findUncleanSourceIssues(excerpt).length === 0;
+}
+
 const PRE_LISTENING_OPTIONS: Array<{
   id: PreListeningOptionId;
   label: string;
@@ -661,7 +671,12 @@ export function TeacherCoDesign({
           : '';
 
       if (isArchiveOption(item) && item.textUrl) {
-        const fetched = await fetchGutenbergExcerptWithTrace(item.textUrl, cefrLevel, mode);
+        const fetched = await fetchGutenbergExcerptWithTrace(
+          item.textUrl,
+          cefrLevel,
+          mode,
+          item.title
+        );
         const cleanedFetched = sanitizeSourceText(fetched.excerpt);
         extractionTraceNote = fetched.traceNote ?? '';
         const curatedFallback = getVerifiedCuratedExcerpt(item);
@@ -685,12 +700,21 @@ export function TeacherCoDesign({
         cefrLevel,
         mode,
       });
+      const curatedText = sanitizeSourceText(pipeline.calibratedText);
+      if (
+        pipeline.calibratedText.trim().length < 80 ||
+        findUncleanSourceIssues(pipeline.calibratedText).length > 0 ||
+        curatedText.length < 80 ||
+        findUncleanSourceIssues(curatedText).length > 0
+      ) {
+        throw new Error('The curated passage failed source-quality validation.');
+      }
       if (extractionTraceNote) pipeline.trace[0].issues.push(extractionTraceNote);
       setAgentTrace(pipeline.trace);
       setWhileListeningChecks(pipeline.whileListeningChecks);
       setCuratedOverrides((prev) => ({
         ...prev,
-        [item.id]: { excerptText: pipeline.calibratedText, cefrLevel, mode },
+        [item.id]: { excerptText: curatedText, cefrLevel, mode },
       }));
     } catch (error) {
       setArchiveError(error instanceof Error ? error.message : 'Source curation was blocked.');
@@ -708,8 +732,7 @@ export function TeacherCoDesign({
     setPreviewingId(item.id);
 
     const override = curatedOverrides[item.id];
-    const isCuratedForCurrentLevel =
-      override?.cefrLevel === cefrLevel && override?.mode === mode;
+    const isCuratedForCurrentLevel = hasCleanCuratedOverride(override, cefrLevel, mode);
     if (
       item.sourceType === 'ted' &&
       !isCuratedForCurrentLevel &&
@@ -770,8 +793,7 @@ export function TeacherCoDesign({
 
     const applyCardState = (p: AudiobookOption): AudiobookOption => {
       const override = curatedOverrides[p.id];
-      const isCurrentOverride =
-        override?.cefrLevel === cefrLevel && override?.mode === mode;
+      const isCurrentOverride = hasCleanCuratedOverride(override, cefrLevel, mode);
       return {
         ...p,
         cefrLevel: isCurrentOverride ? override.cefrLevel : p.cefrLevel,
@@ -860,7 +882,7 @@ export function TeacherCoDesign({
       const existingOverride = curatedOverrides[option.id];
       const overrideText =
         existingOverride?.cefrLevel === cefrLevel && existingOverride?.mode === mode
-          ? sanitizeSourceText(existingOverride.excerptText)
+          ? existingOverride.excerptText.trim()
           : '';
       const validOverride =
         overrideText.length >= 80 && findUncleanSourceIssues(overrideText).length === 0;
@@ -875,7 +897,12 @@ export function TeacherCoDesign({
           : '';
 
       if (isArchiveOption(option) && option.textUrl && !validOverride) {
-        const realExcerpt = await fetchGutenbergExcerptWithTrace(option.textUrl, cefrLevel, mode);
+        const realExcerpt = await fetchGutenbergExcerptWithTrace(
+          option.textUrl,
+          cefrLevel,
+          mode,
+          option.title
+        );
         const cleanedFetched = sanitizeSourceText(realExcerpt.excerpt);
         extractionTraceNote = realExcerpt.traceNote ?? '';
         const curatedFallback = getVerifiedCuratedExcerpt(option);
@@ -1778,8 +1805,11 @@ export function TeacherCoDesign({
                 const isPreviewing = previewingId === item.id;
                 const isSelected = selectedPassage?.id === item.id;
                 const curatedRecord = curatedOverrides[item.id];
-                const isCuratedForCurrentLevel =
-                  curatedRecord?.cefrLevel === cefrLevel && curatedRecord?.mode === mode;
+                const isCuratedForCurrentLevel = hasCleanCuratedOverride(
+                  curatedRecord,
+                  cefrLevel,
+                  mode
+                );
                 const isArchiveOriginal =
                   (item.sourceType === 'gutenberg' || item.sourceType === 'librivox') &&
                   !isCuratedForCurrentLevel;

@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { findUncleanSourceIssues, sanitizeSourceText, truncateAtSentenceBoundary } from './sourceText';
-import { deterministicCefrCalibrate } from './agenticEngine';
+import {
+  deterministicCefrCalibrate,
+  fetchGutenbergExcerptWithTrace,
+} from './agenticEngine';
 import { getVerifiedClassicExcerpt } from './archiveFallback';
 import type { CefrLevel } from '../types';
 
@@ -10,6 +13,10 @@ test('Frankenstein Gutenberg cleanup removes letter and chapter contents runs', 
   const chapterIndex = Array.from({ length: 24 }, (_, index) => `Chapter ${index + 1}`).join(' ');
   const raw = `*** START OF THE PROJECT GUTENBERG EBOOK FRANKENSTEIN ***
 FRANKENSTEIN
+  OR
+  THE MODERN PROMETHEUS
+  BY
+  MARY WOLLSTONECRAFT SHELLEY
 CONTENTS
 ${letterIndex}
 ${chapterIndex}
@@ -21,7 +28,7 @@ You will rejoice to hear that no disaster has accompanied the commencement of an
 
   const cleaned = sanitizeSourceText(raw);
   assert.match(cleaned, /You will rejoice to hear/);
-  assert.doesNotMatch(cleaned, /CONTENTS|Letter 2|Chapter 24|PROJECT GUTENBERG/);
+  assert.doesNotMatch(cleaned, /FRANKENSTEIN|MODERN PROMETHEUS|SHELLEY|CONTENTS|Letter 2|Chapter 24|PROJECT GUTENBERG/);
   assert.deepEqual(findUncleanSourceIssues(cleaned), []);
 });
 
@@ -30,6 +37,9 @@ test('Pride and Prejudice cleanup removes front matter and preserves its first p
 THE PROJECT GUTENBERG EBOOK
 PRIDE AND PREJUDICE
 Produced by Anonymous
+[Illustration: GEORGE ALLEN PUBLISHER
+156 CHARING CROSS
+LONDON]
 
 DEDICATION
 To the memory of my father.
@@ -58,12 +68,59 @@ ${contents}
 
 Chapter 1
 
+The road was silent.
+
 The traveler arrived at the house before sunset and found the doors standing open. He called to the family, but nobody answered, so he entered the quiet hall and waited for someone to return.
 *** END OF THE PROJECT GUTENBERG EBOOK ***`;
 
   const cleaned = sanitizeSourceText(raw);
+  assert.match(cleaned, /^The road was silent\./);
   assert.match(cleaned, /The traveler arrived/);
   assert.doesNotMatch(cleaned, /CONTENTS|Chapter 5|PROJECT GUTENBERG|A CLASSIC NOVEL/);
+  assert.deepEqual(findUncleanSourceIssues(cleaned), []);
+});
+
+test('known classic titles use their verified opening before requesting raw archive text', async () => {
+  const originalFetch = globalThis.fetch;
+  let fetchCount = 0;
+  globalThis.fetch = async () => {
+    fetchCount += 1;
+    throw new Error('Known classics must not fetch a raw Gutenberg slice.');
+  };
+  try {
+    const pride = await fetchGutenbergExcerptWithTrace(
+      'https://www.gutenberg.org/cache/epub/1342/pg1342.txt',
+      'B1',
+      'intensive',
+      'Pride and Prejudice'
+    );
+    const frankenstein = await fetchGutenbergExcerptWithTrace(
+      'https://www.gutenberg.org/cache/epub/84/pg84.txt',
+      'B1',
+      'intensive',
+      'Frankenstein'
+    );
+    assert.match(pride.excerpt, /^It is a truth universally acknowledged/);
+    assert.match(
+      frankenstein.excerpt,
+      /^You will rejoice to hear that no disaster has accompanied the commencement/
+    );
+    assert.equal(fetchCount, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('sanitizer removes multiline illustration blocks and underscore markup', () => {
+  const cleaned = sanitizeSourceText(
+    '*** START OF THE PROJECT GUTENBERG EBOOK ***\n' +
+      '[Illustration: GEORGE ALLEN PUBLISHER\n156 CHARING CROSS\nLONDON]\n\n' +
+      'CHAPTER I\n\n' +
+      `The _young traveler_ crossed the old bridge before the rain began and continued toward the village. ${'He walked carefully along the narrow road. '.repeat(3)}\n\n` +
+      '*** END OF THE PROJECT GUTENBERG EBOOK ***'
+  );
+  assert.match(cleaned, /^The young traveler crossed/);
+  assert.doesNotMatch(cleaned, /\[Illustration|PUBLISHER|CHARING CROSS|_/i);
   assert.deepEqual(findUncleanSourceIssues(cleaned), []);
 });
 
@@ -121,4 +178,20 @@ test('Critic flags unclean indexes, archive markers, and incomplete endings', ()
   assert.ok(findUncleanSourceIssues('Letter 1 Letter 2 Chapter 1 Chapter 2 Chapter 3 Chapter 4.').some((issue) => /index density/i.test(issue)));
   assert.ok(findUncleanSourceIssues('Produced by Project Gutenberg.').some((issue) => /boilerplate/i.test(issue)));
   assert.ok(findUncleanSourceIssues('The traveler continued along the road').some((issue) => /mid-clause/i.test(issue)));
+  for (const frontMatter of [
+    '[Illustration: GEORGE ALLEN PUBLISHER]',
+    'PUBLISHER',
+    'CHISWICK PRESS',
+    'CHARING CROSS',
+    'Preface by an editor.',
+    'edited by an editor.',
+    'translated by an editor.',
+    'CHISWICK PRESS\nCHARING CROSS',
+    'ALLEN PRINTING\nLONDON EDITION',
+  ]) {
+    assert.ok(
+      findUncleanSourceIssues(frontMatter).length > 0,
+      `${frontMatter} should fail the source-quality gate`
+    );
+  }
 });
