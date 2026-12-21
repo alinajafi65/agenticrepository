@@ -39,11 +39,11 @@ import {
   type UserProfile,
 } from '../types';
 import {
-  adaptPassageWithAgent,
-  coDesignLessonWithAgent,
   fetchGutenbergExcerpt,
   fetchPublicArchiveCatalog,
   getOrCreateNeuralAudioUrl,
+  runAgenticPedagogyPipeline,
+  type AgentTraceStep,
   type NarratorVoiceName,
 } from '../utils/agenticEngine';
 import { resolveStoryIllustration } from '../utils/storyMedia';
@@ -562,6 +562,10 @@ export function TeacherCoDesign({
 
   const [selectedPassage, setSelectedPassage] = useState<AudiobookOption | null>(null);
   const [adaptingScript, setAdaptingScript] = useState<boolean>(false);
+  const [agentTrace, setAgentTrace] = useState<AgentTraceStep[]>([]);
+  const [whileListeningChecks, setWhileListeningChecks] = useState<string[]>([]);
+  const [agentSteering, setAgentSteering] = useState<string>('');
+  const [rerunningAgents, setRerunningAgents] = useState<boolean>(false);
   const [transcriptPolicy, setTranscriptPolicy] = useState<TranscriptPolicy>('realtime');
 
   const [selectedPreOptions, setSelectedPreOptions] = useState<PreListeningOptionId[]>([
@@ -646,7 +650,7 @@ export function TeacherCoDesign({
         }
       }
 
-      const curatedText = await adaptPassageWithAgent({
+      const pipeline = await runAgenticPedagogyPipeline({
         text: originalText,
         title: item.title,
         author: item.author,
@@ -654,9 +658,11 @@ export function TeacherCoDesign({
         mode,
       });
 
+      setAgentTrace(pipeline.trace);
+      setWhileListeningChecks(pipeline.whileListeningChecks);
       setCuratedOverrides((prev) => ({
         ...prev,
-        [item.id]: { excerptText: curatedText, cefrLevel, mode },
+        [item.id]: { excerptText: pipeline.calibratedText, cefrLevel, mode },
       }));
     } finally {
       setCuratingCardId(null);
@@ -826,6 +832,8 @@ export function TeacherCoDesign({
   async function handleSelectPassage(option: AudiobookOption) {
     stopPreviewAudio();
     setSelectingPassageId(option.id);
+    const defaultPostTypes: ActivityType[] =
+      mode === 'extensive' ? ['gist', 'mainIdea', 'reflection'] : ['comprehension', 'cloze', 'gist'];
     try {
       const existingOverride = curatedOverrides[option.id];
       let activeExcerpt =
@@ -840,22 +848,22 @@ export function TeacherCoDesign({
         }
       }
 
-      if (
-        (option.sourceType === 'gutenberg' || option.sourceType === 'librivox') &&
-        (existingOverride?.cefrLevel !== cefrLevel || existingOverride?.mode !== mode)
-      ) {
-        activeExcerpt = await adaptPassageWithAgent({
-          text: activeExcerpt,
-          title: option.title,
-          author: option.author,
-          cefrLevel,
-          mode,
-        });
-        setCuratedOverrides((prev) => ({
-          ...prev,
-          [option.id]: { excerptText: activeExcerpt, cefrLevel, mode },
-        }));
-      }
+      const pipeline = await runAgenticPedagogyPipeline({
+        text: activeExcerpt,
+        title: option.title,
+        author: option.author,
+        cefrLevel,
+        mode,
+        topic: topicQuery || option.topicMatch,
+        selectedActivityTypes: defaultPostTypes,
+      });
+      activeExcerpt = pipeline.calibratedText;
+      setAgentTrace(pipeline.trace);
+      setWhileListeningChecks(pipeline.whileListeningChecks);
+      setCuratedOverrides((prev) => ({
+        ...prev,
+        [option.id]: { excerptText: activeExcerpt, cefrLevel, mode },
+      }));
 
       const enrichedOption: AudiobookOption = {
         ...option,
@@ -867,31 +875,24 @@ export function TeacherCoDesign({
 
       setSelectedPassage(enrichedOption);
       const defaultPreOpts: PreListeningOptionId[] = ['vocab', 'prediction'];
-      const defaultPostTypes: ActivityType[] =
-        mode === 'extensive' ? ['gist', 'mainIdea', 'reflection'] : ['comprehension', 'cloze', 'gist'];
       setSelectedPreOptions(defaultPreOpts);
       setSelectedActivityTypes(defaultPostTypes);
       setStep(2);
 
       setPreCoDesigning(true);
       setPostCoDesigning(true);
-      const initial = await coDesignLessonWithAgent({
-        passage: enrichedOption,
-        cefrLevel,
-        mode,
-        topic: topicQuery || enrichedOption.topicMatch,
-        targetStage: 'both',
-        chatHistory: [],
-        selectedActivityTypes: defaultPostTypes,
-      });
+      const initial = pipeline;
 
       setPreListening({
-        ...initial.preListening,
-        enabled: initial.preListeningEnabled ?? initial.preListening.enabled !== false,
+        ...initial.lesson.preListening,
+        enabled:
+          initial.lesson.preListeningEnabled ??
+          initial.lesson.preListening.enabled !== false,
       });
-      setActivities(initial.activities);
-      if (initial.recommendedActivityTypes?.length) {
-        setSelectedActivityTypes(initial.recommendedActivityTypes);
+      setActivities(initial.lesson.activities);
+      setSelectedPassage({ ...enrichedOption, excerptText: initial.calibratedText });
+      if (initial.lesson.recommendedActivityTypes?.length) {
+        setSelectedActivityTypes(initial.lesson.recommendedActivityTypes);
       }
 
       const ts = new Date().toISOString();
@@ -912,8 +913,8 @@ export function TeacherCoDesign({
         {
           id: `post_init_${Date.now()}`,
           role: 'agent',
-          text: initial.agentReply,
-          options: initial.quickOptions,
+          text: initial.lesson.agentReply,
+          options: initial.lesson.quickOptions,
           timestamp: ts,
         },
       ]);
@@ -975,13 +976,17 @@ export function TeacherCoDesign({
     setAdaptingScript(true);
     try {
       const baseText = selectedPassage.description || selectedPassage.excerptText;
-      const adapted = await adaptPassageWithAgent({
+      const result = await runAgenticPedagogyPipeline({
         text: baseText,
         title: selectedPassage.title,
         author: selectedPassage.author,
         cefrLevel,
         mode,
+        topic: topicQuery || selectedPassage.topicMatch,
       });
+      setAgentTrace(result.trace);
+      setWhileListeningChecks(result.whileListeningChecks);
+      const adapted = result.calibratedText;
       setSelectedPassage({ ...selectedPassage, excerptText: adapted, cefrLevel, mode });
       setCuratedOverrides((prev) => ({
         ...prev,
@@ -989,6 +994,54 @@ export function TeacherCoDesign({
       }));
     } finally {
       setAdaptingScript(false);
+    }
+  }
+
+  async function handleRerunAgents() {
+    if (!selectedPassage) return;
+    setRerunningAgents(true);
+    setPreCoDesigning(true);
+    setPostCoDesigning(true);
+    try {
+      const result = await runAgenticPedagogyPipeline({
+        text: selectedPassage.excerptText,
+        title: selectedPassage.title,
+        author: selectedPassage.author,
+        cefrLevel,
+        mode,
+        topic: topicQuery || selectedPassage.topicMatch,
+        steeringDirectives: agentSteering,
+        selectedActivityTypes,
+      });
+      setAgentTrace(result.trace);
+      setWhileListeningChecks(result.whileListeningChecks);
+      setSelectedPassage({ ...selectedPassage, excerptText: result.calibratedText });
+      setPreListening(result.lesson.preListening);
+      setActivities(result.lesson.activities);
+      setSelectedActivityTypes(result.lesson.recommendedActivityTypes);
+      setPreChatTurns((turns) => [
+        ...turns,
+        {
+          id: `pre_agent_${Date.now()}`,
+          role: 'agent',
+          text: result.lesson.preListening.prompt,
+          timestamp: new Date().toISOString(),
+        },
+      ]);
+      setPostChatTurns((turns) => [
+        ...turns,
+        {
+          id: `post_agent_${Date.now()}`,
+          role: 'agent',
+          text: result.lesson.agentReply,
+          options: result.lesson.quickOptions,
+          timestamp: new Date().toISOString(),
+        },
+      ]);
+    } finally {
+      setRerunningAgents(false);
+      setPreCoDesigning(false);
+      setPostCoDesigning(false);
     }
   }
 
@@ -1035,18 +1088,19 @@ export function TeacherCoDesign({
           ? `${msg} (Selected pre-listening scaffolds: ${activeLabels.join(', ')})`
           : msg;
 
-      const res = await coDesignLessonWithAgent({
-        passage: selectedPassage,
+      const pipeline = await runAgenticPedagogyPipeline({
+        text: selectedPassage.excerptText,
+        title: selectedPassage.title,
+        author: selectedPassage.author,
         cefrLevel,
         mode,
         topic: topicQuery || selectedPassage.topicMatch,
-        teacherPrompt: guidedPrompt,
-        targetStage: 'pre',
-        chatHistory: nextHistory.map((t) => ({ role: t.role, text: t.text })),
-        currentPreListening: { ...preListening, enabled: inferred.enabled },
-        currentActivities: activities,
+        steeringDirectives: guidedPrompt,
         selectedActivityTypes,
       });
+      setAgentTrace(pipeline.trace);
+      setWhileListeningChecks(pipeline.whileListeningChecks);
+      const res = pipeline.lesson;
 
       const finalEnabled =
         inferred.enabled === false
@@ -1086,19 +1140,19 @@ export function TeacherCoDesign({
     setPostCoDesigning(true);
     try {
       const labels = selectedActivityTypes.map((t) => ACTIVITY_TYPE_META[t].shortLabel);
-      const res = await coDesignLessonWithAgent({
-        passage: selectedPassage,
+      const pipeline = await runAgenticPedagogyPipeline({
+        text: selectedPassage.excerptText,
+        title: selectedPassage.title,
+        author: selectedPassage.author,
         cefrLevel,
         mode,
         topic: topicQuery || selectedPassage.topicMatch,
-        teacherPrompt: `Generate tasks matching only these ticked post-listening types: ${labels.join(', ')}`,
-        targetStage: 'post',
-        chatHistory: postChatTurns.map((t) => ({ role: t.role, text: t.text })),
-        currentPreListening: preListening,
-        currentActivities: activities,
+        steeringDirectives: `Generate tasks matching only these ticked post-listening types: ${labels.join(', ')}`,
         selectedActivityTypes,
       });
-      setActivities(res.activities);
+      setAgentTrace(pipeline.trace);
+      setWhileListeningChecks(pipeline.whileListeningChecks);
+      setActivities(pipeline.lesson.activities);
     } finally {
       setPostCoDesigning(false);
     }
@@ -1121,18 +1175,19 @@ export function TeacherCoDesign({
     setPostCoDesigning(true);
 
     try {
-      const res = await coDesignLessonWithAgent({
-        passage: selectedPassage,
+      const pipeline = await runAgenticPedagogyPipeline({
+        text: selectedPassage.excerptText,
+        title: selectedPassage.title,
+        author: selectedPassage.author,
         cefrLevel,
         mode,
         topic: topicQuery || selectedPassage.topicMatch,
-        teacherPrompt: msg,
-        targetStage: 'post',
-        chatHistory: nextHistory.map((t) => ({ role: t.role, text: t.text })),
-        currentPreListening: preListening,
-        currentActivities: activities,
+        steeringDirectives: msg,
         selectedActivityTypes,
       });
+      setAgentTrace(pipeline.trace);
+      setWhileListeningChecks(pipeline.whileListeningChecks);
+      const res = pipeline.lesson;
 
       if (Array.isArray(res.recommendedActivityTypes) && res.recommendedActivityTypes.length > 0) {
         setSelectedActivityTypes(res.recommendedActivityTypes);
@@ -1187,6 +1242,7 @@ export function TeacherCoDesign({
         narratorVoice,
         excerptText: selectedPassage.excerptText,
         preListening,
+        whileListeningChecks,
         transcriptPolicy,
         activityTypes: selectedActivityTypes,
         activities,
@@ -1320,6 +1376,41 @@ export function TeacherCoDesign({
             Design Another Lesson
           </button>
         </div>
+      )}
+
+      {agentTrace.length > 0 && (
+        <details
+          open={step === 2}
+          className="bg-white border border-[#C8D6EC] rounded-xl overflow-hidden"
+        >
+          <summary className="px-4 py-3 text-xs font-semibold text-[#244372] cursor-pointer">
+            Agent Orchestration Trace · {agentTrace.length} stages
+          </summary>
+          <div className="px-4 pb-4 grid gap-2">
+            {agentTrace.map((entry, index) => (
+              <div
+                key={`${entry.role}_${index}`}
+                className="p-3 rounded-lg bg-[#F6F7F9] border border-[#E3E6EC] space-y-1"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="px-2 py-1 rounded-full bg-[#EDF2F8] text-[10px] font-semibold text-[#244372]">
+                    {entry.role}
+                  </span>
+                  <span className="text-[10px] font-mono text-[#525B6B]">
+                    {entry.verificationStatus} · {entry.durationMs} ms
+                  </span>
+                </div>
+                <p className="text-xs font-medium text-[#141923]">{entry.goal}</p>
+                <p className="text-[11px] text-[#525B6B]">{entry.rationale}</p>
+                {entry.issues.map((issue) => (
+                  <p key={issue} className="text-[11px] text-[#92400E]">
+                    Auto-repair: {issue}
+                  </p>
+                ))}
+              </div>
+            ))}
+          </div>
+        </details>
       )}
 
       {step === 1 && (
@@ -1963,6 +2054,34 @@ export function TeacherCoDesign({
           </div>
 
           <div className="lg:col-span-8 space-y-6">
+            <form
+              onSubmit={(event) => {
+                event.preventDefault();
+                void handleRerunAgents();
+              }}
+              className="bg-white border border-[#C8D6EC] rounded-xl p-4 flex flex-col sm:flex-row gap-2"
+            >
+              <input
+                type="text"
+                value={agentSteering}
+                onChange={(event) => setAgentSteering(event.target.value)}
+                placeholder="Steer agents (e.g., focus pre-listening on weak forms & connected speech)..."
+                className="flex-1 h-9 px-3 rounded-lg border border-[#CBD1DC] text-xs"
+              />
+              <button
+                type="submit"
+                disabled={rerunningAgents}
+                className="inline-flex items-center justify-center gap-1.5 px-3.5 h-9 text-xs font-medium text-white bg-[#244372] rounded-lg disabled:opacity-50 cursor-pointer"
+              >
+                {rerunningAgents ? (
+                  <Loader2 aria-hidden="true" className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <RefreshCw aria-hidden="true" className="w-3.5 h-3.5" />
+                )}
+                Re-run Agents
+              </button>
+            </form>
+
             <div className="flex flex-wrap items-center justify-between gap-2 bg-white border border-[#E3E6EC] rounded-xl px-5 py-3.5">
               <h2 className="font-display text-2xl font-semibold text-[#141923]">
                 Lesson Blueprint (Editable)
@@ -1973,6 +2092,15 @@ export function TeacherCoDesign({
                   ? 'Agent updating stage…'
                   : 'Chat instructions override & guide ticked options'}
               </span>
+            </div>
+
+            <div className="bg-white border border-[#C8D6EC] rounded-xl p-5 space-y-2">
+              <span className="text-xs font-semibold text-[#244372]">While-Listening Gist &amp; Detail Checks</span>
+              {whileListeningChecks.map((check) => (
+                <p key={check} className="text-xs text-[#525B6B]">
+                  {check}
+                </p>
+              ))}
             </div>
 
             <div className="bg-white border border-[#E3E6EC] rounded-xl p-5 space-y-4">

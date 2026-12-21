@@ -127,6 +127,7 @@ export interface Assignment {
   narratorVoice?: string;
   excerptText: string;
   preListening: PreListeningPlan;
+  whileListeningChecks?: string[];
   teacherPostIdeas?: string;
   transcriptPolicy?: TranscriptPolicy;
   activityTypes: ActivityType[];

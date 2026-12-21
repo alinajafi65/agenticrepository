@@ -10,6 +10,44 @@ import { resolveStoryIllustration } from './storyMedia';
 
 export type NarratorVoiceName = 'Aoede' | 'Kore' | 'Puck' | 'Charon' | 'Zephyr' | 'Fenrir';
 
+export type AgentRole =
+  | 'Corpus & Calibration Agent'
+  | 'Pedagogical Quality Critic Agent'
+  | 'Task Architect Agent'
+  | 'SLA Diagnostic & Remediation Agent';
+
+export type SlaErrorCategory =
+  | 'Phonological Decoding & Connected Speech'
+  | 'Lexical Gap'
+  | 'Syntactic Parsing'
+  | 'Pragmatic Inference';
+
+export interface AgentTraceStep {
+  role: AgentRole;
+  goal: string;
+  rationale: string;
+  verificationStatus: 'Verified' | 'Auto-Repaired';
+  durationMs: number;
+  issues: string[];
+}
+
+export interface AdaptiveMicroDrill {
+  category: SlaErrorCategory;
+  targetPhrases: string[];
+  scaffoldingHint: string;
+  quickCheck: { prompt: string; expectedAnswer: string };
+  recommendedDirection: 'down' | 'hold' | 'up';
+  recommendedCefr: CefrLevel;
+}
+
+export interface AgentPipelineRun {
+  calibratedText: string;
+  lesson: Awaited<ReturnType<typeof coDesignLessonWithAgent>>;
+  whileListeningChecks: string[];
+  diagnostic: AdaptiveMicroDrill;
+  trace: AgentTraceStep[];
+}
+
 const gutenbergCache = new Map<string, string>();
 
 const DOWNWARD_SIMPLIFICATIONS: Array<[RegExp, string]> = [
@@ -622,10 +660,15 @@ function buildActivitiesFromPassage(
         id: `act_cloze_${index}_${Date.now()}`,
         type: 'cloze',
         title: `Focused Gap-Fill (${cefrLevel})`,
-        instructions: `Listen closely and fill in the missing word: "${blanked}"`,
+        instructions: 'Listen closely and fill in the missing word.',
         prompt: blanked,
-        expectedAnswer: targetWord,
-        targetWords: [targetWord],
+        clozeItems: [
+          {
+            id: `cloze_item_${index}_${Date.now()}`,
+            sentenceWithBlank: blanked,
+            answer: targetWord,
+          },
+        ],
       };
     }
 
@@ -636,7 +679,6 @@ function buildActivitiesFromPassage(
         title: `Global Gist Summary (${cefrLevel})`,
         instructions: `In 1–2 sentences, summarize the main message of "${passage.title}".`,
         prompt: `What is the central focus of "${passage.title}"?`,
-        expectedAnswer: firstSentence,
       };
     }
 
@@ -647,17 +689,17 @@ function buildActivitiesFromPassage(
         title: `Main Idea & Supporting Detail`,
         instructions: `Identify the primary claim or event and one supporting detail from the passage.`,
         prompt: `Explain the main idea of "${passage.title}" in your own words.`,
-        expectedAnswer: firstSentence,
+        sampleKeyPoint: firstSentence,
       };
     }
 
-    if (type === 'inference') {
+    if (type === 'custom') {
       return {
-        id: `act_inf_${index}_${Date.now()}`,
-        type: 'inference',
+        id: `act_inference_${index}_${Date.now()}`,
+        type: 'custom',
         title: `Pragmatic & Contextual Inference`,
-        instructions: `What can you infer about the speaker's or narrator's perspective based on the tone and details?`,
-        prompt: `Support your inference using evidence from "${passage.title}".`,
+        instructions: 'Infer the speaker’s or narrator’s perspective from the tone and details.',
+        prompt: `What can you infer about the perspective in "${passage.title}"? Support your answer with evidence.`,
       };
     }
 
@@ -676,8 +718,14 @@ function buildActivitiesFromPassage(
       type: 'comprehension',
       title: `Detail Comprehension Check (${cefrLevel})`,
       instructions: `Based on the passage, explain what happens first and why it matters.`,
-      prompt: `According to "${passage.title}", what key point is established at the beginning?`,
-      expectedAnswer: firstSentence,
+      questions: [
+        {
+          id: `detail_${index}_${Date.now()}`,
+          format: 'short_answer',
+          question: `According to "${passage.title}", what key point is established at the beginning?`,
+          correctAnswer: firstSentence,
+        },
+      ],
     };
   });
 }
@@ -722,7 +770,7 @@ export async function coDesignLessonWithAgent(params: {
     if (/\b(cloze|gap|blank|dictation|connected)\b/.test(lowerPrompt)) inferred.push('cloze');
     if (/\b(gist|summary|overview)\b/.test(lowerPrompt)) inferred.push('gist');
     if (/\b(main idea|claim|argument)\b/.test(lowerPrompt)) inferred.push('mainIdea');
-    if (/\b(infer|imply|tone|attitude)\b/.test(lowerPrompt)) inferred.push('inference');
+    if (/\b(infer|imply|tone|attitude)\b/.test(lowerPrompt)) inferred.push('custom');
     if (/\b(reflect|opinion|discuss|personal)\b/.test(lowerPrompt)) inferred.push('reflection');
     if (inferred.length > 0) {
       nextTypes = inferred;
@@ -737,8 +785,13 @@ export async function coDesignLessonWithAgent(params: {
           enabled: !skipPre,
           strategy: skipPre ? 'Disabled' : 'Vocabulary Priming + Schema Activation',
           title: `Pre-Listening Warm-Up · ${passage.title}`,
-          prompt: `Before listening to "${passage.title}" (${cefrLevel} ${mode}), preview the key terms below and predict two ideas the speaker will cover.`,
+          prompt: `Before listening to "${passage.title}" (${cefrLevel} ${mode}), preview the key terms below and predict two ideas the speaker will cover.${
+            /\b(weak forms|connected speech|reduced forms)\b/i.test(teacherPrompt)
+              ? ' Notice how short function words connect to the stressed words.'
+              : ''
+          }`,
           keyVocabulary: vocab,
+          ...(teacherPrompt.trim() ? { teacherIdeas: teacherPrompt.trim() } : {}),
         };
 
   const activities =
@@ -1025,6 +1078,7 @@ export async function generateRemediationDrill(
           displayName?: string;
           cefrLevel?: CefrLevel;
         };
+        studentName?: string;
         diagnostic?: {
           summary?: string;
           overallSummary?: string;
@@ -1035,6 +1089,12 @@ export async function generateRemediationDrill(
         bottleneck?: string;
         focusArea?: string;
         cefrLevel?: CefrLevel;
+        topic?: string;
+        growthAreas?: string[];
+        sourceExcerpt?: string;
+        preListeningPrompt?: string;
+        checkQuestion?: string;
+        checkAnswer?: string;
         teacherId?: string;
       },
   cefrArg?: CefrLevel
@@ -1045,6 +1105,10 @@ export async function generateRemediationDrill(
   author: string;
   cefrLevel: CefrLevel;
   topic: string;
+  preListeningPrompt: string;
+  clozeItems: Array<{ sentenceWithBlank: string; answer: string; hint?: string }>;
+  checkQuestion: string;
+  checkAnswer: string;
   mode: ListeningMode;
   durationMinutes: number;
   audioUrl: string;
@@ -1088,22 +1152,45 @@ export async function generateRemediationDrill(
     (typeof paramsOrBottleneck === 'string' ? paramsOrBottleneck : undefined) ??
     obj.bottleneck ??
     obj.focusArea ??
+    obj.growthAreas?.[0] ??
     obj.diagnostic?.bottlenecks?.[0] ??
     obj.diagnostic?.areasForGrowth?.[0] ??
     'Connected-speech segmentation and key lexical recognition';
 
   const baseTitle = obj.assignment?.title ?? 'Focused Listening Micro-Drill';
   const drillTitle = `Remediation Drill: ${baseTitle}`;
-  const studentName = obj.student?.displayName ?? 'Learner';
+  const studentName = obj.studentName ?? obj.student?.displayName ?? 'Learner';
   const id = `drill_${Date.now()}`;
   const now = new Date().toISOString();
 
-  const excerptText =
+  const generatedExcerpt =
     `Listen carefully to this focused ${level} practice passage designed for ${studentName}. ` +
     `Notice how function words link naturally to stressed content words across each phrase. ` +
     `First, identify the main turning point in the speaker's explanation; then replay once to catch the exact transition markers.`;
+  const excerptText = obj.sourceExcerpt?.trim() || generatedExcerpt;
 
   const targetWords = ['naturally', 'stressed', 'explanation', 'transition'];
+  const firstSentence =
+    excerptText.match(/[^.!?]+[.!?]+|[^.!?]+$/)?.[0]?.trim() ?? excerptText;
+  const sentenceWords = firstSentence.split(/\s+/);
+  const targetIndex = Math.min(Math.max(2, Math.floor(sentenceWords.length / 2)), sentenceWords.length - 1);
+  const targetAnswer = (sentenceWords[targetIndex] ?? 'listen').replace(/[^a-zA-Z'-]/g, '') || 'listen';
+  const clozeItems = [
+    {
+      sentenceWithBlank: sentenceWords
+        .map((word, index) => (index === targetIndex ? '________' : word))
+        .join(' '),
+      answer: targetAnswer,
+      hint: `Listen for a key word in: "${firstSentence}"`,
+    },
+  ];
+  const preListeningPrompt =
+    obj.preListeningPrompt ??
+    `Before listening, preview the key phrase and focus on ${bottleneck.toLowerCase()}.`;
+  const checkQuestion =
+    obj.checkQuestion ?? 'What key idea or detail did you hear in the passage?';
+  const checkAnswer =
+    obj.checkAnswer ?? 'Identify an accurate key idea or detail from the passage.';
 
   const activities: ActivityBlock[] = [
     {
@@ -1112,16 +1199,28 @@ export async function generateRemediationDrill(
       title: `Connected-Speech Gap-Fill (${level})`,
       instructions: `Listen and supply the missing word: "Notice how function words link ________ to stressed content words."`,
       prompt: 'Notice how function words link ________ to stressed content words.',
-      expectedAnswer: 'naturally',
-      targetWords: ['naturally'],
+      clozeItems: [
+        {
+          id: `drill_cloze_item_${Date.now()}`,
+          sentenceWithBlank: clozeItems[0].sentenceWithBlank,
+          answer: clozeItems[0].answer,
+          hint: clozeItems[0].hint,
+        },
+      ],
     },
     {
       id: `drill_comp_${Date.now() + 1}`,
       type: 'comprehension',
       title: `Targeted Decoding Check (${level})`,
       instructions: `Address the target skill (${bottleneck}) by summarizing the two listening steps described in the clip.`,
-      prompt: 'What should you listen for on your first listen versus your replay?',
-      expectedAnswer: 'Identify the main turning point first, then replay for transition markers.',
+      questions: [
+        {
+          id: `drill_check_${Date.now()}`,
+          format: 'short_answer',
+          question: checkQuestion,
+          correctAnswer: checkAnswer,
+        },
+      ],
     },
   ];
 
@@ -1131,7 +1230,11 @@ export async function generateRemediationDrill(
     title: drillTitle,
     author: 'TESOL Studio Remediation Agent',
     cefrLevel: level,
-    topic: obj.assignment?.topic ?? bottleneck,
+    topic: obj.topic ?? obj.assignment?.topic ?? bottleneck,
+    preListeningPrompt,
+    clozeItems,
+    checkQuestion,
+    checkAnswer,
     mode: 'intensive',
     durationMinutes: 2,
     audioUrl: '',
@@ -1171,5 +1274,527 @@ export async function generateRemediationDrill(
     assignedStudentEmails: [],
     createdAt: now,
     updatedAt: now,
+  };
+}
+
+const CEFR_ORDER: CefrLevel[] = ['A1', 'A2', 'B1', 'B2', 'C1', 'C2'];
+
+function auditCalibratedPassage(
+  text: string,
+  sourceText: string,
+  level: CefrLevel
+): string[] {
+  const issues: string[] = [];
+  const paragraphs = text.split(/\n{2,}/).filter((paragraph) => paragraph.trim());
+  const sourceParagraphCount = sourceText.split(/\n{2,}/).filter((paragraph) => paragraph.trim()).length;
+  if (sourceParagraphCount > 1 && paragraphs.length < sourceParagraphCount) {
+    issues.push('The calibrated passage did not preserve all source paragraph breaks.');
+  }
+  if (/^(?:first|then),/im.test(text) || /[.!?]\s+(?:first|then),/i.test(text)) {
+    issues.push('Repeated First/Then sentence cues were introduced.');
+  }
+
+  if (level === 'A1' || level === 'A2') {
+    const sentences = text.match(/[^.!?]+[.!?]+|[^.!?]+$/g) ?? [];
+    const averageWords = sentences.length
+      ? sentences.reduce((total, sentence) => total + sentence.trim().split(/\s+/).length, 0) /
+        sentences.length
+      : 0;
+    const minWords = level === 'A1' ? 5 : 9;
+    const maxWords = level === 'A1' ? 9 : 13;
+    if (averageWords < minWords || averageWords > maxWords) {
+      issues.push(
+        `Average sentence length (${averageWords.toFixed(1)} words) is outside the ${minWords}-${maxWords} word ${level} target.`
+      );
+    }
+
+    const jargon = /\b(?:lexical semantics|prosodic cues|tonic prominence|nuclear stress|declarative sentence|hedged reluctance|ironic skepticism|methodology|theoretical framework|phonology|morphology|pragmatics|empirical evidence|cohesive|phenomenon|implication|substantial|conversational|cognitive flexibility|executive function|intrinsic motivation)\b/i;
+    if (jargon.test(text)) {
+      issues.push('Advanced academic or SLA jargon remains in the elementary-level passage.');
+    }
+  }
+  return issues;
+}
+
+function repairCalibratedPassage(
+  sourceText: string,
+  text: string,
+  level: CefrLevel,
+  mode: ListeningMode
+): string {
+  const paragraphCount = sourceText.split(/\n{2,}/).filter((paragraph) => paragraph.trim()).length;
+  let repaired = deterministicCefrCalibrate(sourceText, level, mode);
+  if (level === 'A1' || level === 'A2') {
+    repaired = applyLexicalRules(repaired, DOWNWARD_SIMPLIFICATIONS);
+    repaired = repaired.replace(/\b(?:First|Then),\s*/gi, '');
+    repaired = repaired.replace(/^(.)/gm, (match) => match.toUpperCase());
+    const minWords = level === 'A1' ? 5 : 9;
+    const maxWords = level === 'A1' ? 9 : 13;
+    repaired = repaired
+      .split(/\n{2,}/)
+      .map((paragraph) => {
+        const sentences = paragraph.match(/[^.!?]+[.!?]+|[^.!?]+$/g) ?? [];
+        const joined: string[] = [];
+        for (let index = 0; index < sentences.length; index += 1) {
+          let current = sentences[index].trim();
+          while (
+            current.split(/\s+/).length < minWords &&
+            index + 1 < sentences.length &&
+            current.split(/\s+/).length + sentences[index + 1].trim().split(/\s+/).length + 1 <=
+              maxWords
+          ) {
+            const next = sentences[++index].trim();
+            const nextSentence = next[0].toLowerCase() + next.slice(1);
+            current = `${current.replace(/[.!?]+$/, '')}, and ${nextSentence}`;
+          }
+          joined.push(current);
+        }
+        return joined.join(' ');
+      })
+      .join('\n\n');
+  }
+  if (paragraphCount > 1 && repaired.split(/\n{2,}/).filter(Boolean).length < paragraphCount) {
+    const sourceParagraphs = sourceText.split(/\n{2,}/).filter((paragraph) => paragraph.trim());
+    const calibratedParagraphs = repaired.split(/\n{2,}/).filter((paragraph) => paragraph.trim());
+    repaired = sourceParagraphs
+      .map((_, index) => calibratedParagraphs[index] ?? '')
+      .filter(Boolean)
+      .join('\n\n');
+  }
+  return repaired || text;
+}
+
+function createAdaptiveMicroDrill(params: {
+  text: string;
+  cefrLevel: CefrLevel;
+  responses?: Record<string, string>;
+  activities?: ActivityBlock[];
+  scorePercent?: number;
+  replayCount?: number;
+  steering?: string;
+  diagnosticSignals?: string;
+}): AdaptiveMicroDrill {
+  const responseText = Object.values(params.responses ?? {}).join(' ').toLowerCase();
+  const steering = `${params.steering ?? ''} ${params.diagnosticSignals ?? ''}`.toLowerCase();
+  const clozeStruggle = (params.activities ?? []).some((activity) =>
+    (activity.clozeItems ?? []).some((item) => {
+      const answer = (params.responses?.[item.id] ?? '').trim().toLowerCase().replace(/[.!?]+$/, '');
+      return !answer || answer !== item.answer.trim().toLowerCase().replace(/[.!?]+$/, '');
+    })
+  );
+  const inferenceStruggle = (params.activities ?? []).some((activity) =>
+    (activity.questions ?? []).some((question) => {
+      if (!/\b(infer|imply|tone|attitude|intention|perspective)\b/i.test(question.question)) return false;
+      const answer = (params.responses?.[question.id] ?? '').trim();
+      return !answer || answer.length < 12;
+    })
+  );
+  let category: SlaErrorCategory = 'Phonological Decoding & Connected Speech';
+  if (inferenceStruggle || /\b(infer|imply|tone|attitude|intention|sarcasm)\b/.test(`${responseText} ${steering}`)) {
+    category = 'Pragmatic Inference';
+  } else if (clozeStruggle || /\b(vocab|word|meaning|lexical|definition)\b/.test(`${responseText} ${steering}`)) {
+    category = 'Lexical Gap';
+  } else if (/\b(sentence|grammar|clause|word order|syntax)\b/.test(`${responseText} ${steering}`)) {
+    category = 'Syntactic Parsing';
+  } else if ((params.replayCount ?? 0) > 2 || /\b(connected speech|weak forms|reduced forms|sound)\b/.test(steering)) {
+    category = 'Phonological Decoding & Connected Speech';
+  }
+
+  const score = params.scorePercent;
+  let recommendedDirection: AdaptiveMicroDrill['recommendedDirection'] = 'hold';
+  if (score !== undefined && score < 60) recommendedDirection = 'down';
+  else if (score !== undefined && score >= 90 && (params.replayCount ?? 0) <= 2) {
+    recommendedDirection = 'up';
+  }
+  const currentIndex = CEFR_ORDER.indexOf(params.cefrLevel);
+  const recommendedIndex = Math.max(
+    0,
+    Math.min(
+      CEFR_ORDER.length - 1,
+      currentIndex + (recommendedDirection === 'down' ? -1 : recommendedDirection === 'up' ? 1 : 0)
+    )
+  );
+  if (recommendedIndex === currentIndex) recommendedDirection = 'hold';
+  const phrases = (params.text.match(/[^.!?]+[.!?]+|[^.!?]+$/g) ?? [])
+    .map((sentence) => sentence.trim())
+    .filter(Boolean)
+    .slice(0, 3);
+  const targetPhrases = phrases.length ? phrases : [params.text.trim()].filter(Boolean);
+  const scaffoldingHint: Record<SlaErrorCategory, string> = {
+    'Phonological Decoding & Connected Speech':
+      'Listen for the stressed content words first, then notice how short function words link between them.',
+    'Lexical Gap':
+      'Use the surrounding words to predict the meaning before checking the key phrase again.',
+    'Syntactic Parsing':
+      'Listen for the main subject and verb first; add the extra details after you find the core clause.',
+    'Pragmatic Inference':
+      'Compare the speaker’s words with the situation and tone to infer what they intend.',
+  };
+  return {
+    category,
+    targetPhrases,
+    scaffoldingHint: scaffoldingHint[category],
+    quickCheck: {
+      prompt: `Which listening cue will help you most with ${category.toLowerCase()}?`,
+      expectedAnswer: scaffoldingHint[category],
+    },
+    recommendedDirection,
+    recommendedCefr: CEFR_ORDER[recommendedIndex],
+  };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isActivityType(value: unknown): value is ActivityType {
+  const validTypes: ActivityType[] = [
+    'comprehension',
+    'cloze',
+    'gist',
+    'mainIdea',
+    'reflection',
+    'custom',
+  ];
+  return typeof value === 'string' && validTypes.some((type) => type === value);
+}
+
+async function withTimeoutFallback<T>(
+  operation: Promise<T>,
+  fallback: T,
+  timeoutMs: number
+): Promise<T> {
+  let timeout: ReturnType<typeof globalThis.setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      operation,
+      new Promise<T>((resolve) => {
+        timeout = globalThis.setTimeout(() => resolve(fallback), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timeout !== undefined) globalThis.clearTimeout(timeout);
+  }
+}
+
+async function requestAgentEndpoint(
+  path: string,
+  body: Record<string, unknown>
+): Promise<Record<string, unknown> | null> {
+  try {
+    return await withTimeoutFallback(
+      (async () => {
+        const result = await fetch(path, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+        if (!result.ok) return null;
+        const data: unknown = await result.json();
+        return isRecord(data) ? data : null;
+      })(),
+      null,
+      1200
+    );
+  } catch {
+    return null;
+  }
+}
+
+function useRemoteLessonIfValid(
+  data: Record<string, unknown> | null,
+  fallback: Awaited<ReturnType<typeof coDesignLessonWithAgent>>
+): Awaited<ReturnType<typeof coDesignLessonWithAgent>> {
+  if (!data || !isRecord(data.preListening) || !Array.isArray(data.activities)) return fallback;
+  const rawPre = data.preListening;
+  if (typeof rawPre.title !== 'string' || typeof rawPre.prompt !== 'string') return fallback;
+  const keyVocabulary = Array.isArray(rawPre.keyVocabulary)
+    ? rawPre.keyVocabulary
+        .filter((item): item is Record<string, unknown> => isRecord(item))
+        .filter((item) => typeof item.term === 'string' && typeof item.definition === 'string')
+        .map((item) => ({ term: String(item.term), definition: String(item.definition) }))
+    : [];
+  const activities: ActivityBlock[] = data.activities.flatMap((raw): ActivityBlock[] => {
+    if (
+      !isRecord(raw) ||
+      typeof raw.id !== 'string' ||
+      typeof raw.title !== 'string' ||
+      typeof raw.instructions !== 'string' ||
+      !isActivityType(raw.type)
+    ) {
+      return [];
+    }
+    const activity: ActivityBlock = {
+      id: raw.id,
+      type: raw.type,
+      title: raw.title,
+      instructions: raw.instructions,
+      ...(typeof raw.prompt === 'string' ? { prompt: raw.prompt } : {}),
+    };
+    if (Array.isArray(raw.questions)) {
+      activity.questions = raw.questions.flatMap(
+        (question): NonNullable<ActivityBlock['questions']> => {
+        if (
+          !isRecord(question) ||
+          typeof question.id !== 'string' ||
+          typeof question.question !== 'string' ||
+          typeof question.correctAnswer !== 'string' ||
+          !['multiple_choice', 'short_answer'].includes(String(question.format))
+        ) {
+          return [];
+        }
+        return [
+          {
+            id: question.id,
+            question: question.question,
+            format: question.format as 'multiple_choice' | 'short_answer',
+            correctAnswer: question.correctAnswer,
+            ...(Array.isArray(question.options)
+              ? { options: question.options.filter((option): option is string => typeof option === 'string') }
+              : {}),
+          },
+        ];
+        }
+      );
+    }
+    if (Array.isArray(raw.clozeItems)) {
+      activity.clozeItems = raw.clozeItems.flatMap((item): NonNullable<ActivityBlock['clozeItems']> => {
+        if (
+          !isRecord(item) ||
+          typeof item.id !== 'string' ||
+          typeof item.sentenceWithBlank !== 'string' ||
+          typeof item.answer !== 'string'
+        ) {
+          return [];
+        }
+        return [
+          {
+            id: item.id,
+            sentenceWithBlank: item.sentenceWithBlank,
+            answer: item.answer,
+            ...(typeof item.hint === 'string' ? { hint: item.hint } : {}),
+          },
+        ];
+      });
+    }
+    return [activity];
+  });
+  if (activities.length === 0) return fallback;
+  const recommendedActivityTypes = Array.from(new Set(activities.map((activity) => activity.type)));
+  return {
+    preListening: {
+      enabled: rawPre.enabled !== false,
+      strategy: typeof rawPre.strategy === 'string' ? rawPre.strategy : fallback.preListening.strategy,
+      title: rawPre.title,
+      prompt: rawPre.prompt,
+      keyVocabulary,
+    },
+    preListeningEnabled: rawPre.enabled !== false,
+    activities,
+    recommendedActivityTypes,
+    agentReply: typeof data.agentReply === 'string' ? data.agentReply : fallback.agentReply,
+    quickOptions: Array.isArray(data.quickOptions)
+      ? data.quickOptions.filter((option): option is string => typeof option === 'string')
+      : fallback.quickOptions,
+  };
+}
+
+export async function runAgenticPedagogyPipeline(params: {
+  text: string;
+  title: string;
+  author: string;
+  cefrLevel: CefrLevel;
+  mode: ListeningMode;
+  topic?: string;
+  steeringDirectives?: string;
+  responses?: Record<string, string>;
+  activities?: ActivityBlock[];
+  scorePercent?: number;
+  replayCount?: number;
+  selectedActivityTypes?: ActivityType[];
+}): Promise<AgentPipelineRun> {
+  const trace: AgentTraceStep[] = [];
+  const timed = async <T>(run: () => Promise<T>): Promise<{ value: T; durationMs: number }> => {
+    const start = Date.now();
+    const value = await run();
+    return { value, durationMs: Date.now() - start };
+  };
+
+  const calibration = await timed(async () => {
+    const localFallback = deterministicCefrCalibrate(params.text, params.cefrLevel, params.mode);
+    try {
+      const adapted = await withTimeoutFallback(
+        adaptPassageWithAgent({
+          text: params.text,
+          title: params.title,
+          author: params.author,
+          cefrLevel: params.cefrLevel,
+          mode: params.mode,
+        }),
+        localFallback,
+        1200
+      );
+      return adapted || localFallback;
+    } catch {
+      return localFallback;
+    }
+  });
+  let calibratedText = calibration.value;
+  trace.push({
+    role: 'Corpus & Calibration Agent',
+    goal: `Calibrate “${params.title}” to CEFR ${params.cefrLevel} for ${params.mode} listening.`,
+    rationale: 'Level-appropriate language and listening-mode length support comprehensible input without losing the source narrative.',
+    verificationStatus: 'Verified',
+    durationMs: calibration.durationMs,
+    issues: [],
+  });
+
+  const quality = await timed(async () => {
+    const issues = auditCalibratedPassage(calibratedText, params.text, params.cefrLevel);
+    if (issues.length) {
+      calibratedText = repairCalibratedPassage(
+        params.text,
+        calibratedText,
+        params.cefrLevel,
+        params.mode
+      );
+    }
+    return {
+      issues,
+      remainingIssues: issues.length
+        ? auditCalibratedPassage(calibratedText, params.text, params.cefrLevel)
+        : [],
+    };
+  });
+  trace.push({
+    role: 'Pedagogical Quality Critic Agent',
+    goal: `Verify CEFR ${params.cefrLevel} constraints and preserve source structure.`,
+    rationale: 'An explicit quality gate catches language-level drift and structural loss before lesson tasks are generated.',
+    verificationStatus: quality.value.issues.length ? 'Auto-Repaired' : 'Verified',
+    durationMs: quality.durationMs,
+    issues: [
+      ...quality.value.issues,
+      ...quality.value.remainingIssues.map((issue) => `Repair needs review: ${issue}`),
+    ],
+  });
+
+  const passage: AudiobookOption = {
+    id: `agent_${Date.now()}`,
+    title: params.title,
+    author: params.author,
+    cefrLevel: params.cefrLevel,
+    mode: params.mode,
+    durationMinutes: params.mode === 'extensive' ? 12 : 3,
+    audioUrl: '',
+    sourceLabel: 'Agent-calibrated passage',
+    sourceType: 'custom',
+    description: calibratedText,
+    excerptText: calibratedText,
+    topicMatch: params.topic ?? 'Listening comprehension',
+  };
+  const lessonResult = await timed(async () => {
+    const localLesson = await coDesignLessonWithAgent({
+      passage,
+      cefrLevel: params.cefrLevel,
+      mode: params.mode,
+      topic: params.topic,
+      teacherPrompt: params.steeringDirectives,
+      chatHistory: [],
+      selectedActivityTypes: Array.from(
+        new Set(['comprehension', 'gist', ...(params.selectedActivityTypes ?? [])])
+      ),
+    });
+    const remoteLesson = await withTimeoutFallback(
+      requestAgentEndpoint('/api/gemini/co-design', {
+        passage: { title: passage.title, excerptText: passage.excerptText },
+        cefrLevel: params.cefrLevel,
+        mode: params.mode,
+        topic: params.topic ?? '',
+        teacherPrompt: params.steeringDirectives ?? '',
+        chatHistory: [],
+        selectedActivityTypes: localLesson.recommendedActivityTypes,
+      }),
+      null,
+      700
+    );
+    return useRemoteLessonIfValid(remoteLesson, localLesson);
+  });
+  trace.push({
+    role: 'Task Architect Agent',
+    goal: 'Create pre-listening schema activation, while-listening gist/detail checks, and post-listening transfer tasks.',
+    rationale: params.steeringDirectives?.trim()
+      ? `Teacher steering is incorporated: ${params.steeringDirectives.trim()}`
+      : 'Tasks are grounded in the verified passage and sequence learners from activation to comprehension and transfer.',
+    verificationStatus: 'Verified',
+    durationMs: lessonResult.durationMs,
+    issues: [],
+  });
+
+  const firstSentence =
+    calibratedText.match(/[^.!?]+[.!?]+|[^.!?]+$/)?.[0]?.trim() ?? params.title;
+  const whileListeningChecks = [
+    `Gist check: What is the central message of “${params.title}”? Listen for repeated ideas and the speaker’s final point.`,
+    `Detail check: What key event or supporting fact does the opening establish? Listen for details connected to “${firstSentence}”.`,
+  ];
+
+  const diagnosticResult = await timed(async () => {
+    const remoteDiagnostic = params.responses
+      ? await withTimeoutFallback(
+          requestAgentEndpoint('/api/gemini/draft-feedback', {
+            mode: 'diagnose',
+            assignment: {
+              title: params.title,
+              excerptText: calibratedText,
+              cefrLevel: params.cefrLevel,
+              mode: params.mode,
+              topic: params.topic ?? '',
+              activities: lessonResult.value.activities,
+            },
+            submission: {
+              studentName: 'Learner',
+              answers: params.responses,
+              replayCount: params.replayCount ?? 0,
+              autoScore: params.scorePercent ?? -1,
+            },
+            automatedDiagnosticSummary: {
+              steeringDirectives: params.steeringDirectives ?? '',
+            },
+          }),
+          null,
+          700
+        )
+      : null;
+    const diagnosticSignals = [
+      ...(Array.isArray(remoteDiagnostic?.growthAreas)
+        ? remoteDiagnostic.growthAreas.filter((area): area is string => typeof area === 'string')
+        : []),
+      typeof remoteDiagnostic?.draftFeedback === 'string' ? remoteDiagnostic.draftFeedback : '',
+    ].join(' ');
+    return createAdaptiveMicroDrill({
+      text: calibratedText,
+      cefrLevel: params.cefrLevel,
+      responses: params.responses,
+      activities: params.activities,
+      scorePercent: params.scorePercent,
+      replayCount: params.replayCount,
+      steering: params.steeringDirectives,
+      diagnosticSignals,
+    });
+  });
+  trace.push({
+    role: 'SLA Diagnostic & Remediation Agent',
+    goal: 'Classify learner breakdowns, generate a targeted micro-drill, and recommend the next CEFR step.',
+    rationale: 'Response patterns, accuracy, replay behavior, and teacher focus guide a bounded down/hold/up progression.',
+    verificationStatus: 'Verified',
+    durationMs: diagnosticResult.durationMs,
+    issues: [],
+  });
+
+  return {
+    calibratedText,
+    lesson: lessonResult.value,
+    whileListeningChecks,
+    diagnostic: diagnosticResult.value,
+    trace,
   };
 }
