@@ -915,18 +915,31 @@ Return ONLY valid JSON with 3 distinct CEFR-${cefrLevel}-appropriate options (ea
     }
     const title = String(body.title ?? '').slice(0, 200);
     const author = String(body.author ?? '').slice(0, 200);
-    const cefrLevel = String(body.cefrLevel ?? 'B1');
+    const requestedCefrLevel = String(body.cefrLevel ?? 'B1').toUpperCase();
+    const cefrLevel =
+      (['A1', 'A2', 'B1', 'B2', 'C1', 'C2'] as const).find(
+        (level) => level === requestedCefrLevel
+      ) ?? 'B1';
     const mode = String(body.mode ?? 'intensive');
     const targetWords = mode === 'extensive' ? '200 to 250 words' : '100 to 135 words';
+    const levelConstraints: Record<typeof cefrLevel, string> = {
+      A1: 'Write 5–9 word Subject-Verb-Object sentences using ONLY top-500 everyday concrete words. Replace ALL academic, abstract, or technical vocabulary with plain everyday concepts: “spontaneous conversation” → “everyday talk”; “lexical semantics” → “word meanings”; “prosodic cues” → “how a voice goes up and down”; “tonic prominence” and “nuclear stress” → “stressing a key word”; “declarative sentence” → “statement”; “hedged reluctance” → “sounding unsure”; “ironic skepticism” → “joking”. Never start multiple sentences with “First,” or “Then,”.',
+      A2: 'Write 9–13 word sentences with familiar everyday vocabulary and basic connectors such as “and,” “but,” “because,” and “when.” Unpack technical terms into plain words.',
+      B1: 'Write clear standard English in 12–17 words per sentence. Explain specialized concepts naturally in context.',
+      B2: 'Use fluent upper-intermediate phrasing with varied clauses while keeping every idea clear.',
+      C1: 'Preserve or elevate the passage into an authentic academic or educated register, with precise lexical nuance and cohesive syntax.',
+      C2: 'Preserve or elevate the passage into an authentic academic or educated register, with precise lexical nuance and cohesive syntax.',
+    };
 
     const prompt = [
       `Rewrite the ENTIRE listening passage below for CEFR ${cefrLevel} (${mode} listening mode).`,
       title ? `Title: "${title}"${author ? ` by ${author}` : ''}.` : '',
       `CRITICAL RULES:`,
       `1. Preserve EVERY event, detail, and narrative arc from the passage—do NOT summarize a paragraph into one sentence.`,
-      `2. Target length: ${targetWords} across 2–3 clear paragraphs. Keep every paragraph and every narrative event.`,
-      `3. A1: use everyday words and clauses of about 8–13 words. A2: use everyday words and clauses of about 11–16 words. B1: use clear connected prose and explicit transitions. B2–C2: use cohesive, precise, natural spoken or literary language.`,
-      `4. Return ONLY valid JSON: { "adaptedText": "..." } with paragraph breaks preserved as \\n\\n and no commentary or headings.`,
+      `2. Target length: ${targetWords}. Preserve the source's paragraph breaks and all narrative events.`,
+      `3. CEFR ${cefrLevel} syntax and vocabulary requirements: ${levelConstraints[cefrLevel]}`,
+      `4. Adapt BOTH sentence structure and vocabulary to the requested level; do not merely shorten, summarize, or add transitions.`,
+      `5. Return ONLY valid JSON: { "adaptedText": "..." } with paragraph breaks preserved as \\n\\n and no commentary or headings.`,
       ``,
       `Passage:`,
       sourceText,
