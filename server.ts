@@ -1341,20 +1341,28 @@ Return ONLY valid JSON with 3 distinct CEFR-${cefrLevel}-appropriate options (ea
         (level) => level === requestedCefrLevel
       ) ?? 'B1';
     const mode = String(body.mode ?? 'intensive').toLowerCase() === 'extensive' ? 'extensive' : 'intensive';
+    const bypassCache = Boolean(body.bypassCache);
     const passageId = String(
       body.passageId ?? body.id ?? title ?? hashCachePart(sourceText)
     ).slice(0, 200);
-    const cacheKey = buildGeminiCacheKey('adapt-passage', passageId, cefrLevel, mode);
-    const cached = getCachedGeminiResponse(cacheKey);
-    if (cached) {
-      res.json({ ...cached, cached: true });
-      return;
+    const cacheKey = buildGeminiCacheKey('adapt-passage', passageId, cefrLevel, mode, sourceText);
+    if (!bypassCache) {
+      const cached = getCachedGeminiResponse(cacheKey);
+      if (cached) {
+        res.json({ ...cached, cached: true });
+        return;
+      }
     }
 
+    const sourceWordCount = sourceText.split(/\s+/).filter(Boolean).length;
+    const minProportional = Math.max(25, Math.round(sourceWordCount * 0.7));
+    const maxProportional = Math.max(minProportional + 15, Math.round(sourceWordCount * 1.15));
     const targetWords =
       mode === 'extensive'
         ? '420 to 650 words across 3 to 5 continuous paragraphs'
-        : '90 to 160 words';
+        : sourceWordCount >= 40 && sourceWordCount <= 220
+          ? `${minProportional} to ${maxProportional} words (roughly 70–100%+ of the ${sourceWordCount}-word source passage)`
+          : '90 to 160 words';
     const levelConstraints: Record<typeof cefrLevel, string> = {
       A1: 'Rewrite in clean 5–9 word Subject-Verb-Object sentences using ONLY the top 500 everyday concrete words. Never split a phrase or sentence at an arbitrary word boundary. Replace academic terms with these everyday phrases: “utterances” → “spoken words”; “seldom” → “almost never”; “decode” → “understand”; “solely” → “only”; “rely heavily on” → “use”; “declarative sentence” → “simple statement”; “signal” → “show”; “genuine enthusiasm” → “real excitement”; “ironic skepticism” → “joking doubt”; “nuclear stress” → “the main strong word”; “boundary tone” → “voice ending”; “spontaneous conversation” → “everyday talk”; “lexical semantics” → “word meanings”; “prosodic cues” → “how a voice goes up and down”; “tonic prominence” → “stressing a key word”; “hedged reluctance” → “sounding unsure”. Never start multiple sentences with “First,” or “Then,”.',
       A2: 'Write 9–13 word sentences with familiar everyday vocabulary and basic connectors such as “and,” “but,” “because,” and “when.” Unpack technical terms into plain words.',
@@ -1368,11 +1376,11 @@ Return ONLY valid JSON with 3 distinct CEFR-${cefrLevel}-appropriate options (ea
       `Rewrite the ENTIRE listening passage below for CEFR ${cefrLevel} (${mode} listening mode).`,
       title ? `Title: "${title}"${author ? ` by ${author}` : ''}.` : '',
       `CRITICAL RULES:`,
-      `1. Preserve EVERY event, detail, and narrative arc from the passage—do NOT summarize a paragraph into one sentence.`,
+      `1. Preserve EVERY event, detail, and narrative arc from the passage—do NOT summarize or collapse the passage into a short blurb.`,
       `2. Target length: ${targetWords}. Preserve paragraph breaks and all narrative events.`,
       mode === 'extensive'
         ? `2b. Because this is EXTENSIVE listening for global gist and fluency, if the source passage is shorter than 420 words, naturally expand it with cohesive, level-appropriate supporting detail and context into a rich 3–5 paragraph continuous text while remaining faithful to the original events and topic.`
-        : `2b. Because this is INTENSIVE listening for focused decoding, keep the passage concise and tight (90–160 words) with clear sentence boundaries.`,
+        : `2b. Because this is INTENSIVE listening for focused decoding, keep EVERY key idea at roughly 70–100% of the original passage's length (${sourceWordCount} words) with clear sentence boundaries.`,
       `3. CEFR ${cefrLevel} syntax and vocabulary requirements: ${levelConstraints[cefrLevel]}`,
       `4. Adapt BOTH sentence structure and vocabulary to the requested level; do not merely shorten, summarize, or add transitions.`,
       `5. Return ONLY valid JSON: { "adaptedText": "..." } with paragraph breaks preserved as \\n\\n and no commentary or headings.`,

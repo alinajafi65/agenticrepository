@@ -55,6 +55,7 @@ import {
 import {
   appendTerminalPunctuation,
   buildVideoEmbedPreviewUrl,
+  buildYouTubeWatchUrl,
   findUncleanSourceIssues,
   hasMissingTerminalPunctuationOnly,
   parseClipTimeInput,
@@ -645,6 +646,10 @@ export function TeacherCoDesign({
   const [customInlineError, setCustomInlineError] = useState<string | null>(null);
 
   const [selectedPassage, setSelectedPassage] = useState<AudiobookOption | null>(null);
+  const livePassageTextRef = useRef<string>('');
+  useEffect(() => {
+    livePassageTextRef.current = selectedPassage?.excerptText ?? '';
+  }, [selectedPassage?.id, selectedPassage?.excerptText]);
   const [adaptingScript, setAdaptingScript] = useState<boolean>(false);
   const [agentTrace, setAgentTrace] = useState<AgentTraceStep[]>([]);
   const [whileListeningChecks, setWhileListeningChecks] = useState<string[]>([]);
@@ -1343,17 +1348,19 @@ export function TeacherCoDesign({
 
   async function handleAdaptSelectedScript() {
     if (!selectedPassage) return;
+    setSourceQualityError(null);
     setAdaptingScript(true);
     try {
-      const baseText = selectedPassage.excerptText;
+      const liveText = livePassageTextRef.current || selectedPassage.excerptText;
       const result = await runAgenticPedagogyPipeline({
         passageId: selectedPassage.id,
-        text: baseText,
+        text: liveText,
         title: selectedPassage.title,
         author: selectedPassage.author,
         cefrLevel,
         mode,
         topic: topicQuery || selectedPassage.topicMatch,
+        bypassCache: true,
       });
       if (result.usedFallback) {
         setFallbackNotice({
@@ -1368,11 +1375,20 @@ export function TeacherCoDesign({
       setAgentTrace(result.trace);
       setWhileListeningChecks(result.whileListeningChecks);
       const adapted = result.calibratedText;
-      setSelectedPassage({ ...selectedPassage, excerptText: adapted, cefrLevel, mode });
+      livePassageTextRef.current = adapted;
+      setSelectedPassage((prev) =>
+        prev ? { ...prev, excerptText: adapted, cefrLevel, mode } : prev
+      );
       setCuratedOverrides((prev) => ({
         ...prev,
         [selectedPassage.id]: { excerptText: adapted, cefrLevel, mode },
       }));
+    } catch (error) {
+      setSourceQualityError(
+        error instanceof Error
+          ? error.message
+          : 'Calibration could not run on the current notes text.'
+      );
     } finally {
       setAdaptingScript(false);
     }
@@ -1385,9 +1401,10 @@ export function TeacherCoDesign({
     setPreCoDesigning(true);
     setPostCoDesigning(true);
     try {
+      const liveText = livePassageTextRef.current || selectedPassage.excerptText;
       const result = await runAgenticPedagogyPipeline({
         passageId: selectedPassage.id,
-        text: selectedPassage.excerptText,
+        text: liveText,
         title: selectedPassage.title,
         author: selectedPassage.author,
         cefrLevel,
@@ -1395,6 +1412,7 @@ export function TeacherCoDesign({
         topic: topicQuery || selectedPassage.topicMatch,
         steeringDirectives: agentSteering,
         selectedActivityTypes,
+        bypassCache: true,
       });
       if (result.usedFallback) {
         setFallbackNotice({
@@ -2348,9 +2366,30 @@ export function TeacherCoDesign({
                       />
                     </div>
                   </div>
-                  <p className="text-[11px] text-[#525B6B]">
-                    Leave blank to use full video.
-                  </p>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#525B6B]">
+                    <span>
+                      Leave blank to use full video.
+                      {parsedCustomVideo?.kind === 'youtube' && (
+                        <>
+                          {' '}
+                          YouTube audio stays original; agents calibrate the companion notes and tasks to your selected CEFR level.
+                        </>
+                      )}
+                    </span>
+                    {parsedCustomVideo?.kind === 'youtube' && (
+                      <a
+                        href={buildYouTubeWatchUrl(
+                          parsedCustomVideo.videoId,
+                          typeof parsedStartPreview === 'number' ? parsedStartPreview : undefined
+                        )}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="shrink-0 font-medium text-[#244372] hover:text-[#141923] underline underline-offset-2"
+                      >
+                        Open on YouTube ↗
+                      </a>
+                    )}
+                  </div>
                   {(!startValid || !endValid || rangeInvalid) && (
                     <p className="text-[11px] text-[#B42318]">
                       {!startValid
@@ -2386,6 +2425,7 @@ export function TeacherCoDesign({
                           src={previewSrc}
                           title="Custom video preview"
                           className="w-full h-full"
+                          referrerPolicy="strict-origin-when-cross-origin"
                           allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
                           allowFullScreen
                         />
@@ -2617,6 +2657,7 @@ export function TeacherCoDesign({
                           <iframe
                             title={`Preview: ${item.title}`}
                             src={previewEmbedSrc}
+                            referrerPolicy="strict-origin-when-cross-origin"
                             allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
                             allowFullScreen
                             className="w-full h-full border-0"
@@ -2774,7 +2815,7 @@ export function TeacherCoDesign({
                   type="button"
                   disabled={adaptingScript}
                   onClick={handleAdaptSelectedScript}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#EDF2F8] text-[11px] font-medium text-[#244372] hover:bg-[#DCE6F5] cursor-pointer"
+                  className="shrink-0 whitespace-nowrap inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#EDF2F8] text-[11px] font-medium text-[#244372] hover:bg-[#DCE6F5] cursor-pointer"
                 >
                   {adaptingScript ? (
                     <Loader2 aria-hidden="true" className="w-3 h-3 animate-spin" />
@@ -2785,46 +2826,71 @@ export function TeacherCoDesign({
                 </button>
               </div>
 
+              {(selectedPassage.sourceType === 'ted' || Boolean(selectedPassage.videoId)) &&
+                selectedPassage.excerptText.trim().split(/\s+/).filter(Boolean).length < 60 && (
+                  <p className="text-[11px] text-[#525B6B]">
+                    Paste the video&apos;s transcript or key notes for richer CEFR calibration and tasks.
+                  </p>
+                )}
+
               {selectedPassage.sourceType === 'ted' && selectedPassage.videoId && (
-                <div className="grid grid-cols-2 gap-2 p-2.5 rounded-lg bg-[#FEF2F2]/70 border border-[#FECACA] text-xs">
-                  <label className="flex flex-col gap-1">
-                    <span className="text-[11px] text-[#7F1D1D] font-medium">
-                      Clip Start (sec)
+                <div className="space-y-2 p-2.5 rounded-lg bg-[#FEF2F2]/70 border border-[#FECACA] text-xs">
+                  <div className="grid grid-cols-2 gap-2">
+                    <label className="flex flex-col gap-1">
+                      <span className="text-[11px] text-[#7F1D1D] font-medium">
+                        Clip Start (sec)
+                      </span>
+                      <input
+                        type="number"
+                        min={0}
+                        placeholder="0 (optional)"
+                        value={selectedPassage.startSeconds ?? ''}
+                        onChange={(e) => {
+                          const raw = e.target.value.trim();
+                          setSelectedPassage({
+                            ...selectedPassage,
+                            startSeconds: raw === '' ? undefined : Math.max(0, Number(raw)),
+                          });
+                        }}
+                        className="h-7 px-2 rounded bg-white border border-[#FCA5A5] font-mono text-xs"
+                      />
+                    </label>
+                    <label className="flex flex-col gap-1">
+                      <span className="text-[11px] text-[#7F1D1D] font-medium">
+                        Clip End (sec)
+                      </span>
+                      <input
+                        type="number"
+                        min={1}
+                        placeholder="Full video"
+                        value={selectedPassage.endSeconds ?? ''}
+                        onChange={(e) => {
+                          const raw = e.target.value.trim();
+                          setSelectedPassage({
+                            ...selectedPassage,
+                            endSeconds: raw === '' ? undefined : Math.max(1, Number(raw)),
+                          });
+                        }}
+                        className="h-7 px-2 rounded bg-white border border-[#FCA5A5] font-mono text-xs"
+                      />
+                    </label>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#7F1D1D]/90">
+                    <span>
+                      YouTube audio stays original; agents calibrate the companion notes and tasks to your selected CEFR level.
                     </span>
-                    <input
-                      type="number"
-                      min={0}
-                      placeholder="0 (optional)"
-                      value={selectedPassage.startSeconds ?? ''}
-                      onChange={(e) => {
-                        const raw = e.target.value.trim();
-                        setSelectedPassage({
-                          ...selectedPassage,
-                          startSeconds: raw === '' ? undefined : Math.max(0, Number(raw)),
-                        });
-                      }}
-                      className="h-7 px-2 rounded bg-white border border-[#FCA5A5] font-mono text-xs"
-                    />
-                  </label>
-                  <label className="flex flex-col gap-1">
-                    <span className="text-[11px] text-[#7F1D1D] font-medium">
-                      Clip End (sec)
-                    </span>
-                    <input
-                      type="number"
-                      min={1}
-                      placeholder="Full video"
-                      value={selectedPassage.endSeconds ?? ''}
-                      onChange={(e) => {
-                        const raw = e.target.value.trim();
-                        setSelectedPassage({
-                          ...selectedPassage,
-                          endSeconds: raw === '' ? undefined : Math.max(1, Number(raw)),
-                        });
-                      }}
-                      className="h-7 px-2 rounded bg-white border border-[#FCA5A5] font-mono text-xs"
-                    />
-                  </label>
+                    <a
+                      href={buildYouTubeWatchUrl(
+                        selectedPassage.videoId,
+                        selectedPassage.startSeconds
+                      )}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="shrink-0 font-medium text-[#244372] hover:text-[#141923] underline underline-offset-2"
+                    >
+                      Open on YouTube ↗
+                    </a>
+                  </div>
                 </div>
               )}
 
@@ -2848,7 +2914,11 @@ export function TeacherCoDesign({
                 rows={mode === 'extensive' ? 11 : 8}
                 value={selectedPassage.excerptText}
                 onChange={(e) => {
-                  setSelectedPassage({ ...selectedPassage, excerptText: e.target.value });
+                  const nextText = e.target.value;
+                  livePassageTextRef.current = nextText;
+                  setSelectedPassage((prev) =>
+                    prev ? { ...prev, excerptText: nextText } : prev
+                  );
                   setSourceQualityError(null);
                 }}
                 className="w-full p-3 rounded-lg border border-[#CBD1DC] text-xs leading-relaxed text-[#141923]"

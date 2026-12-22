@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   appendTerminalPunctuation,
   buildVideoEmbedPreviewUrl,
+  buildYouTubeWatchUrl,
   findUncleanSourceIssues,
   hasMissingTerminalPunctuationOnly,
   parseClipTimeInput,
@@ -10,6 +11,7 @@ import {
   truncateAtSentenceBoundary,
 } from './sourceText';
 import {
+  auditCalibratedPassage,
   deterministicCefrCalibrate,
   fetchGutenbergExcerptWithTrace,
 } from './agenticEngine';
@@ -239,6 +241,15 @@ test('buildVideoEmbedPreviewUrl reflects optional start and end for YouTube and 
     90
   );
   assert.equal(ted, 'https://embed.ted.com/talks/matt_cutts_try_something_new');
+
+  assert.equal(
+    buildYouTubeWatchUrl('dQw4w9WgXcQ'),
+    'https://www.youtube.com/watch?v=dQw4w9WgXcQ'
+  );
+  assert.equal(
+    buildYouTubeWatchUrl('dQw4w9WgXcQ', 90),
+    'https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=90s'
+  );
 });
 
 test('hasMissingTerminalPunctuationOnly and appendTerminalPunctuation repair simple missing periods', () => {
@@ -263,4 +274,21 @@ test('hasMissingTerminalPunctuationOnly and appendTerminalPunctuation repair sim
     'Already complete.'
   );
 });
+
+test('auditCalibratedPassage flags passages that collapse below ~65% of source word count', () => {
+  const source =
+    'Every morning at sunrise, coastal researchers walk along the rocky harbor to measure water temperature and salinity. ' +
+    'They record wind speed in leather notebooks before loading glass sample bottles onto their small wooden boat. ' +
+    'When dense fog drifts across the bay, they listen closely for the low tone of the island foghorn to navigate safely back toward the pier. ' +
+    'After returning ashore, the team compares fresh readings against ten years of archive logs to track seasonal shifts. ' +
+    'Those careful daily observations help local fishers plan safer trips and protect fragile marine habitats near the shoreline.';
+  const collapsed = 'Researchers check water temperature near the harbor every morning and use a foghorn when it is foggy.';
+  const collapsedIssues = auditCalibratedPassage(collapsed, source, 'B1');
+  assert.ok(collapsedIssues.some((issue) => /collapsed too much of the source detail/i.test(issue)));
+
+  const calibrated = deterministicCefrCalibrate(source, 'B1', 'intensive');
+  const proportionalIssues = auditCalibratedPassage(calibrated, source, 'B1');
+  assert.ok(!proportionalIssues.some((issue) => /collapsed too much/i.test(issue)));
+});
+
 

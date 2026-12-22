@@ -323,3 +323,10 @@ export function buildVideoEmbedPreviewUrl(
   return `https://www.youtube-nocookie.com/embed/${parsed.videoId}?${params.toString()}`;
 }
 
+export function buildYouTubeWatchUrl(videoId: string, startSeconds?: number): string {
+  const params = new URLSearchParams({ v: videoId });
+  if (typeof startSeconds === 'number' && Number.isFinite(startSeconds) && startSeconds > 0) {
+    params.set('t', `${Math.floor(startSeconds)}s`);
+  }
+  return `https://www.youtube.com/watch?${params.toString()}`;
+}

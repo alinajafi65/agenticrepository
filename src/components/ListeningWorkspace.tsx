@@ -76,6 +76,7 @@ declare global {
       Player: new (
         element: HTMLElement | string,
         options: {
+          host?: string;
           videoId: string;
           playerVars?: Record<string, string | number>;
           events?: {
@@ -390,6 +391,7 @@ export function ListeningWorkspace({
         // ignore cleanup error
       }
       ytPlayerRef.current = new window.YT.Player(ytContainerRef.current, {
+        host: 'https://www.youtube-nocookie.com',
         videoId: videoMedia.videoId,
         playerVars: {
           rel: 0,
@@ -403,6 +405,10 @@ export function ListeningWorkspace({
             if (cancelled) return;
             setYtReady(true);
             try {
+              const mountedIframe = ytContainerRef.current?.querySelector('iframe');
+              if (mountedIframe) {
+                mountedIframe.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
+              }
               ev.target.setPlaybackRate(playbackSpeed);
             } catch {
               // ignore unsupported rate
@@ -1489,6 +1495,7 @@ export function ListeningWorkspace({
                     src={videoMedia.embedUrl}
                     title={assignment.title}
                     className="w-full h-full border-0"
+                    referrerPolicy="strict-origin-when-cross-origin"
                     allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
                     allowFullScreen
                   />

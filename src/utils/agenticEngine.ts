@@ -506,8 +506,9 @@ async function adaptPassageWithStatus(params: {
   author: string;
   cefrLevel: CefrLevel;
   mode: ListeningMode;
+  bypassCache?: boolean;
 }): Promise<{ text: string; usedFallback: boolean; fallbackReason?: string }> {
-  const { passageId, text, title, author, cefrLevel, mode } = params;
+  const { passageId, text, title, author, cefrLevel, mode, bypassCache } = params;
 
   try {
     const res = await fetch('/api/gemini/adapt-passage', {
@@ -520,6 +521,7 @@ async function adaptPassageWithStatus(params: {
         author,
         cefrLevel,
         mode,
+        bypassCache: Boolean(bypassCache),
       }),
     });
 
@@ -2087,12 +2089,19 @@ export async function generateRemediationDrill(
 
 const CEFR_ORDER: CefrLevel[] = ['A1', 'A2', 'B1', 'B2', 'C1', 'C2'];
 
-function auditCalibratedPassage(
+export function auditCalibratedPassage(
   text: string,
   sourceText: string,
   level: CefrLevel
 ): string[] {
   const issues: string[] = [];
+  const sourceWords = sourceText.trim().split(/\s+/).filter(Boolean).length;
+  const candidateWords = text.trim().split(/\s+/).filter(Boolean).length;
+  if (sourceWords >= 40 && candidateWords < Math.round(sourceWords * 0.65)) {
+    issues.push(
+      `The calibrated passage collapsed too much of the source detail (${candidateWords}/${sourceWords} words; minimum target is ~65–70%).`
+    );
+  }
   const paragraphs = text.split(/\n{2,}/).filter((paragraph) => paragraph.trim());
   const sourceParagraphCount = sourceText.split(/\n{2,}/).filter((paragraph) => paragraph.trim()).length;
   if (sourceParagraphCount > 1 && paragraphs.length < sourceParagraphCount) {
@@ -2617,6 +2626,7 @@ export async function runAgenticPedagogyPipeline(params: {
   scorePercent?: number;
   replayCount?: number;
   selectedActivityTypes?: ActivityType[];
+  bypassCache?: boolean;
 }): Promise<AgentPipelineRun> {
   const trace: AgentTraceStep[] = [];
   const fallbackReasons: string[] = [];
@@ -2647,6 +2657,7 @@ export async function runAgenticPedagogyPipeline(params: {
           author: params.author,
           cefrLevel: params.cefrLevel,
           mode: params.mode,
+          bypassCache: Boolean(params.bypassCache),
         }),
         {
           text: localFallback,
@@ -2722,8 +2733,14 @@ export async function runAgenticPedagogyPipeline(params: {
       'Calibration was quarantined; using the verified, sanitized source excerpt instead.'
     );
   }
+  const criticChangedDraft =
+    quality.value.draftText.trim() !== calibratedText.trim();
+  const beforeForTrace =
+    !criticChangedDraft && sourceText.trim() !== calibratedText.trim()
+      ? sourceText
+      : quality.value.draftText;
   const repairTrace = describeCriticRepair(
-    quality.value.draftText,
+    beforeForTrace,
     calibratedText,
     params.cefrLevel
   );
