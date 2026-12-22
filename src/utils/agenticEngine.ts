@@ -1296,6 +1296,47 @@ export async function lookupContextualWordDefinition(
 
   if (cleanWord) {
     try {
+      const glossRes = await fetch('/api/gemini/gloss', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          word: cleanWord,
+          sentence: contextSentence,
+          cefrLevel: level,
+        }),
+      });
+      if (glossRes.ok) {
+        const glossData = (await glossRes.json()) as {
+          word?: string;
+          pos?: string;
+          partOfSpeech?: string;
+          definition?: string;
+          example?: string;
+        };
+        if (glossData && typeof glossData.definition === 'string' && glossData.definition.trim()) {
+          const defText = glossData.definition.trim();
+          const exText =
+            typeof glossData.example === 'string' && glossData.example.trim()
+              ? glossData.example.trim()
+              : example;
+          return {
+            word: glossData.word?.trim() || cleanWord || rawWord,
+            phonetic,
+            partOfSpeech:
+              glossData.pos?.trim() || glossData.partOfSpeech?.trim() || partOfSpeech,
+            definition: defText,
+            meaning: defText,
+            contextualMeaning: defText,
+            example: exText,
+            cefrLevel: level,
+          };
+        }
+      }
+    } catch {
+      // Fall back to dictionary lookup below
+    }
+
+    try {
       const res = await fetch(
         `https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(
           cleanWord.toLowerCase()

@@ -1533,8 +1533,7 @@ Return ONLY valid JSON:
 }`;
     const result = await callGeminiJson(
       evalPrompt,
-      "You evaluate short L2 listening strategy answers by meaning, not exact string matching.",
-      256
+      "You evaluate short L2 listening strategy answers by meaning, not exact string matching."
     );
     if (!result.ok) {
       if (isRateLimitError(result.status, result.error)) {

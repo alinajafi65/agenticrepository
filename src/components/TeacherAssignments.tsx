@@ -739,7 +739,10 @@ export function TeacherAssignments({
                 }
                 className="w-full h-10 px-3 rounded-lg border border-[#CBD1DC] bg-white text-sm"
               >
-                <option value="all">Whole Class ({rosterStudents.length} students)</option>
+                <option value="all">
+                  Whole Class ({rosterStudents.length}{' '}
+                  {rosterStudents.length === 1 ? 'student' : 'students'})
+                </option>
                 <option value="individual">Specific Students</option>
               </select>
             </div>
@@ -1070,15 +1073,38 @@ export function TeacherAssignments({
 
       {/* Assignments Grid */}
       {filteredAssignments.length === 0 ? (
-        <div className="bg-white border border-[#E3E6EC] rounded-xl p-10 text-center space-y-3">
-          <p className="font-display text-xl font-semibold text-[#141923]">
-            No published lessons yet
-          </p>
-          <p className="text-sm text-[#525B6B]">
-            Click <strong>Co-Design New Lesson</strong> above to build and publish your first
-            listening task.
-          </p>
-        </div>
+        assignments.length > 0 &&
+        (levelFilter !== 'all' || modeFilter !== 'all' || searchQuery.trim().length > 0) ? (
+          <div className="bg-white border border-[#E3E6EC] rounded-xl p-10 text-center space-y-3">
+            <p className="font-display text-xl font-semibold text-[#141923]">
+              No lessons match your active filters
+            </p>
+            <p className="text-sm text-[#525B6B]">
+              Try adjusting your CEFR level, listening mode, or search keyword.
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                setLevelFilter('all');
+                setModeFilter('all');
+                setSearchQuery('');
+              }}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-[#244372] bg-[#EDF2F8] border border-[#C8D6EC] rounded-lg hover:bg-[#DCE6F5] cursor-pointer"
+            >
+              Clear filters
+            </button>
+          </div>
+        ) : (
+          <div className="bg-white border border-[#E3E6EC] rounded-xl p-10 text-center space-y-3">
+            <p className="font-display text-xl font-semibold text-[#141923]">
+              No published lessons yet
+            </p>
+            <p className="text-sm text-[#525B6B]">
+              Click <strong>Co-Design New Lesson</strong> above to build and publish your first
+              listening task.
+            </p>
+          </div>
+        )
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
           {filteredAssignments.map((asg) => {
@@ -1136,19 +1162,27 @@ export function TeacherAssignments({
                         : `Pre: ${asg.preListening.strategy}`}
                     </span>
                     <span className="px-2.5 py-1 rounded-md bg-[#F6F7F9] border border-[#E3E6EC] text-[#141923]">
-                      {asg.activities.length} post-listening task(s)
+                      {asg.activities.length} post-listening{' '}
+                      {asg.activities.length === 1 ? 'task' : 'tasks'}
                     </span>
                     <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#EDF2F8] text-[#244372] font-medium">
                       <Users aria-hidden="true" className="w-3 h-3" />
-                      {asg.assignedScope === 'all'
-                        ? `Whole Class (${rosterStudents.length})`
-                        : `${getAssignmentCohortCount(asg, students)} student(s)`}
+                      {(() => {
+                        const count =
+                          asg.assignedScope === 'all'
+                            ? rosterStudents.length
+                            : getAssignmentCohortCount(asg, students);
+                        return asg.assignedScope === 'all'
+                          ? `Whole Class (${count})`
+                          : `${count} ${count === 1 ? 'student' : 'students'}`;
+                      })()}
                     </span>
                   </div>
 
                   <div className="pt-3 border-t border-[#E3E6EC] flex items-center justify-between text-xs text-[#525B6B] mt-auto">
                     <span>
-                      <strong className="text-[#141923]">{asgSubs.length}</strong> submission(s)
+                      <strong className="text-[#141923]">{asgSubs.length}</strong>{' '}
+                      {asgSubs.length === 1 ? 'submission' : 'submissions'}
                       {pendingCount > 0 ? ` · ${pendingCount} awaiting review` : ''}
                       {releasedCount > 0 ? ` · ${releasedCount} reviewed` : ''}
                     </span>

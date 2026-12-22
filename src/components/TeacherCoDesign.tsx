@@ -585,6 +585,8 @@ export function TeacherCoDesign({
   const [curatingCardId, setCuratingCardId] = useState<string | null>(null);
 
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
+  const previewUtterRef = useRef<SpeechSynthesisUtterance | null>(null);
+  const previewTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const previewReqIdRef = useRef<number>(0);
   const [previewingId, setPreviewingId] = useState<string | null>(null);
   const [previewLoadingId, setPreviewLoadingId] = useState<string | null>(null);
@@ -629,6 +631,8 @@ export function TeacherCoDesign({
   const [postChatTurns, setPostChatTurns] = useState<AgentChatTurn[]>([]);
   const [postChatInput, setPostChatInput] = useState<string>('');
   const [postCoDesigning, setPostCoDesigning] = useState<boolean>(false);
+  const preChatScrollRef = useRef<HTMLDivElement | null>(null);
+  const postChatScrollRef = useRef<HTMLDivElement | null>(null);
 
   const [assignedScope, setAssignedScope] = useState<'all' | 'individual'>('all');
   const [selectedStudentIds, setSelectedStudentIds] = useState<string[]>([]);
@@ -652,13 +656,33 @@ export function TeacherCoDesign({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode]);
 
+  // Auto-scroll Pre-Listening & Post-Listening chat panes to latest message
+  useEffect(() => {
+    const el = preChatScrollRef.current;
+    if (el) {
+      el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+    }
+  }, [preChatTurns, preCoDesigning]);
+
+  useEffect(() => {
+    const el = postChatScrollRef.current;
+    if (el) {
+      el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+    }
+  }, [postChatTurns, postCoDesigning]);
+
   function stopPreviewAudio() {
     previewReqIdRef.current += 1;
+    if (previewTimerRef.current) {
+      clearTimeout(previewTimerRef.current);
+      previewTimerRef.current = null;
+    }
     if (previewAudioRef.current) {
       previewAudioRef.current.pause();
       previewAudioRef.current.src = '';
       previewAudioRef.current = null;
     }
+    previewUtterRef.current = null;
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel();
     }
@@ -775,6 +799,12 @@ export function TeacherCoDesign({
         }
         const audio = new Audio(url);
         previewAudioRef.current = audio;
+        audio.onloadstart = () => {
+          if (previewReqIdRef.current === reqId) setPreviewLoadingId(item.id);
+        };
+        audio.onwaiting = () => {
+          if (previewReqIdRef.current === reqId) setPreviewLoadingId(item.id);
+        };
         audio.onplaying = () => {
           if (previewReqIdRef.current !== reqId) {
             audio.pause();
@@ -785,11 +815,17 @@ export function TeacherCoDesign({
         };
         audio.onended = () => {
           if (previewReqIdRef.current === reqId) {
+            previewAudioRef.current = null;
             setPreviewLoadingId(null);
             setPreviewingId(null);
           }
         };
-        audio.onerror = () => resolve(false);
+        audio.onerror = () => {
+          if (previewReqIdRef.current === reqId) {
+            previewAudioRef.current = null;
+          }
+          resolve(false);
+        };
         audio
           .play()
           .then(() => {
@@ -822,30 +858,57 @@ export function TeacherCoDesign({
     }
 
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      const utter = new SpeechSynthesisUtterance(activeText);
-      utter.lang = 'en-US';
-      utter.rate = cefrLevel === 'A1' || cefrLevel === 'A2' ? 0.88 : 0.96;
-      utter.onstart = () => {
-        if (previewReqIdRef.current === reqId) {
-          setPreviewLoadingId(null);
-          setPreviewingId(item.id);
+      const synth = window.speechSynthesis;
+      // Short yield after cancel() prevents Chrome from firing immediate "canceled" errors
+      previewTimerRef.current = setTimeout(() => {
+        if (previewReqIdRef.current !== reqId) return;
+        const utter = new SpeechSynthesisUtterance(activeText);
+        previewUtterRef.current = utter;
+        utter.lang = 'en-US';
+        utter.rate = cefrLevel === 'A1' || cefrLevel === 'A2' ? 0.88 : 0.96;
+        utter.onstart = () => {
+          if (previewReqIdRef.current === reqId) {
+            setPreviewLoadingId(null);
+            setPreviewingId(item.id);
+          }
+        };
+        utter.onend = () => {
+          if (previewReqIdRef.current === reqId) {
+            previewUtterRef.current = null;
+            setPreviewLoadingId(null);
+            setPreviewingId(null);
+          }
+        };
+        utter.onerror = () => {
+          if (previewReqIdRef.current === reqId) {
+            previewUtterRef.current = null;
+            setPreviewLoadingId(null);
+            setPreviewingId(null);
+          }
+        };
+        try {
+          synth.resume();
+          synth.speak(utter);
+          // Safety transition if browser starts speaking without emitting onstart promptly
+          previewTimerRef.current = setTimeout(() => {
+            if (previewReqIdRef.current === reqId) {
+              if (synth.speaking || synth.pending) {
+                setPreviewLoadingId(null);
+                setPreviewingId(item.id);
+              } else {
+                setPreviewLoadingId(null);
+                setPreviewingId(null);
+              }
+            }
+          }, 1200);
+        } catch {
+          if (previewReqIdRef.current === reqId) {
+            previewUtterRef.current = null;
+            setPreviewLoadingId(null);
+            setPreviewingId(null);
+          }
         }
-      };
-      utter.onend = () => {
-        if (previewReqIdRef.current === reqId) {
-          setPreviewLoadingId(null);
-          setPreviewingId(null);
-        }
-      };
-      utter.onerror = () => {
-        if (previewReqIdRef.current === reqId) {
-          setPreviewLoadingId(null);
-          setPreviewingId(null);
-        }
-      };
-      setPreviewLoadingId(null);
-      setPreviewingId(item.id);
-      window.speechSynthesis.speak(utter);
+      }, 80);
     } else if (previewReqIdRef.current === reqId) {
       setPreviewLoadingId(null);
       setPreviewingId(null);
@@ -1514,6 +1577,10 @@ export function TeacherCoDesign({
 
   async function handlePublish() {
     if (!selectedPassage) return;
+    if (assignedScope === 'individual' && selectedStudentIds.length === 0) {
+      setSourceQualityError('Select at least one student to publish to a differentiated group.');
+      return;
+    }
     const sourceIssues = findUncleanSourceIssues(selectedPassage.excerptText);
     if (sourceIssues.length > 0) {
       setSourceQualityError(
@@ -1864,8 +1931,8 @@ export function TeacherCoDesign({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
               <div className="inline-flex flex-wrap p-1 rounded-xl bg-white border border-[#E3E6EC] gap-1">
                 <button
                   type="button"
@@ -1927,18 +1994,17 @@ export function TeacherCoDesign({
                 </button>
               </div>
 
-              {renderPageDropdown('Choose catalog page')}
-
-              <button
-                type="button"
-                onClick={() => setShowCustomForm((prev) => !prev)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#141923] bg-white border border-[#CBD1DC] rounded-lg hover:bg-[#F6F7F9] cursor-pointer"
-              >
-                <FilePlus2 aria-hidden="true" className="w-3.5 h-3.5 text-[#244372]" />
-                Custom Script or TED / YouTube Link
-              </button>
+              {sourceTab === 'archive' && renderPageDropdown('Choose catalog page')}
             </div>
 
+            <button
+              type="button"
+              onClick={() => setShowCustomForm((prev) => !prev)}
+              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#141923] bg-white border border-[#CBD1DC] rounded-lg hover:bg-[#F6F7F9] whitespace-nowrap shrink-0 self-start lg:self-auto cursor-pointer"
+            >
+              <FilePlus2 aria-hidden="true" className="w-3.5 h-3.5 text-[#244372]" />
+              Custom Script or TED / YouTube Link
+            </button>
           </div>
 
           {archiveError && (
@@ -2215,6 +2281,7 @@ export function TeacherCoDesign({
                           src={coverSrc}
                           title={item.title}
                           author={item.author}
+                          layout="landscape"
                         />
                       )}
                     </div>
@@ -2319,7 +2386,7 @@ export function TeacherCoDesign({
 
           <div className="pt-4 border-t border-[#E3E6EC] flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2.5">
-              {renderPageDropdown('Choose page from dropdown')}
+              {sourceTab === 'archive' && renderPageDropdown('Choose page from dropdown')}
 
               <button
                 type="button"
@@ -2337,7 +2404,9 @@ export function TeacherCoDesign({
             <span className="text-xs font-mono text-[#525B6B]">
               {loadingArchive
                 ? `Loading page ${archivePage} sources (CEFR ${cefrLevel} · ${mode})…`
-                : `Page ${archivePage} · CEFR ${cefrLevel} · ${mode} · Showing ${displayedPassages.length} sources`}
+                : sourceTab === 'archive'
+                  ? `Page ${archivePage} · CEFR ${cefrLevel} · ${mode} · Showing ${displayedPassages.length} ${displayedPassages.length === 1 ? 'source' : 'sources'}`
+                  : `CEFR ${cefrLevel} · ${mode} · Showing ${displayedPassages.length} ${displayedPassages.length === 1 ? 'source' : 'sources'}`}
             </span>
           </div>
           {fallbackBanner}
@@ -2598,7 +2667,7 @@ export function TeacherCoDesign({
                   </span>
                 </div>
 
-                <div className="p-3 space-y-2 max-h-44 overflow-y-auto">
+                <div ref={preChatScrollRef} className="p-3 space-y-2 max-h-44 overflow-y-auto">
                   {preChatTurns.map((turn) => (
                     <div
                       key={turn.id}
@@ -2714,7 +2783,7 @@ export function TeacherCoDesign({
                   </span>
                 </div>
 
-                <div className="p-3 space-y-2 max-h-48 overflow-y-auto">
+                <div ref={postChatScrollRef} className="p-3 space-y-2 max-h-48 overflow-y-auto">
                   {postChatTurns.map((turn) => (
                     <div
                       key={turn.id}
@@ -2833,7 +2902,7 @@ export function TeacherCoDesign({
             </h2>
             <p className="text-xs text-[#525B6B] mt-1">
               {selectedPassage.title} · CEFR {cefrLevel} · {mode} listening · {activities.length}{' '}
-              post-listening task(s)
+              post-listening {activities.length === 1 ? 'task' : 'tasks'}
             </p>
           </div>
           {sourceQualityError && (
@@ -2858,7 +2927,8 @@ export function TeacherCoDesign({
               >
                 <p className="text-sm font-semibold text-[#141923] inline-flex items-center gap-2">
                   <Users aria-hidden="true" className="w-4 h-4 text-[#244372]" />
-                  Entire Cohort ({rosterStudents.length} students)
+                  Entire Cohort ({rosterStudents.length}{' '}
+                  {rosterStudents.length === 1 ? 'student' : 'students'})
                 </p>
                 <p className="text-xs text-[#525B6B] mt-1">
                   Appears immediately on every enrolled student’s dashboard.
@@ -2926,24 +2996,34 @@ export function TeacherCoDesign({
               Back to Blueprint
             </button>
 
-            <button
-              type="button"
-              disabled={publishing}
-              onClick={handlePublish}
-              className="inline-flex items-center gap-2 px-6 py-2.5 text-sm font-medium text-white bg-[#0F766E] rounded-lg hover:bg-[#0B5A54] disabled:opacity-60 cursor-pointer"
-            >
-              {publishing ? (
-                <>
-                  <Loader2 aria-hidden="true" className="w-4 h-4 animate-spin" />
-                  Publishing…
-                </>
-              ) : (
-                <>
-                  <CheckCircle2 aria-hidden="true" className="w-4 h-4" />
-                  Publish Lesson to Students
-                </>
+            <div className="flex flex-col items-end gap-1.5">
+              <button
+                type="button"
+                disabled={
+                  publishing ||
+                  (assignedScope === 'individual' && selectedStudentIds.length === 0)
+                }
+                onClick={handlePublish}
+                className="inline-flex items-center gap-2 px-6 py-2.5 text-sm font-medium text-white bg-[#0F766E] rounded-lg hover:bg-[#0B5A54] disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer"
+              >
+                {publishing ? (
+                  <>
+                    <Loader2 aria-hidden="true" className="w-4 h-4 animate-spin" />
+                    Publishing…
+                  </>
+                ) : (
+                  <>
+                    <CheckCircle2 aria-hidden="true" className="w-4 h-4" />
+                    Publish Lesson to Students
+                  </>
+                )}
+              </button>
+              {assignedScope === 'individual' && selectedStudentIds.length === 0 && (
+                <p className="text-[11px] text-[#A1520B]">
+                  Select at least one student to publish to a differentiated group.
+                </p>
               )}
-            </button>
+            </div>
           </div>
         </div>
       )}

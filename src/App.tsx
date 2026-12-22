@@ -689,10 +689,10 @@ function AppContent() {
   if (!currentUser) {
     return (
       <div
-        className="min-h-screen flex flex-col"
+        className="min-h-screen flex flex-col bg-[#0B1729]"
         style={{
           backgroundImage: "url('/login-bg.jpg')",
-          backgroundSize: 'cover',
+          backgroundSize: 'contain',
           backgroundPosition: 'center',
           backgroundRepeat: 'no-repeat',
         }}

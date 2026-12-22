@@ -1383,7 +1383,16 @@ export function ListeningWorkspace({
 
                 <button
                   type="button"
-                  onClick={() => setShowTranscript((prev) => !prev)}
+                  onClick={() => {
+                    setShowTranscript((prev) => {
+                      const next = !prev;
+                      if (!next) {
+                        setSelectedGloss(null);
+                        setLoadingGloss(false);
+                      }
+                      return next;
+                    });
+                  }}
                   className="inline-flex items-center gap-1 text-xs font-medium text-[#0F766E] underline underline-offset-4 cursor-pointer"
                 >
                   {showTranscript ? (

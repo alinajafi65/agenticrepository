@@ -164,7 +164,7 @@ export function TeacherAnalytics({
           {
             id: `fb_init_${Date.now()}`,
             role: 'agent',
-            text: `I’ve prepared an SLA diagnostic draft for ${sub.studentName} (${fullReplays} full replay(s) at ${sub.playbackSpeedUsed}x speed). Would you like to adjust the tone, unlock the transcript hint, or refine the next-step micro-drill?`,
+            text: `I’ve prepared an SLA diagnostic draft for ${sub.studentName} (${fullReplays} full ${fullReplays === 1 ? 'replay' : 'replays'} at ${sub.playbackSpeedUsed}x speed). Would you like to adjust the tone, unlock the transcript hint, or refine the next-step micro-drill?`,
             options: [
               'Make the tone warmer and more encouraging',
               'Unlock the transcript hint for this student',
@@ -346,7 +346,9 @@ export function TeacherAnalytics({
           <h2 className="font-display text-xl font-semibold text-[#141923]">
             Cohort Listening Progress
           </h2>
-          <span className="text-xs text-[#525B6B]">{rosterStudents.length} enrolled learners</span>
+          <span className="text-xs text-[#525B6B]">
+            {rosterStudents.length} enrolled {rosterStudents.length === 1 ? 'learner' : 'learners'}
+          </span>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse text-sm">
@@ -449,7 +451,8 @@ export function TeacherAnalytics({
                       <div>
                         <p className="text-sm font-semibold text-[#141923]">{sub.studentName}</p>
                         <p className="text-xs text-[#525B6B]">
-                          {asg?.title ?? 'Listening Lesson'} · {fullReplays} full replays ·{' '}
+                          {asg?.title ?? 'Listening Lesson'} · {fullReplays} full{' '}
+                          {fullReplays === 1 ? 'replay' : 'replays'} ·{' '}
                           {sub.playbackSpeedUsed}x
                         </p>
                       </div>
@@ -472,7 +475,10 @@ export function TeacherAnalytics({
                   <div className="border-b border-[#E3E6EC] pb-3">
                     <p className="text-xs font-mono text-[#525B6B] tabular-nums">
                       Telemetry · {activeSubmission.minutesListened} min ·{' '}
-                      {activeSubmission.fullReplayCount ?? activeSubmission.replayCount} full replays
+                      {(activeSubmission.fullReplayCount ?? activeSubmission.replayCount)} full{' '}
+                      {(activeSubmission.fullReplayCount ?? activeSubmission.replayCount) === 1
+                        ? 'replay'
+                        : 'replays'}
                       {activeSubmission.sentenceLoopCount
                         ? ` · ${activeSubmission.sentenceLoopCount} A–B loops`
                         : ''}{' '}
