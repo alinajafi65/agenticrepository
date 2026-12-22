@@ -57,6 +57,23 @@ interface TeacherAnalyticsProps {
   ) => Promise<void> | void;
 }
 
+function formatTagTitle(tag: Parameters<typeof formatBreakdownTag>[0]): string {
+  return formatBreakdownTag(tag).replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+function formatMemoryTimestamp(updatedAt?: string): string {
+  if (!updatedAt) return 'Timestamp unavailable';
+  const date = new Date(updatedAt);
+  if (Number.isNaN(date.getTime())) return updatedAt;
+  return date.toLocaleString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+}
+
 export function TeacherAnalytics({
   teacherName,
   assignments,
@@ -418,24 +435,36 @@ export function TeacherAnalytics({
                       {row.averageAutoScore !== null ? `${row.averageAutoScore}%` : 'Open-ended'}
                     </td>
                     <td className="py-3.5 px-4 text-xs">
-                      {profileTags.length === 0 ? (
-                        <span className="text-[#525B6B]">None recorded</span>
-                      ) : (
-                        <div className="flex flex-wrap gap-1">
-                          {profileTags.map((t) => (
-                            <span
-                              key={t.tag}
-                              className={`px-2 py-0.5 rounded-md text-[10px] font-medium border ${
-                                t.recurring
-                                  ? 'bg-[#FDF6EC] border-[#F3D5A5] text-[#A1520B]'
-                                  : 'bg-[#F6F7F9] border-[#E3E6EC] text-[#525B6B]'
-                              }`}
-                            >
-                              {formatBreakdownTag(t.tag)} ×{t.count}
+                      {(() => {
+                        const profile = learnerProfiles[row.student.uid];
+                        const updatedTooltip = profile?.updatedAt
+                          ? `Last updated: ${formatMemoryTimestamp(profile.updatedAt)}`
+                          : 'Last updated: unavailable';
+                        if (profileTags.length === 0) {
+                          return (
+                            <span className="inline-flex px-2 py-0.5 rounded-md text-[10px] font-medium bg-[#F6F7F9] border border-[#E3E6EC] text-[#525B6B]">
+                              No recurring gaps yet
                             </span>
-                          ))}
-                        </div>
-                      )}
+                          );
+                        }
+                        return (
+                          <div className="flex flex-wrap gap-1">
+                            {profileTags.map((t) => (
+                              <span
+                                key={t.tag}
+                                title={`${formatTagTitle(t.tag)} ×${t.count} · ${updatedTooltip}`}
+                                className={`inline-flex px-2 py-0.5 rounded-md text-[10px] font-medium border whitespace-nowrap ${
+                                  t.recurring
+                                    ? 'bg-[#FDF6EC] border-[#F3D5A5] text-[#A1520B]'
+                                    : 'bg-[#F6F7F9] border-[#E3E6EC] text-[#525B6B]'
+                                }`}
+                              >
+                                {formatTagTitle(t.tag)} ×{t.count}
+                              </span>
+                            ))}
+                          </div>
+                        );
+                      })()}
                     </td>
                     <td className="py-3.5 px-5 text-xs">
                       {row.pendingReviewCount > 0 ? (
@@ -659,6 +688,25 @@ export function TeacherAnalytics({
                     Generate an initial SLA diagnostic draft based on {activeSubmission.studentName}’s
                     answers and listening telemetry, then refine it through live chat before releasing.
                   </p>
+                  {(() => {
+                    const memory = learnerProfiles[activeSubmission.studentId];
+                    const tags = listProfileTags(memory);
+                    if (tags.length === 0) return null;
+                    const top = tags[0];
+                    const stuLabel = activeStudent
+                      ? `${activeStudent.displayName} (${activeStudent.cefrLevel})`
+                      : activeSubmission.studentName;
+                    return (
+                      <p
+                        title={`Last updated: ${formatMemoryTimestamp(memory?.updatedAt)} · Recorded tags: ${tags.map((t) => `${formatTagTitle(t.tag)} ×${t.count}`).join(', ')}`}
+                        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md bg-[#EDF2F8] border border-[#C8D6EC] text-[11px] font-medium text-[#244372] mx-auto"
+                      >
+                        <Sparkles aria-hidden="true" className="w-3 h-3 shrink-0" />
+                        Agent Memory · Memory loaded: {stuLabel} — prioritizing{' '}
+                        {formatTagTitle(top.tag)} ×{top.count}
+                      </p>
+                    );
+                  })()}
                   <button
                     type="button"
                     disabled={loadingDraft}
@@ -780,9 +828,30 @@ export function TeacherAnalytics({
                     {/* Editable Feedback Release Card */}
                     <div className="bg-white border border-[#E3E6EC] rounded-xl p-6 space-y-5">
                       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E3E6EC] pb-3">
-                        <h3 className="font-display text-xl font-semibold text-[#141923]">
-                          Student Feedback Release Card
-                        </h3>
+                        <div className="space-y-1">
+                          <h3 className="font-display text-xl font-semibold text-[#141923]">
+                            Student Feedback Release Card
+                          </h3>
+                          {(() => {
+                            const memory = learnerProfiles[activeSubmission.studentId];
+                            const tags = listProfileTags(memory);
+                            if (tags.length === 0) return null;
+                            const top = tags[0];
+                            const stuLabel = activeStudent
+                              ? `${activeStudent.displayName} (${activeStudent.cefrLevel})`
+                              : activeSubmission.studentName;
+                            return (
+                              <p
+                                title={`Last updated: ${formatMemoryTimestamp(memory?.updatedAt)} · Recorded tags: ${tags.map((t) => `${formatTagTitle(t.tag)} ×${t.count}`).join(', ')}`}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-[#EDF2F8] border border-[#C8D6EC] text-[11px] font-medium text-[#244372]"
+                              >
+                                <Sparkles aria-hidden="true" className="w-3 h-3 shrink-0" />
+                                Agent Memory · Memory loaded: {stuLabel} — prioritizing{' '}
+                                {formatTagTitle(top.tag)} ×{top.count}
+                              </p>
+                            );
+                          })()}
+                        </div>
                         {approvedFeedback[activeSubmission.id] && (
                           <span className="text-xs font-medium text-[#0F766E] bg-[#EAF5F3] px-2.5 py-1 rounded-md">
                             Previously Released

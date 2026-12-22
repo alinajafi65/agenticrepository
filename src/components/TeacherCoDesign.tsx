@@ -61,7 +61,25 @@ import {
   getExtensivePublicDomainExcerpt,
   isAudioPreviewOnly,
 } from '../data/extensivePublicDomain';
+
 import BookJacketCover from './BookJacketCover';
+
+function formatTagTitle(tag: BreakdownTag): string {
+  return formatBreakdownTag(tag).replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+function formatMemoryTimestamp(updatedAt?: string): string {
+  if (!updatedAt) return 'Timestamp unavailable';
+  const date = new Date(updatedAt);
+  if (Number.isNaN(date.getTime())) return updatedAt;
+  return date.toLocaleString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+}
 
 interface TeacherCoDesignProps {
   teacherId: string;
@@ -2910,6 +2928,45 @@ export function TeacherCoDesign({
                 </button>
               </div>
 
+              {(() => {
+                const candidateStudents =
+                  assignedScope === 'individual' && selectedStudentIds.length > 0
+                    ? rosterStudents.filter((s) => selectedStudentIds.includes(s.uid))
+                    : rosterStudents;
+                const profilesWithTags = candidateStudents
+                  .map((stu) => {
+                    const memory = learnerProfiles[stu.uid];
+                    const tags = listProfileTags(memory);
+                    return { stu, memory, tags };
+                  })
+                  .filter((item) => item.tags.length > 0)
+                  .sort((a, b) => b.tags[0].count - a.tags[0].count);
+                if (profilesWithTags.length === 0) return null;
+                const primary = profilesWithTags[0];
+                const topTag = primary.tags[0];
+                const firstName = primary.stu.displayName.split(' ')[0] || primary.stu.displayName;
+                const extraCount = profilesWithTags.length - 1;
+                const tooltipDetails = profilesWithTags
+                  .map(
+                    (p) =>
+                      `${p.stu.displayName} (${p.stu.cefrLevel}): ${p.tags.map((t) => `${formatTagTitle(t.tag)} ×${t.count}`).join(', ')} · Updated ${formatMemoryTimestamp(p.memory?.updatedAt)}`
+                  )
+                  .join('\n');
+                return (
+                  <p
+                    title={tooltipDetails}
+                    className="inline-flex flex-wrap items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#EDF2F8] border border-[#C8D6EC] text-[11px] font-medium text-[#244372]"
+                  >
+                    <Sparkles aria-hidden="true" className="w-3 h-3 shrink-0" />
+                    <span>
+                      Agent Memory · Memory loaded: {firstName} ({primary.stu.cefrLevel}) —
+                      prioritizing {formatTagTitle(topTag.tag)} ×{topTag.count}
+                      {extraCount > 0 ? ` (+${extraCount} more)` : ''}
+                    </span>
+                  </p>
+                );
+              })()}
+
               <div className="flex flex-wrap gap-2">
                 {(Object.keys(ACTIVITY_TYPE_META) as ActivityType[]).map((t) => {
                   const active = selectedActivityTypes.includes(t);
@@ -3156,9 +3213,11 @@ export function TeacherCoDesign({
                       <div className="space-y-2">
                         {rosterStudents.map((stu) => {
                           const checked = selectedStudentIds.includes(stu.uid);
-                          const recurringTags = listProfileTags(
-                            learnerProfiles[stu.uid]
-                          ).filter((t) => t.recurring);
+                          const memory = learnerProfiles[stu.uid];
+                          const profileTags = listProfileTags(memory);
+                          const updatedTooltip = memory?.updatedAt
+                            ? `Last updated: ${formatMemoryTimestamp(memory.updatedAt)}`
+                            : 'Last updated: unavailable';
                           return (
                             <label
                               key={stu.uid}
@@ -3168,17 +3227,22 @@ export function TeacherCoDesign({
                                 <span className="font-medium text-[#141923]">
                                   {stu.displayName} ({stu.cefrLevel})
                                 </span>
-                                {recurringTags.length === 0 ? (
-                                  <span className="text-[10px] text-[#525B6B]">
+                                {profileTags.length === 0 ? (
+                                  <span className="inline-flex px-2 py-0.5 rounded-md text-[10px] font-medium bg-[#F6F7F9] border border-[#E3E6EC] text-[#525B6B]">
                                     No recurring gaps yet
                                   </span>
                                 ) : (
-                                  recurringTags.map((t) => (
+                                  profileTags.map((t) => (
                                     <span
                                       key={t.tag}
-                                      className="px-2 py-0.5 rounded-md text-[10px] font-medium border bg-[#FDF6EC] border-[#F3D5A5] text-[#A1520B]"
+                                      title={`${formatTagTitle(t.tag)} ×${t.count} · ${updatedTooltip}`}
+                                      className={`inline-flex px-2 py-0.5 rounded-md text-[10px] font-medium border whitespace-nowrap ${
+                                        t.recurring
+                                          ? 'bg-[#FDF6EC] border-[#F3D5A5] text-[#A1520B]'
+                                          : 'bg-[#F6F7F9] border-[#E3E6EC] text-[#525B6B]'
+                                      }`}
                                     >
-                                      {formatBreakdownTag(t.tag)} ×{t.count}
+                                      {formatTagTitle(t.tag)} ×{t.count}
                                     </span>
                                   ))
                                 )}
