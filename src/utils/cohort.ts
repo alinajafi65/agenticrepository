@@ -155,3 +155,90 @@ export function evaluateRemediationFallback(
     feedback: `Not quite yet. Try naming the cue more specifically. Hint: ${scaffoldingHint}`,
   };
 }
+
+export interface RubricGradeResult {
+  mastered: boolean;
+  misconceptionTag: string;
+  targetedHint: string;
+}
+
+const PLACEHOLDER_ANSWER =
+  /^(?:i went there|i go there|go there|went there|idk|i don't know|i do not know|n\/a|none|nothing|yes|no|ok|okay|good|nice)\.?$/i;
+
+function inferMisconceptionTag(prompt: string, expected = ''): string {
+  const blob = `${prompt} ${expected}`.toLowerCase();
+  if (/\b(weak form|weak forms|reduced form|gonna|wanna|function word|unstressed)\b/.test(blob)) {
+    return 'weak_forms';
+  }
+  if (/\b(link|linked|connected speech|blend|blended|sound|reduction)\b/.test(blob)) {
+    return 'connected_speech';
+  }
+  if (/\b(vocab|vocabulary|word|meaning|lexical|cloze|definition)\b/.test(blob)) {
+    return 'lexical_gap';
+  }
+  return 'inference';
+}
+
+export function gradeRemediationFallback(
+  studentAnswer: string,
+  scaffoldingHint: string,
+  expectedAnswer: string
+): RubricGradeResult {
+  const result = evaluateRemediationFallback(studentAnswer, scaffoldingHint, expectedAnswer);
+  if (result.passed) {
+    return {
+      mastered: true,
+      misconceptionTag: '',
+      targetedHint: result.feedback,
+    };
+  }
+  return {
+    mastered: false,
+    misconceptionTag: inferMisconceptionTag(expectedAnswer, scaffoldingHint),
+    targetedHint: result.feedback,
+  };
+}
+
+export function gradeOpenResponseFallback(
+  studentAnswer: string,
+  prompt: string,
+  expectedAnswer = ''
+): RubricGradeResult {
+  const cleaned = studentAnswer.trim();
+  const words = cleaned.split(/\s+/).filter(Boolean);
+  const misconceptionTag = inferMisconceptionTag(prompt, expectedAnswer);
+  if (words.length < 3 || PLACEHOLDER_ANSWER.test(cleaned)) {
+    return {
+      mastered: false,
+      misconceptionTag,
+      targetedHint: 'Add one specific detail you heard, instead of a short or off-topic reply.',
+    };
+  }
+
+  const expectedTokens = tokenizeContent(expectedAnswer);
+  const answerStems = new Set(tokenizeContent(cleaned).map(stemToken));
+  const overlap = expectedTokens.filter(
+    (token) => token.length >= 3 && answerStems.has(stemToken(token))
+  ).length;
+  if (expectedTokens.length > 0 && overlap >= 1 && words.length >= 3) {
+    return {
+      mastered: true,
+      misconceptionTag: '',
+      targetedHint: 'You used a detail that matches the listening target.',
+    };
+  }
+
+  if (words.length >= 8 && !PLACEHOLDER_ANSWER.test(cleaned)) {
+    return {
+      mastered: true,
+      misconceptionTag: '',
+      targetedHint: 'Your answer is developed enough to show you followed the passage.',
+    };
+  }
+
+  return {
+    mastered: false,
+    misconceptionTag,
+    targetedHint: 'Say a little more about what you heard, using one concrete detail from the recording.',
+  };
+}

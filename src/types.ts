@@ -135,7 +135,24 @@ export interface Assignment {
   assignedScope: 'all' | 'individual';
   assignedStudentIds: string[];
   assignedStudentEmails?: string[];
+  agentSteeringRuns?: number;
+  editsBeforePublish?: number;
   createdAt: string;
+  updatedAt: string;
+}
+
+export type BreakdownTag = 'lexical_gap' | 'connected_speech' | 'weak_forms' | 'inference';
+
+export interface RubricGrade {
+  id?: string;
+  mastered: boolean;
+  misconceptionTag: string;
+  targetedHint: string;
+}
+
+export interface LearnerProfileMemory {
+  studentId: string;
+  tagCounts: Partial<Record<BreakdownTag, number>>;
   updatedAt: string;
 }
 
@@ -165,6 +182,14 @@ export interface Submission {
   minutesListened: number;
   answers: StudentAnswers;
   autoScore: number; // 0-100 for objective items, -1 if open-ended only
+  breakdownTags?: BreakdownTag[];
+  sentenceReplayCounts?: Record<string, number>;
+  slowSpeedSelections?: number;
+  openResponseGrades?: RubricGrade[];
+  preScore?: number | null;
+  postScore?: number | null;
+  hintUnlocked?: boolean;
+  agentNextStepApplied?: boolean;
   transcriptHintAllowed?: boolean;
   status: 'completed' | 'feedback_ready';
   submittedAt: string;

@@ -29,6 +29,12 @@ export type SlaErrorCategory =
   | 'Syntactic Parsing'
   | 'Pragmatic Inference';
 
+export interface CriticRepairTrace {
+  summary: string;
+  beforeText: string;
+  afterText: string;
+}
+
 export interface AgentTraceStep {
   role: AgentRole;
   goal: string;
@@ -36,6 +42,7 @@ export interface AgentTraceStep {
   verificationStatus: 'Verified' | 'Auto-Repaired';
   durationMs: number;
   issues: string[];
+  repairTrace?: CriticRepairTrace;
 }
 
 export interface AdaptiveMicroDrill {
@@ -1882,6 +1889,69 @@ function averageSentenceLength(text: string): number {
     : 0;
 }
 
+export const CEFR_SENTENCE_BANDS: Record<CefrLevel, { min: number; max: number }> = {
+  A1: { min: 5, max: 9 },
+  A2: { min: 5, max: 9 },
+  B1: { min: 8, max: 14 },
+  B2: { min: 10, max: 18 },
+  C1: { min: 12, max: 22 },
+  C2: { min: 14, max: 28 },
+};
+
+function forceSplitLongSentence(sentence: string, maxWords: number): string[] {
+  const cleaned = sentence.trim();
+  if (!cleaned) return [];
+  const guided = splitLongSentenceForElementary(cleaned, maxWords);
+  const pieces: string[] = [];
+  for (const piece of guided) {
+    const words = piece.trim().split(/\s+/).filter(Boolean);
+    if (words.length <= maxWords) {
+      pieces.push(ensureTerminalPunctuation(piece.trim()));
+      continue;
+    }
+    const left = words.slice(0, maxWords).join(' ');
+    const right = capitalizeFirst(words.slice(maxWords).join(' '));
+    pieces.push(ensureTerminalPunctuation(left));
+    pieces.push(...forceSplitLongSentence(right, maxWords));
+  }
+  return pieces;
+}
+
+export function constrainAverageSentenceLength(text: string, maxWords: number): string {
+  return text
+    .split(/\n{2,}/)
+    .map((paragraph) => {
+      const sentences = paragraph.match(/[^.!?]+[.!?]+|[^.!?]+$/g) ?? [paragraph];
+      return sentences
+        .flatMap((sentence) => forceSplitLongSentence(sentence, maxWords))
+        .filter(Boolean)
+        .join(' ');
+    })
+    .filter((paragraph) => paragraph.trim())
+    .join('\n\n');
+}
+
+export function describeCriticRepair(
+  draftText: string,
+  revisedText: string,
+  level: CefrLevel
+): CriticRepairTrace {
+  const band = CEFR_SENTENCE_BANDS[level];
+  const draftAvg = averageSentenceLength(draftText);
+  const revisedAvg = averageSentenceLength(revisedText);
+  const verdict =
+    draftAvg > band.max
+      ? `Exceeds ${level} target`
+      : draftAvg > 0 && draftAvg < band.min
+        ? `Below ${level} target`
+        : `Within ${level} target`;
+  return {
+    summary: `Draft avg sentence length: ${draftAvg.toFixed(1)} words -> ${verdict} -> Revised to ${revisedAvg.toFixed(1)} words`,
+    beforeText: draftText,
+    afterText: revisedText,
+  };
+}
+
 function createAdaptiveMicroDrill(params: {
   text: string;
   cefrLevel: CefrLevel;
@@ -2271,7 +2341,19 @@ export async function runAgenticPedagogyPipeline(params: {
         params.mode
       );
     }
+    const band = CEFR_SENTENCE_BANDS[params.cefrLevel];
+    if (
+      params.cefrLevel !== 'A1' &&
+      params.cefrLevel !== 'A2' &&
+      averageSentenceLength(calibratedText) > band.max
+    ) {
+      const tightened = constrainAverageSentenceLength(calibratedText, band.max);
+      if (tightened.trim() && findUncleanSourceIssues(tightened).length === 0) {
+        calibratedText = tightened;
+      }
+    }
     return {
+      draftText: cleanedCandidate,
       issues,
       remainingIssues: issues.length
         ? [
@@ -2287,12 +2369,17 @@ export async function runAgenticPedagogyPipeline(params: {
       'Calibration was quarantined; using the verified, sanitized source excerpt instead.'
     );
   }
+  const repairTrace = describeCriticRepair(
+    quality.value.draftText,
+    calibratedText,
+    params.cefrLevel
+  );
   trace.push({
     role: 'Pedagogical Quality Critic Agent',
     goal: `Verify CEFR ${params.cefrLevel} constraints and preserve source structure.`,
-    rationale: `An explicit quality gate catches language-level drift and structural loss before lesson tasks are generated. Post-repair average sentence length: ${averageSentenceLength(calibratedText).toFixed(1)} words.`,
+    rationale: `Generate, critique, and revise before lesson tasks are built. ${repairTrace.summary}`,
     verificationStatus:
-      quality.value.issues.length || quality.value.remainingIssues.length
+      quality.value.issues.length || quality.value.remainingIssues.length || repairTrace.beforeText.trim() !== repairTrace.afterText.trim()
         ? 'Auto-Repaired'
         : 'Verified',
     durationMs: quality.durationMs,
@@ -2300,6 +2387,7 @@ export async function runAgenticPedagogyPipeline(params: {
       ...quality.value.issues,
       ...quality.value.remainingIssues.map((issue) => `Repair needs review: ${issue}`),
     ],
+    repairTrace,
   });
 
   const passage: AudiobookOption = {
