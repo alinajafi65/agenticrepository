@@ -920,12 +920,46 @@ export async function fetchPublicArchiveCatalog(params: {
   }
 }
 
+const neuralAudioCache = new Map<string, string>();
+
 export async function getOrCreateNeuralAudioUrl(
-  _text: string,
-  _voice: NarratorVoiceName,
-  _cefrLevel: CefrLevel
+  text: string,
+  voice: NarratorVoiceName,
+  cefrLevel: CefrLevel
 ): Promise<string | null> {
-  return null;
+  const cleanText = String(text ?? '').trim().slice(0, 2200);
+  if (!cleanText) return null;
+  const cacheKey = `${voice}|${cefrLevel}|${cleanText}`;
+  const cached = neuralAudioCache.get(cacheKey);
+  if (cached) return cached;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12000);
+  try {
+    const resp = await fetch('/api/gemini/tts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: cleanText, voiceName: voice, cefrLevel }),
+      signal: controller.signal,
+    });
+    if (!resp.ok) return null;
+    const data = (await resp.json()) as { audioDataUrl?: string | null };
+    const url = typeof data.audioDataUrl === 'string' && data.audioDataUrl.startsWith('data:audio/')
+      ? data.audioDataUrl
+      : null;
+    if (url) {
+      if (neuralAudioCache.size >= 20) {
+        const oldest = neuralAudioCache.keys().next().value;
+        if (oldest) neuralAudioCache.delete(oldest);
+      }
+      neuralAudioCache.set(cacheKey, url);
+    }
+    return url;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function buildSentenceContextGloss(text: string, term: string): string {

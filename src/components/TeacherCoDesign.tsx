@@ -685,9 +685,15 @@ export function TeacherCoDesign({
       previewTimerRef.current = null;
     }
     if (previewAudioRef.current) {
-      previewAudioRef.current.pause();
-      previewAudioRef.current.src = '';
-      previewAudioRef.current = null;
+      const audio = previewAudioRef.current;
+      audio.onloadstart = null;
+      audio.onwaiting = null;
+      audio.onplaying = null;
+      audio.onended = null;
+      audio.onerror = null;
+      audio.pause();
+      audio.removeAttribute('src');
+      audio.load();
     }
     previewUtterRef.current = null;
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
@@ -696,6 +702,19 @@ export function TeacherCoDesign({
     setPreviewLoadingId(null);
     setPreviewingId(null);
   }
+
+  useEffect(() => {
+    return () => {
+      previewReqIdRef.current += 1;
+      if (previewTimerRef.current) clearTimeout(previewTimerRef.current);
+      if (previewAudioRef.current) {
+        previewAudioRef.current.pause();
+      }
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+    };
+  }, []);
 
   async function handleCurateCardToLevel(item: AudiobookOption) {
     stopPreviewAudio();
@@ -815,8 +834,14 @@ export function TeacherCoDesign({
           resolve(false);
           return;
         }
-        const audio = new Audio(url);
+        const audio = previewAudioRef.current ?? new Audio();
         previewAudioRef.current = audio;
+        let settled = false;
+        const finish = (ok: boolean) => {
+          if (settled) return;
+          settled = true;
+          resolve(ok);
+        };
         audio.onloadstart = () => {
           if (previewReqIdRef.current === reqId) setPreviewLoadingId(item.id);
         };
@@ -826,24 +851,26 @@ export function TeacherCoDesign({
         audio.onplaying = () => {
           if (previewReqIdRef.current !== reqId) {
             audio.pause();
+            finish(false);
             return;
           }
           setPreviewLoadingId(null);
           setPreviewingId(item.id);
+          finish(true);
         };
         audio.onended = () => {
           if (previewReqIdRef.current === reqId) {
-            previewAudioRef.current = null;
             setPreviewLoadingId(null);
             setPreviewingId(null);
           }
         };
         audio.onerror = () => {
           if (previewReqIdRef.current === reqId) {
-            previewAudioRef.current = null;
+            audio.removeAttribute('src');
           }
-          resolve(false);
+          finish(false);
         };
+        audio.src = url;
         audio
           .play()
           .then(() => {
@@ -851,9 +878,9 @@ export function TeacherCoDesign({
               setPreviewLoadingId(null);
               setPreviewingId(item.id);
             }
-            resolve(true);
+            finish(true);
           })
-          .catch(() => resolve(false));
+          .catch(() => finish(false));
       });
 
     if (
@@ -1837,6 +1864,7 @@ export function TeacherCoDesign({
 
   return (
     <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 space-y-6">
+      <audio ref={previewAudioRef} preload="none" className="hidden" aria-hidden="true" />
       <div className="border-b border-[#E3E6EC] pb-5 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <p className="text-xs font-medium text-[#525B6B] mb-1">
@@ -2356,6 +2384,7 @@ export function TeacherCoDesign({
                           type="button"
                           disabled={isCuratingThis || noReadableText}
                           aria-pressed={isPreviewing}
+                          aria-busy={isLoadingPreview}
                           onClick={() => handleToggleCardPreview(item)}
                           className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer transition-colors ${
                             isPreviewing
