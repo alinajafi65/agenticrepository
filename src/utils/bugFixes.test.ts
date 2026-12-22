@@ -73,6 +73,8 @@ test('extractKeyVocabulary filters proper nouns and stop words', () => {
   assert.ok(terms.length > 0);
   for (const item of vocab) {
     assert.ok(!/Key lexical item appearing in/i.test(item.definition));
+    assert.ok(!/Important content word used in this passage/i.test(item.definition));
+    assert.match(item.definition, /^In context: “.+”$/);
   }
 });
 
@@ -84,6 +86,20 @@ test('stripLeakedTeacherPrompt removes internal teacher prompt markers', () => {
   assert.ok(!/Teacher Focus/i.test(cleaned));
   assert.ok(!/Focus:\s*Replace the current/i.test(cleaned));
   assert.match(cleaned, /Preview the words before you listen\./);
+
+  const savedLessonPrefix =
+    'Focus: Highlight market sounds and prices. Listen closely to the vendors at dawn.';
+  assert.equal(
+    stripLeakedTeacherPrompt(savedLessonPrefix),
+    'Listen closely to the vendors at dawn.'
+  );
+
+  const leadingTeacherFocus =
+    'Teacher Focus (Vocabulary): Preview the words before pressing play.';
+  assert.equal(
+    stripLeakedTeacherPrompt(leadingTeacherFocus),
+    'Preview the words before pressing play.'
+  );
 
   const preFallback =
     'Before listening to "Sample", review the key terms and follow your teacher\'s prompt: Make it easier.';
@@ -118,6 +134,8 @@ test('coDesignLessonWithAgent scopes quickOptions strictly by targetStage', asyn
     chatHistory: [],
   });
   assert.deepEqual(preResult.quickOptions, PRE_LISTENING_QUICK_OPTIONS);
+  assert.match(preResult.agentReply, /fallback cues \(click Retry for AI definitions\)/i);
+  assert.ok(!/passage-grounded vocabulary cues/i.test(preResult.agentReply));
   for (const opt of preResult.quickOptions) {
     assert.ok(!/cloze|detail comprehension|gist summary|inference task/i.test(opt));
   }

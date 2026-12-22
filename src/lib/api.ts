@@ -120,10 +120,25 @@ function extractAnchorWords(excerptText: string, count = 3): { term: string; def
     if (unique.length >= count) break;
   }
 
-  return unique.map((term) => ({
-    term,
-    definition: 'Important content word from the passage; listen for its meaning in context.',
-  }));
+  return unique.map((term) => {
+    const sentences = excerptText
+      .split(/(?<=[.!?])\s+|\n+/)
+      .map((s) => s.replace(/\s+/g, ' ').trim())
+      .filter(Boolean);
+    const matcher = new RegExp(`\\b${term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i');
+    const matchSentence = sentences.find((s) => matcher.test(s));
+    let definition = `Listen for “${term}” in this passage.`;
+    if (matchSentence) {
+      let snippet = matchSentence;
+      if (snippet.length > 115) {
+        const cut = snippet.slice(0, 115);
+        const lastSpace = cut.lastIndexOf(' ');
+        snippet = `${(lastSpace > 40 ? cut.slice(0, lastSpace) : cut).trim()}…`;
+      }
+      definition = `In context: “${snippet}”`;
+    }
+    return { term, definition };
+  });
 }
 
 interface ItemDiagnostic {
@@ -345,9 +360,14 @@ export async function collaboratePreListeningChat(params: {
       updatedPreListening: {
         enabled: true,
         strategy: aiResult.strategy || 'Teacher-Co-Designed Warm-Up',
-        title: aiResult.title || `Pre-Listening: ${params.title}`,
+        title: (aiResult.title || `Pre-Listening: ${params.title}`)
+          .replace(/^\s*Teacher\s+Focus\s*\([^)]*\)\s*:?\s*/gim, '')
+          .replace(/^\s*Focus\s*:\s*[^.\n]*[.?!]\s*/gim, '')
+          .trim(),
         prompt: aiResult.prompt
+          .replace(/^\s*Teacher\s+Focus\s*\([^)]*\)\s*:?\s*/gim, '')
           .replace(/\bTeacher\s+Focus\s*\([^)]*\)\s*:?\s*/gi, '')
+          .replace(/^\s*Focus\s*:\s*[^.\n]*[.?!]\s*/gim, '')
           .replace(/\band\s+follow\s+your\s+teacher['’]s\s+prompt\s*:.*$/gim, 'before you listen.')
           .trim(),
         keyVocabulary:
@@ -393,7 +413,7 @@ export async function collaboratePreListeningChat(params: {
   }
 
   return {
-    agentReply: `I’ve updated the pre-listening stage (${strategy}) using a local fallback scaffold. You can retry or refine any wording below.`,
+    agentReply: `I’ve updated the pre-listening stage (${strategy}) with ${anchors.length} fallback cues (click Retry for AI definitions).`,
     updatedPreListening: {
       enabled: true,
       strategy,
@@ -443,11 +463,26 @@ export async function collaboratePostListeningChat(params: {
   });
 
   if (aiResult && Array.isArray(aiResult.activities) && aiResult.activities.length > 0) {
+    const cleanPromptField = (val: string) =>
+      val
+        .replace(/^\s*Teacher\s+Focus\s*\([^)]*\)\s*:?\s*/gim, '')
+        .replace(/\bTeacher\s+Focus\s*\([^)]*\)\s*:?\s*/gi, '')
+        .replace(/^\s*Focus\s*:\s*[^.\n]*[.?!]\s*/gim, '')
+        .replace(/\bFocus\s*:\s*Replace\s+the\s+current\b[^.\n]*[.?!]?/gi, '')
+        .trim();
     return {
       agentReply:
         aiResult.agentReply ||
         `Updated ${aiResult.activities.length} post-listening task(s) for "${params.title}".`,
-      updatedActivities: aiResult.activities,
+      updatedActivities: aiResult.activities.map((act) => ({
+        ...act,
+        title: typeof act.title === 'string' ? cleanPromptField(act.title) || act.title : act.title,
+        instructions:
+          typeof act.instructions === 'string'
+            ? cleanPromptField(act.instructions)
+            : act.instructions,
+        ...(typeof act.prompt === 'string' ? { prompt: cleanPromptField(act.prompt) } : {}),
+      })),
       quickOptions:
         Array.isArray(aiResult.quickOptions) && aiResult.quickOptions.length > 0
           ? aiResult.quickOptions

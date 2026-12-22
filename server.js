@@ -1309,8 +1309,22 @@ Return ONLY valid JSON with 3 distinct CEFR-${cefrLevel}-appropriate options (ea
       res.status(result.status).json({ error: result.error });
       return;
     }
-    setCachedGeminiResponse(cacheKey, result.data);
-    res.json({ ...result.data, cached: false });
+    const sanitizeStudentFacingText = (value, teacherText = "") => {
+      if (typeof value !== "string") return "";
+      let cleaned = value.replace(/^\s*Teacher\s+Focus\s*\([^)]*\)\s*:?\s*/gim, "").replace(/\bTeacher\s+Focus\s*\([^)]*\)\s*:?\s*/gi, "").replace(/^\s*Focus\s*:\s*[^.\n]*[.?!]\s*/gim, "").replace(/\bFocus\s*:\s*Replace\s+the\s+current\b[^.\n]*[.?!]?/gi, "").replace(/\bNote\s+from\s+teacher\s*:.*$/gim, "").replace(/\band\s+follow\s+your\s+teacher['’]s\s+prompt\s*:.*$/gim, "before you listen.").replace(/\bfollow\s+your\s+teacher['’]s\s+prompt\s*:.*$/gim, "").trim();
+      const trimmedTeacher = teacherText.trim();
+      if (trimmedTeacher.length >= 12 && cleaned.toLowerCase().includes(trimmedTeacher.toLowerCase())) {
+        cleaned = cleaned.replace(new RegExp(trimmedTeacher.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"), "").trim();
+      }
+      return cleaned.replace(/[ \t]{2,}/g, " ").trim();
+    };
+    const sanitizedData = {
+      ...result.data,
+      ...typeof result.data.title === "string" ? { title: sanitizeStudentFacingText(result.data.title, teacherInstruction) } : {},
+      ...typeof result.data.prompt === "string" ? { prompt: sanitizeStudentFacingText(result.data.prompt, teacherInstruction) } : {}
+    };
+    setCachedGeminiResponse(cacheKey, sanitizedData);
+    res.json({ ...sanitizedData, cached: false });
   });
   app.post("/api/gemini/post-listening", async (req, res) => {
     const body = req.body ?? {};
@@ -1333,7 +1347,26 @@ Return ONLY valid JSON with 3 distinct CEFR-${cefrLevel}-appropriate options (ea
       res.status(result.status).json({ error: result.error });
       return;
     }
-    res.json(result.data);
+    const sanitizeStudentFacingText = (value, teacherText = "") => {
+      if (typeof value !== "string") return "";
+      let cleaned = value.replace(/^\s*Teacher\s+Focus\s*\([^)]*\)\s*:?\s*/gim, "").replace(/\bTeacher\s+Focus\s*\([^)]*\)\s*:?\s*/gi, "").replace(/^\s*Focus\s*:\s*[^.\n]*[.?!]\s*/gim, "").replace(/\bFocus\s*:\s*Replace\s+the\s+current\b[^.\n]*[.?!]?/gi, "").replace(/\bNote\s+from\s+teacher\s*:.*$/gim, "").trim();
+      const trimmedTeacher = teacherText.trim();
+      if (trimmedTeacher.length >= 12 && cleaned.toLowerCase().includes(trimmedTeacher.toLowerCase())) {
+        cleaned = cleaned.replace(new RegExp(trimmedTeacher.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"), "").trim();
+      }
+      return cleaned.replace(/[ \t]{2,}/g, " ").trim();
+    };
+    const sanitizedActivities = Array.isArray(result.data.activities) ? result.data.activities.map((raw) => {
+      if (!raw || typeof raw !== "object") return raw;
+      const act = raw;
+      return {
+        ...act,
+        ...typeof act.title === "string" ? { title: sanitizeStudentFacingText(act.title, teacherInstruction) } : {},
+        ...typeof act.instructions === "string" ? { instructions: sanitizeStudentFacingText(act.instructions, teacherInstruction) } : {},
+        ...typeof act.prompt === "string" ? { prompt: sanitizeStudentFacingText(act.prompt, teacherInstruction) } : {}
+      };
+    }) : result.data.activities;
+    res.json({ ...result.data, activities: sanitizedActivities });
   });
   app.post("/api/gemini/co-design", async (req, res) => {
     const {
@@ -1408,8 +1441,39 @@ Return ONLY valid JSON with this exact shape:
       res.status(result.status).json({ error: result.error });
       return;
     }
-    setCachedGeminiResponse(cacheKey, result.data);
-    res.json({ ...result.data, cached: false });
+    const sanitizeStudentFacingText = (value, teacherText2 = "") => {
+      if (typeof value !== "string") return "";
+      let cleaned = value.replace(/^\s*Teacher\s+Focus\s*\([^)]*\)\s*:?\s*/gim, "").replace(/\bTeacher\s+Focus\s*\([^)]*\)\s*:?\s*/gi, "").replace(/^\s*Focus\s*:\s*[^.\n]*[.?!]\s*/gim, "").replace(/\bFocus\s*:\s*Replace\s+the\s+current\b[^.\n]*[.?!]?/gi, "").replace(/\bNote\s+from\s+teacher\s*:.*$/gim, "").replace(/\band\s+follow\s+your\s+teacher['’]s\s+prompt\s*:.*$/gim, "before you listen.").replace(/\bfollow\s+your\s+teacher['’]s\s+prompt\s*:.*$/gim, "").trim();
+      const trimmedTeacher = teacherText2.trim();
+      if (trimmedTeacher.length >= 12 && cleaned.toLowerCase().includes(trimmedTeacher.toLowerCase())) {
+        cleaned = cleaned.replace(new RegExp(trimmedTeacher.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"), "").trim();
+      }
+      return cleaned.replace(/[ \t]{2,}/g, " ").trim();
+    };
+    const teacherText = String(teacherPrompt ?? "");
+    const rawPre = result.data.preListening;
+    const sanitizedPre = rawPre && typeof rawPre === "object" ? {
+      ...rawPre,
+      ...typeof rawPre.title === "string" ? { title: sanitizeStudentFacingText(rawPre.title, teacherText) } : {},
+      ...typeof rawPre.prompt === "string" ? { prompt: sanitizeStudentFacingText(rawPre.prompt, teacherText) } : {}
+    } : rawPre;
+    const sanitizedActivities = Array.isArray(result.data.activities) ? result.data.activities.map((raw) => {
+      if (!raw || typeof raw !== "object") return raw;
+      const act = raw;
+      return {
+        ...act,
+        ...typeof act.title === "string" ? { title: sanitizeStudentFacingText(act.title, teacherText) } : {},
+        ...typeof act.instructions === "string" ? { instructions: sanitizeStudentFacingText(act.instructions, teacherText) } : {},
+        ...typeof act.prompt === "string" ? { prompt: sanitizeStudentFacingText(act.prompt, teacherText) } : {}
+      };
+    }) : result.data.activities;
+    const sanitizedData = {
+      ...result.data,
+      preListening: sanitizedPre,
+      activities: sanitizedActivities
+    };
+    setCachedGeminiResponse(cacheKey, sanitizedData);
+    res.json({ ...sanitizedData, cached: false });
   });
   app.post("/api/gemini/draft-feedback", async (req, res) => {
     const {

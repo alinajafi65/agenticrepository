@@ -30,6 +30,7 @@ import {
   getOrCreateNeuralAudioUrl,
   lookupContextualWordDefinition,
   runAgenticPedagogyPipeline,
+  stripLeakedTeacherPrompt,
   type AdaptiveMicroDrill,
   type NarratorVoiceName,
 } from '../utils/agenticEngine';
@@ -1043,12 +1044,12 @@ export function ListeningWorkspace({
               {preListening.strategy}
             </span>
             <h2 className="font-display text-2xl font-semibold text-[#141923] mt-1">
-              {preListening.title}
+              {stripLeakedTeacherPrompt(preListening.title) || 'Pre-Listening Warm-Up'}
             </h2>
           </div>
 
           <div className="p-4 rounded-xl bg-[#F6F7F9] border border-[#E3E6EC] text-sm text-[#141923] whitespace-pre-line leading-relaxed">
-            {preListening.prompt}
+            {stripLeakedTeacherPrompt(preListening.prompt)}
           </div>
 
           {(preListening.keyVocabulary?.length ?? 0) > 0 && (
@@ -1520,9 +1521,11 @@ export function ListeningWorkspace({
                     {meta?.label ?? act.type}
                   </span>
                   <h3 className="font-display text-lg font-semibold text-[#141923]">
-                    {act.title}
+                    {stripLeakedTeacherPrompt(act.title) || meta?.label || act.title}
                   </h3>
-                  <p className="text-xs text-[#525B6B]">{act.instructions}</p>
+                  <p className="text-xs text-[#525B6B]">
+                    {stripLeakedTeacherPrompt(act.instructions)}
+                  </p>
                 </div>
 
                 {act.questions?.map((q, qIdx) => (
@@ -1594,7 +1597,10 @@ export function ListeningWorkspace({
                     rows={3}
                     value={gistAnswer}
                     onChange={(e) => setGistAnswer(e.target.value)}
-                    placeholder={act.prompt || 'Summarize the overall mood, tone, or gist…'}
+                    placeholder={
+                      stripLeakedTeacherPrompt(act.prompt || '') ||
+                      'Summarize the overall mood, tone, or gist…'
+                    }
                     className="w-full p-3 rounded-lg bg-white border border-[#CBD1DC] text-sm focus:outline-none focus:border-[#244372]"
                   />
                 )}
@@ -1604,7 +1610,10 @@ export function ListeningWorkspace({
                     rows={3}
                     value={mainIdeaAnswer}
                     onChange={(e) => setMainIdeaAnswer(e.target.value)}
-                    placeholder={act.prompt || 'State the central argument or turning point…'}
+                    placeholder={
+                      stripLeakedTeacherPrompt(act.prompt || '') ||
+                      'State the central argument or turning point…'
+                    }
                     className="w-full p-3 rounded-lg bg-white border border-[#CBD1DC] text-sm focus:outline-none focus:border-[#244372]"
                   />
                 )}
@@ -1615,7 +1624,8 @@ export function ListeningWorkspace({
                     value={reflectionAnswer}
                     onChange={(e) => setReflectionAnswer(e.target.value)}
                     placeholder={
-                      act.prompt || 'Note your impressions, pace, and new vocabulary noticed…'
+                      stripLeakedTeacherPrompt(act.prompt || '') ||
+                      'Note your impressions, pace, and new vocabulary noticed…'
                     }
                     className="w-full p-3 rounded-lg bg-white border border-[#CBD1DC] text-sm focus:outline-none focus:border-[#244372]"
                   />
@@ -1630,7 +1640,10 @@ export function ListeningWorkspace({
                       onChange={(e) =>
                         setCustomAnswers((prev) => ({ ...prev, [act.id]: e.target.value }))
                       }
-                      placeholder={act.prompt || 'Write your response for this co-designed task…'}
+                      placeholder={
+                        stripLeakedTeacherPrompt(act.prompt || '') ||
+                        'Write your response for this co-designed task…'
+                      }
                       className="w-full p-3 rounded-lg bg-white border border-[#CBD1DC] text-sm focus:outline-none focus:border-[#244372]"
                     />
                   )}

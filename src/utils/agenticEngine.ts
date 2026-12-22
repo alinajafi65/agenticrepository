@@ -85,11 +85,13 @@ export function stripLeakedTeacherPrompt(text: string, teacherPrompt?: string): 
   if (!cleaned) return '';
 
   cleaned = cleaned
+    .replace(/^\s*Teacher\s+Focus\s*\([^)]*\)\s*:?\s*/gim, '')
     .replace(/\bTeacher\s+Focus\s*\([^)]*\)\s*:?\s*/gi, '')
+    .replace(/^\s*Focus\s*:\s*[^.\n]*[.?!]\s*/gim, '')
+    .replace(/\bFocus\s*:\s*Replace\s+the\s+current\b[^.\n]*[.?!]?/gi, '')
     .replace(/\bNote\s+from\s+teacher\s*:.*$/gim, '')
     .replace(/\band\s+follow\s+your\s+teacher['’]s\s+prompt\s*:.*$/gim, 'before you listen.')
     .replace(/\bfollow\s+your\s+teacher['’]s\s+prompt\s*:.*$/gim, '')
-    .replace(/\bFocus\s*:\s*Replace\s+the\s+current\b[^.\n]*[.?!]?/gi, '')
     .replace(/\(Selected\s+pre-listening\s+scaffolds\s*:[^)]*\)/gi, '');
 
   const trimmedPrompt = typeof teacherPrompt === 'string' ? teacherPrompt.trim() : '';
@@ -897,6 +899,26 @@ export async function getOrCreateNeuralAudioUrl(
   return null;
 }
 
+function buildSentenceContextGloss(text: string, term: string): string {
+  const sentences = text
+    .split(/(?<=[.!?])\s+|\n+/)
+    .map((s) => s.replace(/\s+/g, ' ').trim())
+    .filter(Boolean);
+  const matcher = new RegExp(`\\b${term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i');
+  const matchSentence = sentences.find((sentence) => matcher.test(sentence));
+  if (!matchSentence) {
+    return `Listen for “${term}” in this passage.`;
+  }
+  const maxLen = 115;
+  let snippet = matchSentence;
+  if (snippet.length > maxLen) {
+    const cut = snippet.slice(0, maxLen);
+    const lastSpace = cut.lastIndexOf(' ');
+    snippet = `${(lastSpace > 40 ? cut.slice(0, lastSpace) : cut).trim()}…`;
+  }
+  return `In context: “${snippet}”`;
+}
+
 export function extractKeyVocabulary(
   text: string,
   maxItems = 4
@@ -962,7 +984,7 @@ export function extractKeyVocabulary(
 
   return unique.map((term) => ({
     term,
-    definition: 'Important content word used in this passage; listen for its meaning in context.',
+    definition: buildSentenceContextGloss(text, term),
   }));
 }
 
@@ -1134,7 +1156,7 @@ export async function coDesignLessonWithAgent(params: {
     targetStage === 'pre'
       ? skipPre
         ? 'Pre-listening warm-up has been disabled so learners jump straight into the audio.'
-        : `Updated Stage 1 pre-listening scaffolds for "${passage.title}" (CEFR ${cefrLevel}) with ${vocab.length} passage-grounded vocabulary cues.`
+        : `Updated Stage 1 pre-listening scaffolds for "${passage.title}" (CEFR ${cefrLevel}) with ${vocab.length} fallback cues (click Retry for AI definitions).`
       : `Generated ${activities.length} CEFR ${cefrLevel} post-listening task(s) (${nextTypes.join(', ')}) aligned to "${passage.title}".`;
 
   const quickOptions =
@@ -1917,7 +1939,7 @@ async function withTimeoutFallback<T>(
   }
 }
 
-const AGENT_ENDPOINT_TIMEOUT_MS = 15000;
+const AGENT_ENDPOINT_TIMEOUT_MS = 30000;
 
 interface AgentEndpointResult {
   data: Record<string, unknown> | null;
