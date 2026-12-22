@@ -55,6 +55,12 @@ import {
 import { findUncleanSourceIssues, sanitizeSourceText } from '../utils/sourceText';
 import { resolveStoryIllustration } from '../utils/storyMedia';
 import { getVerifiedClassicExcerpt } from '../utils/archiveFallback';
+import {
+  countPassageWords,
+  estimateListeningMinutes,
+  getExtensivePublicDomainExcerpt,
+  isAudioPreviewOnly,
+} from '../data/extensivePublicDomain';
 import BookJacketCover from './BookJacketCover';
 
 interface TeacherCoDesignProps {
@@ -68,14 +74,20 @@ interface TeacherCoDesignProps {
 
 type PreListeningOptionId = 'vocab' | 'prediction' | 'context' | 'guiding_questions';
 
-function getVerifiedCuratedExcerpt(option: AudiobookOption): string {
+function getVerifiedCuratedExcerpt(option: AudiobookOption, mode: ListeningMode): string {
   const excerpt = sanitizeSourceText(option.excerptText);
+  const words = countPassageWords(excerpt);
   const cardExcerpt = option.excerptText.trim() !== option.description.trim() &&
     excerpt.length >= 80 &&
+    (mode !== 'extensive' || words >= 150) &&
     findUncleanSourceIssues(excerpt).length === 0
     ? excerpt
     : '';
-  return cardExcerpt || getVerifiedClassicExcerpt(option);
+  const fallback =
+    mode === 'extensive'
+      ? getExtensivePublicDomainExcerpt(option)
+      : getVerifiedClassicExcerpt(option);
+  return cardExcerpt || fallback;
 }
 
 function isArchiveOption(option: AudiobookOption): boolean {
@@ -720,11 +732,15 @@ export function TeacherCoDesign({
     stopPreviewAudio();
     setSourceQualityError(null);
     const initialWords = item.excerptText.trim().split(/\s+/).filter(Boolean).length;
+    const localFallback =
+      mode === 'extensive'
+        ? getExtensivePublicDomainExcerpt(item)
+        : getVerifiedClassicExcerpt(item);
     if (
       item.sourceType !== 'ted' &&
       initialWords === 0 &&
       !item.textUrl &&
-      !getVerifiedClassicExcerpt(item)
+      !localFallback
     ) {
       setArchiveError('No readable narrative excerpt is available for this title.');
       return;
@@ -737,7 +753,7 @@ export function TeacherCoDesign({
     });
     try {
       let originalText = isArchiveOption(item)
-        ? getVerifiedCuratedExcerpt(item)
+        ? getVerifiedCuratedExcerpt(item, mode)
         : sanitizeSourceText(item.excerptText);
       let extractionTraceNote =
         isArchiveOption(item) && !item.textUrl && originalText
@@ -753,7 +769,7 @@ export function TeacherCoDesign({
         );
         const cleanedFetched = sanitizeSourceText(fetched.excerpt);
         extractionTraceNote = fetched.traceNote ?? '';
-        const curatedFallback = getVerifiedCuratedExcerpt(item);
+        const curatedFallback = getVerifiedCuratedExcerpt(item, mode);
         if (cleanedFetched.length >= 80 && findUncleanSourceIssues(cleanedFetched).length === 0) {
           originalText = cleanedFetched;
         } else if (curatedFallback) {
@@ -1012,7 +1028,11 @@ export function TeacherCoDesign({
       combinedCurated.length > 0
         ? combinedCurated
         : [...CURATED_TED_TALKS, ...STUDIO_CURATED_PASSAGES].filter((p) => p.mode === mode);
-    const mappedArchive = archiveItems.map(applyCardState);
+    const allArchiveItems =
+      mode === 'extensive'
+        ? archiveItems.filter((item) => !isAudioPreviewOnly(item))
+        : archiveItems;
+    const mappedArchive = allArchiveItems.map(applyCardState);
     return mappedArchive.length > 0
       ? [...base.map(applyCardState), ...mappedArchive]
       : base.map(applyCardState);
@@ -1066,7 +1086,7 @@ export function TeacherCoDesign({
       const validOverride =
         overrideText.length >= 80 && findUncleanSourceIssues(overrideText).length === 0;
       const verifiedArchiveExcerpt = isArchiveOption(option)
-        ? getVerifiedCuratedExcerpt(option)
+        ? getVerifiedCuratedExcerpt(option, mode)
         : sanitizeSourceText(option.excerptText);
       let activeExcerpt =
         validOverride ? overrideText : verifiedArchiveExcerpt;
@@ -1084,7 +1104,7 @@ export function TeacherCoDesign({
         );
         const cleanedFetched = sanitizeSourceText(realExcerpt.excerpt);
         extractionTraceNote = realExcerpt.traceNote ?? '';
-        const curatedFallback = getVerifiedCuratedExcerpt(option);
+        const curatedFallback = getVerifiedCuratedExcerpt(option, mode);
         if (cleanedFetched.length >= 80 && findUncleanSourceIssues(cleanedFetched).length === 0) {
           activeExcerpt = cleanedFetched;
           setArchiveItems((items) =>
@@ -1747,6 +1767,10 @@ export function TeacherCoDesign({
 
   const tedModeCount = CURATED_TED_TALKS.filter((p) => p.mode === mode).length;
   const origModeCount = STUDIO_CURATED_PASSAGES.filter((p) => p.mode === mode).length;
+  const extensiveArchiveCount =
+    mode === 'extensive'
+      ? archiveItems.filter((item) => !isAudioPreviewOnly(item)).length
+      : archiveItems.length;
   function handleRetryFallback() {
     if (!fallbackNotice) return;
     const notice = fallbackNotice;
@@ -2037,7 +2061,7 @@ export function TeacherCoDesign({
                   }`}
                 >
                   All {mode === 'extensive' ? 'Extensive' : 'Intensive'} (
-                  {loadingArchive ? '…' : tedModeCount + origModeCount + archiveItems.length})
+                  {loadingArchive ? '…' : tedModeCount + origModeCount + extensiveArchiveCount})
                 </button>
                 <button
                   type="button"
@@ -2262,12 +2286,18 @@ export function TeacherCoDesign({
                   item.sourceType === 'ted' && (Boolean(item.videoId) || Boolean(parsedTedUrl));
                 const coverSrc = resolveStoryIllustration(item);
                 const wordCount = item.excerptText.trim().split(/\s+/).filter(Boolean).length;
+                const isAudioPreview = isAudioPreviewOnly(item);
+                const listeningMinutes = estimateListeningMinutes(wordCount);
                 const noReadableText = !isTed && wordCount === 0;
+                const localArchiveFallback =
+                  mode === 'extensive'
+                    ? getExtensivePublicDomainExcerpt(item)
+                    : getVerifiedClassicExcerpt(item);
                 const noNarrativeAvailable =
                   noReadableText &&
                   isArchiveOption(item) &&
                   !item.textUrl &&
-                  !getVerifiedClassicExcerpt(item);
+                  !localArchiveFallback;
 
                 const previewEmbedSrc = item.videoId
                   ? `https://www.youtube-nocookie.com/embed/${item.videoId}?autoplay=1&rel=0&cc_load_policy=1&start=${item.startSeconds ?? 0}${
@@ -2302,14 +2332,22 @@ export function TeacherCoDesign({
                           >
                             {isCuratedForCurrentLevel
                               ? `Curated · CEFR ${cefrLevel}`
-                              : isArchiveOriginal
-                                ? 'Original Book Excerpt'
-                                : isTed
-                                  ? `TED · CEFR ${item.cefrLevel}`
-                                  : `CEFR ${item.cefrLevel}`}
+                              : isAudioPreview
+                                ? 'LibriVox Audio'
+                                : isArchiveOriginal
+                                  ? 'Original Book Excerpt'
+                                  : isTed
+                                    ? `TED · CEFR ${item.cefrLevel}`
+                                    : `CEFR ${item.cefrLevel}`}
                           </span>
                           <span className="px-2 py-0.5 rounded bg-[#F6F7F9] text-[#525B6B] capitalize">
-                            {item.mode} · {isTed ? `${item.durationMinutes}m` : `${wordCount}w`}
+                            {isTed
+                              ? `${item.durationMinutes}m`
+                              : isAudioPreview
+                                ? `Audio Preview · ${wordCount}w`
+                                : item.mode === 'extensive'
+                                  ? `Extensive · ${wordCount}w · ~${listeningMinutes} min`
+                                  : `${item.mode} · ${wordCount}w`}
                           </span>
                         </div>
                         <span className="text-[#244372] font-medium">

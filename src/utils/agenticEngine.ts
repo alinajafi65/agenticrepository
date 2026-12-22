@@ -9,11 +9,17 @@ import type {
 } from '../types';
 import { resolveStoryIllustration } from './storyMedia';
 import {
+  extractNarrativeExcerpt,
   findUncleanSourceIssues,
   sanitizeSourceText,
   truncateAtSentenceBoundary,
 } from './sourceText';
 import { getVerifiedClassicExcerpt } from './archiveFallback';
+import {
+  countPassageWords,
+  estimateListeningMinutes,
+  getExtensivePublicDomainExcerpt,
+} from '../data/extensivePublicDomain';
 
 export type NarratorVoiceName = 'Aoede' | 'Kore' | 'Puck' | 'Charon' | 'Zephyr' | 'Fenrir';
 
@@ -579,31 +585,9 @@ export async function adaptPassageWithAgent(params: {
 }
 
 function cleanGutenbergRawText(raw: string, mode: ListeningMode): string {
-  const targetWords = mode === 'extensive' ? 240 : 120;
-  const body = sanitizeSourceText(raw);
-
-  const rawParagraphs = body
-    .split(/\n{2,}/)
-    .map((p) => p.replace(/\s+/g, ' ').trim())
-    .filter(Boolean);
-
-  const narrativeParagraphs: string[] = [];
-  let wordCount = 0;
-
-  for (const p of rawParagraphs) {
-    if (p.length < 70) continue;
-    if (/^(chapter|book|part|act|scene|volume|contents|preface|introduction|produced by|transcriber)/i.test(p)) {
-      continue;
-    }
-    if (/^[IVXLCDM]+\.?\s*$/.test(p)) continue;
-    if ((p.match(/[A-Z]/g)?.length ?? 0) > p.length * 0.45) continue;
-
-    narrativeParagraphs.push(p);
-    wordCount += p.split(/\s+/).filter(Boolean).length;
-    if (wordCount >= targetWords) break;
-  }
-
-  return narrativeParagraphs.join('\n\n').trim();
+  return mode === 'extensive'
+    ? extractNarrativeExcerpt(raw, 500, 600)
+    : extractNarrativeExcerpt(raw, 150, 180);
 }
 
 export async function fetchGutenbergExcerpt(
@@ -622,46 +606,65 @@ export async function fetchGutenbergExcerptWithTrace(
   mode: ListeningMode,
   title = ''
 ): Promise<{ excerpt: string; traceNote?: string }> {
-  const verifiedClassicExcerpt = title ? getVerifiedClassicExcerpt({ title }) : '';
+  const extensiveFallback = mode === 'extensive' && title ? getExtensivePublicDomainExcerpt({ title }) : '';
+  const verifiedClassicExcerpt =
+    mode === 'intensive' && title ? getVerifiedClassicExcerpt({ title }) : '';
   if (verifiedClassicExcerpt) {
     return {
       excerpt: verifiedClassicExcerpt,
       traceNote: 'The verified narrative opening was used for this known classic.',
     };
   }
-  if (!textUrl) return { excerpt: '' };
+  if (!textUrl) {
+    return {
+      excerpt: extensiveFallback,
+      traceNote: extensiveFallback
+        ? 'No matching live Gutenberg text was available; an extensive public-domain passage was used.'
+        : undefined,
+    };
+  }
   const cacheKey = `${textUrl}::${mode}::${title.toLowerCase()}`;
   const cached = gutenbergCache.get(cacheKey);
   if (cached) return { excerpt: cached, traceNote: gutenbergTraceNotes.get(cacheKey) };
+
+  const fallbackResult = (traceNote?: string) => ({
+    excerpt: extensiveFallback,
+    traceNote:
+      extensiveFallback
+        ? traceNote ||
+          'The live archive extract was too short or unavailable; an extensive public-domain passage was used.'
+        : traceNote,
+  });
 
   try {
     const res = await fetch('/api/gutenberg/excerpt', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ textUrl, title }),
+      body: JSON.stringify({ textUrl, title, mode }),
     });
     const data = (await res.json()) as { excerpt?: string | null; traceNote?: string };
-    if (!res.ok) return { excerpt: '', traceNote: data.traceNote };
-    const cleaned = data.excerpt
-      ? truncateAtSentenceBoundary(cleanGutenbergRawText(data.excerpt, mode), 1000)
-      : '';
+    if (!res.ok) return fallbackResult(data.traceNote);
+    const cleaned = data.excerpt ? cleanGutenbergRawText(data.excerpt, mode) : '';
+    const words = countPassageWords(cleaned);
+    const minimumWords = mode === 'extensive' ? 150 : 120;
     if (
-      cleaned.length >= 90 &&
+      words >= minimumWords &&
       findUncleanSourceIssues(cleaned).length === 0
     ) {
       gutenbergCache.set(cacheKey, cleaned);
       if (data.traceNote) gutenbergTraceNotes.set(cacheKey, data.traceNote);
       return { excerpt: cleaned, traceNote: data.traceNote };
     }
-    return {
-      excerpt: '',
-      traceNote: data.traceNote || 'The live archive extract did not pass narrative text validation.',
-    };
+    if (mode === 'extensive' && words > 0 && words < 150 && !extensiveFallback) {
+      return { excerpt: cleaned, traceNote: data.traceNote };
+    }
+    return fallbackResult(
+      data.traceNote || 'The live archive extract did not pass narrative text validation.'
+    );
   } catch {
-    return {
-      excerpt: '',
-      traceNote: 'The live archive extract could not be fetched; a verified excerpt was used when available.',
-    };
+    return fallbackResult(
+      'The live archive extract could not be fetched; a verified excerpt was used when available.'
+    );
   }
 }
 
@@ -758,30 +761,61 @@ export async function fetchPublicArchiveCatalog(params: {
         };
       });
       const itemsWithText = await Promise.all(items.map(async (item) => {
-        const verifiedFallback = item.excerptText || getVerifiedClassicExcerpt(item);
+        const modeFallback =
+          mode === 'extensive'
+            ? getExtensivePublicDomainExcerpt(item)
+            : item.excerptText || getVerifiedClassicExcerpt(item);
+        const serverExcerpt = sanitizeSourceText(item.excerptText || '');
+        const serverWords = countPassageWords(serverExcerpt);
+        const serverExcerptUsable =
+          serverExcerpt.length >= 80 &&
+          (mode === 'extensive' ? serverWords >= 150 : true) &&
+          findUncleanSourceIssues(serverExcerpt).length === 0;
+
+        let finalExcerpt = '';
         if (!item.textUrl) {
-          return { ...item, excerptText: verifiedFallback };
+          finalExcerpt = serverExcerptUsable ? serverExcerpt : modeFallback;
+        } else if (serverExcerptUsable) {
+          finalExcerpt = serverExcerpt;
+        } else {
+          const fetched = await fetchGutenbergExcerptWithTrace(
+            item.textUrl,
+            cefrLevel,
+            mode,
+            item.title
+          );
+          const excerpt = cleanGutenbergRawText(fetched.excerpt, mode);
+          const excerptWords = countPassageWords(excerpt);
+          const minimumWords = mode === 'extensive' ? 150 : 120;
+          if (
+            excerpt.length >= 80 &&
+            excerptWords >= minimumWords &&
+            findUncleanSourceIssues(excerpt).length === 0
+          ) {
+            finalExcerpt = excerpt;
+          } else if (mode === 'extensive' && excerptWords > 0 && excerptWords < 150) {
+            finalExcerpt = excerpt;
+          } else {
+            finalExcerpt = modeFallback;
+          }
         }
-        if (item.excerptText && item.excerptText.length >= 80 && findUncleanSourceIssues(item.excerptText).length === 0) {
-          return item;
+
+        if (!finalExcerpt && mode === 'extensive' && item.sourceType === 'librivox') {
+          const blurb = sanitizeSourceText(item.excerptText || item.description || '');
+          if (blurb && findUncleanSourceIssues(blurb).length === 0) {
+            finalExcerpt = truncateAtSentenceBoundary(blurb, 600);
+          }
         }
-        const fetched = await fetchGutenbergExcerptWithTrace(
-          item.textUrl,
-          cefrLevel,
-          mode,
-          item.title
-        );
-        const excerpt = truncateAtSentenceBoundary(
-          cleanGutenbergRawText(fetched.excerpt, mode),
-          1000
-        );
-        if (
-          excerpt.length >= 80 &&
-          findUncleanSourceIssues(excerpt).length === 0
-        ) {
-          return { ...item, excerptText: excerpt };
-        }
-        return { ...item, excerptText: verifiedFallback };
+
+        const finalWords = countPassageWords(finalExcerpt);
+        return {
+          ...item,
+          excerptText: finalExcerpt,
+          durationMinutes:
+            mode === 'extensive' && finalWords > 0
+              ? estimateListeningMinutes(finalWords)
+              : item.durationMinutes,
+        };
       }));
       const readableItems = itemsWithText.filter(
         (item) => item.excerptText.trim().split(/\s+/).filter(Boolean).length > 0

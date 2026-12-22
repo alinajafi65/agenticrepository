@@ -8,6 +8,7 @@ const NARRATIVE_START_HEADING =
   /^\s*(?:chapter\s+(?:1|i|first|one)|letter\s+(?:1|i|first|one))\b/i;
 const INDEX_HEADING =
   /^\s*(?:chapter|letter|book|part|volume)\s+(?:\d+|[ivxlcdm]+|the\s+\w+)\s*[.:—-]?\s*$/i;
+const ROMAN_HEADING = /^\s*[IVXLCDM]+\.(?:\s+.*)?\s*$/;
 const FRONT_MATTER_HEADING =
   /^\s*(?:table of )?contents\b|^\s*(?:dedication|acknowledg(?:e)?ments?|preface|foreword|introduction)\s*[.:—-]?\s*$/i;
 const BOILERPLATE_LINE =
@@ -106,12 +107,18 @@ export function sanitizeSourceText(raw: string): string {
 
   for (const rawLine of lines) {
     const line = rawLine.trim();
-    if (!line || BOILERPLATE_LINE.test(line)) continue;
+    if (!line) {
+      if (kept.length > 0 && kept[kept.length - 1] !== '') kept.push('');
+      continue;
+    }
+    if (BOILERPLATE_LINE.test(line)) continue;
     if (isDenseIndexLine(line)) continue;
 
     if (FRONT_MATTER_HEADING.test(line)) {
-      skippingFrontMatter = !/contents/i.test(line);
-      skippingContents = /contents/i.test(line);
+      const isContents = /contents/i.test(line);
+      if (isContents) kept.length = 0;
+      skippingFrontMatter = !isContents;
+      skippingContents = isContents;
       continue;
     }
 
@@ -121,12 +128,12 @@ export function sanitizeSourceText(raw: string): string {
     }
 
     if (skippingContents) {
-      if (INDEX_HEADING.test(line)) continue;
+      if (INDEX_HEADING.test(line) || ROMAN_HEADING.test(line)) continue;
       if (SECTION_HEADING.test(line)) continue;
       skippingContents = false;
     }
 
-    if (INDEX_HEADING.test(line)) continue;
+    if (INDEX_HEADING.test(line) || ROMAN_HEADING.test(line)) continue;
     kept.push(rawLine);
   }
 
@@ -178,6 +185,46 @@ export function findUncleanSourceIssues(text: string): string[] {
     issues.push('The passage ends mid-clause or without terminal punctuation.');
   }
   return issues;
+}
+
+export function extractNarrativeExcerpt(raw: string, targetWords: number, maxWords: number): string {
+  const body = sanitizeSourceText(raw);
+  const paragraphs = body
+    .split(/\n{2,}/)
+    .map((p) => p.replace(/\s+/g, ' ').trim())
+    .filter((p) => {
+      if (p.length < 70) return false;
+      if (/^(chapter|book|part|act|scene|volume|contents|preface|introduction|produced by|transcriber)/i.test(p)) {
+        return false;
+      }
+      if (/^[IVXLCDM]+\.?\s*$/.test(p)) return false;
+      if ((p.match(/[A-Z]/g)?.length ?? 0) > p.length * 0.45) return false;
+      return true;
+    });
+  if (paragraphs.length === 0) return '';
+
+  const text = paragraphs.join(' ').replace(/\s+/g, ' ').trim();
+  const protectedText = text.replace(
+    /\b(Mr|Mrs|Ms|Dr|St|Mt|Jr|Sr|Capt|Col|Gen|Lieut|Rev|Hon)\./g,
+    '$1\u0000'
+  );
+  const sentences = protectedText
+    .match(/[^.!?]+[.!?]+["'’”)]*|[^.!?]+$/g)
+    ?.map((sentence) => sentence.replace(/\u0000/g, '.').trim())
+    .filter(Boolean);
+  if (!sentences || sentences.length === 0) return '';
+
+  const selected: string[] = [];
+  let wordCount = 0;
+  for (const sentence of sentences) {
+    const words = sentence.split(/\s+/).filter(Boolean).length;
+    if (selected.length > 0 && wordCount + words > maxWords) break;
+    selected.push(sentence);
+    wordCount += words;
+    if (wordCount >= targetWords) break;
+  }
+
+  return truncateAtSentenceBoundary(selected.join(' '), Number.MAX_SAFE_INTEGER);
 }
 
 export function truncateAtSentenceBoundary(text: string, maxLength: number): string {

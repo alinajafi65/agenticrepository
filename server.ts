@@ -5,11 +5,16 @@ import { fileURLToPath } from 'node:url';
 import { createServer as createViteServer } from 'vite';
 import { GoogleGenAI } from '@google/genai';
 import {
+  extractNarrativeExcerpt,
   findUncleanSourceIssues,
   sanitizeSourceText,
   truncateAtSentenceBoundary,
 } from './src/utils/sourceText';
 import { getVerifiedClassicExcerpt } from './src/utils/archiveFallback';
+import {
+  countPassageWords,
+  getExtensivePublicDomainExcerpt,
+} from './src/data/extensivePublicDomain';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -407,21 +412,18 @@ function setArchiveCache(key: string, value: Record<string, unknown>) {
   archiveSearchCache.set(key, { expiresAt: Date.now() + ARCHIVE_CACHE_TTL_MS, value });
 }
 
-function cleanGutenbergExcerpt(rawText: string): string {
-  const paragraphs = sanitizeSourceText(rawText)
-    .split(/\n{2,}/)
-    .map((p) => p.replace(/\s+/g, ' ').trim())
-    .filter((p) => p.length >= 120);
-  const targetWords = 130;
-  const selected: string[] = [];
-  let wordCount = 0;
-  for (const paragraph of paragraphs) {
-    selected.push(paragraph);
-    wordCount += paragraph.split(/\s+/).filter(Boolean).length;
-    if (wordCount >= targetWords) break;
-  }
-  const excerpt = truncateAtSentenceBoundary(selected.join(' '), 1000);
-  return excerpt.length >= 80 && findUncleanSourceIssues(excerpt).length === 0 ? excerpt : '';
+function cleanGutenbergExcerpt(rawText: string, mode: 'intensive' | 'extensive' = 'intensive'): string {
+  const excerpt =
+    mode === 'extensive'
+      ? extractNarrativeExcerpt(rawText, 500, 600)
+      : extractNarrativeExcerpt(rawText, 150, 180);
+  const words = countPassageWords(excerpt);
+  const minimumWords = mode === 'extensive' ? 150 : 80;
+  return excerpt.length >= 80 &&
+    words >= minimumWords &&
+    findUncleanSourceIssues(excerpt).length === 0
+    ? excerpt
+    : '';
 }
 
 function isAllowedGutenbergHost(rawUrl: string): boolean {
@@ -1004,11 +1006,13 @@ async function startServer() {
   app.post('/api/gutenberg/excerpt', async (req, res) => {
     const textUrl = String(req.body?.textUrl ?? '').trim();
     const title = String(req.body?.title ?? '').trim();
+    const mode = req.body?.mode === 'extensive' ? 'extensive' : 'intensive';
     if (!textUrl || !isAllowedGutenbergHost(textUrl)) {
       res.status(400).json({ error: 'Only Project Gutenberg URLs are supported.', excerpt: null });
       return;
     }
-    const verifiedClassicExcerpt = title ? getVerifiedClassicExcerpt({ title }) : '';
+    const verifiedClassicExcerpt =
+      mode === 'intensive' && title ? getVerifiedClassicExcerpt({ title }) : '';
     if (verifiedClassicExcerpt) {
       res.json({
         excerpt: verifiedClassicExcerpt,
@@ -1016,6 +1020,8 @@ async function startServer() {
       });
       return;
     }
+    const extensiveFallback =
+      mode === 'extensive' && title ? getExtensivePublicDomainExcerpt({ title }) : '';
     try {
       const sourceUrl = textUrl.replace(/^http:\/\//i, 'https://');
       const alternateUrl = getAlternateGutenbergTextUrl(sourceUrl);
@@ -1045,7 +1051,7 @@ async function startServer() {
 
           const rawText = await resp.text();
           const chunkStart = resp.status === 200 ? attempt.start : 0;
-          const excerpt = cleanGutenbergExcerpt(rawText.slice(chunkStart, chunkStart + 32000));
+          const excerpt = cleanGutenbergExcerpt(rawText.slice(chunkStart, chunkStart + 32000), mode);
           if (!excerpt) continue;
 
           res.json({
@@ -1059,12 +1065,26 @@ async function startServer() {
       }
 
       traceNote = 'Live Gutenberg text remained unavailable or unclean after alternate slices were checked.';
+      if (extensiveFallback) {
+        res.json({
+          excerpt: extensiveFallback,
+          traceNote: 'Live Gutenberg text was unavailable or too short; an extensive public-domain passage was used.',
+        });
+        return;
+      }
       res.status(422).json({
         error: { code: 'GUTENBERG_EXCERPT_UNAVAILABLE', message: 'No clean readable excerpt was found.' },
         excerpt: null,
         traceNote,
       });
     } catch {
+      if (extensiveFallback) {
+        res.json({
+          excerpt: extensiveFallback,
+          traceNote: 'Live Gutenberg text could not be fetched; an extensive public-domain passage was used.',
+        });
+        return;
+      }
       res.status(502).json({
         error: { code: 'GUTENBERG_EXCERPT_UNAVAILABLE', message: 'Timed out contacting Project Gutenberg.' },
         excerpt: null,
