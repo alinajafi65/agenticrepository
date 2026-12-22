@@ -48,6 +48,7 @@ import {
   sentenceKeyWords,
 } from '../utils/learnerMemory';
 import { resolveStoryIllustration } from '../utils/storyMedia';
+import { resolveAnimatedEmbedSource } from '../utils/animatedEmbed';
 
 interface ListeningWorkspaceProps {
   assignment: Assignment;
@@ -106,10 +107,45 @@ type ResolvedVideoMedia =
       embedUrl: string;
       externalUrl: string;
       providerLabel: string;
+    }
+  | {
+      kind: 'animated_embed';
+      embedUrl: string;
+      externalUrl: string;
+      providerLabel: string;
+    }
+  | {
+      kind: 'mp4';
+      videoUrl: string;
+      externalUrl: string;
+      providerLabel: string;
     };
 
 function resolveVideoMedia(assignment: Assignment): ResolvedVideoMedia | null {
   const rawUrl = (assignment.audioUrl ?? '').trim();
+
+  if (assignment.sourceType === 'animated' && assignment.embedType) {
+    const source = resolveAnimatedEmbedSource(
+      assignment.embedType,
+      assignment.videoUrl ?? rawUrl
+    );
+    if (!source) return null;
+    const providerLabel = assignment.attribution || 'Animated Story';
+    if (source.kind === 'iframe') {
+      return {
+        kind: 'animated_embed',
+        embedUrl: source.embedUrl,
+        externalUrl: rawUrl.startsWith('http') ? rawUrl : source.embedUrl,
+        providerLabel,
+      };
+    }
+    return {
+      kind: 'mp4',
+      videoUrl: source.videoUrl,
+      externalUrl: rawUrl.startsWith('http') ? rawUrl : source.videoUrl,
+      providerLabel,
+    };
+  }
 
   if (assignment.videoId && assignment.videoId.trim()) {
     const cleanId = assignment.videoId.trim();
@@ -223,6 +259,9 @@ export function ListeningWorkspace({
 
   const isVideoMode = Boolean(videoMedia) && !useAudioFallback;
   const isYouTubePlayer = videoMedia?.kind === 'youtube' && !useAudioFallback;
+  const isMp4Player = videoMedia?.kind === 'mp4' && !useAudioFallback;
+  const isAnimatedVideo =
+    videoMedia?.kind === 'animated_embed' || videoMedia?.kind === 'mp4';
 
   const clipStart = Math.max(
     0,
@@ -253,6 +292,8 @@ export function ListeningWorkspace({
 
   // Audio playback, sentence jump, & A–B Loop state
   const htmlAudioRef = useRef<HTMLAudioElement | null>(null);
+  const mp4VideoRef = useRef<HTMLVideoElement | null>(null);
+  const lastMp4TimeRef = useRef<number>(0);
   const stopFlagRef = useRef<boolean>(false);
   const [isPlaying, setIsPlaying] = useState(false);
   const [narratorVoice, setNarratorVoice] = useState<NarratorVoiceName>(
@@ -444,12 +485,12 @@ export function ListeningWorkspace({
   }, [isYouTubePlayer, videoMedia, stage, clipStart, clipEnd]);
 
   useEffect(() => {
-    if (!isPlaying) return;
+    if (!isPlaying || isMp4Player) return;
     const interval = window.setInterval(() => {
       setSecondsListened((prev) => prev + 1);
     }, 1000);
     return () => window.clearInterval(interval);
-  }, [isPlaying]);
+  }, [isPlaying, isMp4Player]);
 
   useEffect(() => {
     return () => stopAllAudio();
@@ -469,11 +510,81 @@ export function ListeningWorkspace({
       htmlAudioRef.current.src = '';
       htmlAudioRef.current = null;
     }
+    if (mp4VideoRef.current) {
+      mp4VideoRef.current.pause();
+      lastMp4TimeRef.current = mp4VideoRef.current.currentTime;
+    }
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel();
     }
     setIsPlaying(false);
     setAudioSourceLabel('');
+  }
+
+  function handleMp4Play() {
+    const video = mp4VideoRef.current;
+    if (!video) return;
+    if (clipEnd && video.currentTime >= clipEnd) {
+      video.currentTime = clipStart;
+    } else if (clipStart > 0 && video.currentTime < clipStart) {
+      video.currentTime = clipStart;
+    }
+    lastMp4TimeRef.current = video.currentTime;
+    setIsPlaying(true);
+    if (video.currentTime <= clipStart + 1) {
+      setFullReplayCount((c) => c + 1);
+    }
+  }
+
+  function handleMp4Pause() {
+    const video = mp4VideoRef.current;
+    setIsPlaying(false);
+    if (video && !video.ended) {
+      setPauseResumeCount((c) => c + 1);
+    }
+  }
+
+  function handleMp4Ended() {
+    setIsPlaying(false);
+    setFullReplayCount((c) => Math.max(1, c));
+    setActiveSentenceIdx(0);
+  }
+
+  function handleMp4TimeUpdate() {
+    const video = mp4VideoRef.current;
+    if (!video) return;
+    const current = video.currentTime;
+    const last = lastMp4TimeRef.current;
+    const delta = current - last;
+    // Exact active listening time: count forward playback only, not seeks.
+    if (delta > 0 && delta < 2) {
+      setSecondsListened((prev) => prev + delta);
+    }
+    lastMp4TimeRef.current = current;
+
+    if (clipEnd && current >= clipEnd) {
+      video.pause();
+      setIsPlaying(false);
+      setActiveSentenceIdx(0);
+      return;
+    }
+    if (clipStart > 0 && current < clipStart) {
+      video.currentTime = clipStart;
+      lastMp4TimeRef.current = clipStart;
+      return;
+    }
+    const duration = video.duration;
+    if (duration && Number.isFinite(duration)) {
+      const ratio = Math.min(1, Math.max(0, current / duration));
+      const idx = Math.min(
+        transcriptSentences.length - 1,
+        Math.max(
+          0,
+          sentenceCharWeights.findIndex((w) => ratio >= w.startRatio && ratio <= w.endRatio)
+        )
+      );
+      setActiveSentenceIdx(idx >= 0 ? idx : 0);
+    }
   }
 
   async function startNaturalPlayback(
@@ -632,6 +743,16 @@ export function ListeningWorkspace({
       return;
     }
 
+    if (isMp4Player && mp4VideoRef.current) {
+      if (mp4VideoRef.current.paused) {
+        setPauseResumeCount((c) => c + 1);
+        void mp4VideoRef.current.play();
+      } else {
+        mp4VideoRef.current.pause();
+      }
+      return;
+    }
+
     if (isPlaying) {
       stopAllAudio();
     } else {
@@ -646,6 +767,15 @@ export function ListeningWorkspace({
       setFullReplayCount((c) => c + 1);
       ytPlayerRef.current.seekTo(clipStart, true);
       ytPlayerRef.current.playVideo();
+      return;
+    }
+
+    if (isMp4Player && mp4VideoRef.current) {
+      const video = mp4VideoRef.current;
+      video.currentTime = clipStart;
+      lastMp4TimeRef.current = clipStart;
+      setFullReplayCount((c) => c + 1);
+      void video.play();
       return;
     }
 
@@ -726,6 +856,9 @@ export function ListeningWorkspace({
     }
     if (htmlAudioRef.current) {
       htmlAudioRef.current.playbackRate = nextSpeed;
+    }
+    if (mp4VideoRef.current) {
+      mp4VideoRef.current.playbackRate = nextSpeed;
     }
   }
 
@@ -870,6 +1003,8 @@ export function ListeningWorkspace({
         sourceType: 'custom',
         sourceLabel: `Agent-adapted passage · CEFR ${nextLevel}`,
         videoId: undefined,
+        embedType: undefined,
+        videoUrl: undefined,
         startSeconds: undefined,
         endSeconds: undefined,
         attribution: undefined,
@@ -1245,10 +1380,14 @@ export function ListeningWorkspace({
           >
             {hasPreListening
               ? isVideoMode
-                ? '2. TED Video & Study Notes'
+                ? isAnimatedVideo
+                  ? '2. Animated Story & Study Notes'
+                  : '2. TED Video & Study Notes'
                 : '2. Audio & Live Transcript'
               : isVideoMode
-                ? '1. TED Video & Study Notes'
+                ? isAnimatedVideo
+                  ? '1. Animated Story & Study Notes'
+                  : '1. TED Video & Study Notes'
                 : '1. Audio & Live Transcript'}
           </button>
           <button
@@ -1276,7 +1415,8 @@ export function ListeningWorkspace({
         )}
         <div className="space-y-1 flex-1">
           <p className="text-xs font-mono text-[#525B6B]">
-            {videoMedia ? 'TED VIDEO · ' : ''}CEFR {assignment.cefrLevel} · {assignment.mode} ·{' '}
+            {videoMedia ? (isAnimatedVideo ? 'ANIMATED STORY · ' : 'TED VIDEO · ') : ''}CEFR{' '}
+            {assignment.cefrLevel} · {assignment.mode} ·{' '}
             {assignment.durationMinutes} min
           </p>
           <h1 className="font-display text-2xl sm:text-3xl font-semibold text-[#141923]">
@@ -1340,7 +1480,11 @@ export function ListeningWorkspace({
               onClick={() => setStage('listen')}
               className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium text-white bg-[#244372] rounded-lg hover:bg-[#1B3459] cursor-pointer"
             >
-              {isVideoMode ? 'Proceed to TED Video' : 'Proceed to Audio & Live Transcript'}
+              {isVideoMode
+                ? isAnimatedVideo
+                  ? 'Proceed to Animated Story'
+                  : 'Proceed to TED Video'
+                : 'Proceed to Audio & Live Transcript'}
               <ArrowRight aria-hidden="true" className="w-4 h-4" />
             </button>
           </div>
@@ -1375,7 +1519,7 @@ export function ListeningWorkspace({
                   }`}
                 >
                   <Video aria-hidden="true" className="w-3.5 h-3.5" />
-                  TED Video Player
+                  {isAnimatedVideo ? 'Animation Player' : 'TED Video Player'}
                 </button>
                 <button
                   type="button"
@@ -1399,7 +1543,7 @@ export function ListeningWorkspace({
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#244372] bg-[#EDF2F8] border border-[#CBD1DC] rounded-lg hover:bg-[#DFE8F4]"
               >
                 <ExternalLink aria-hidden="true" className="w-3.5 h-3.5" />
-                Open on TED / YouTube
+                {isAnimatedVideo ? 'Open Original Video' : 'Open on TED / YouTube'}
               </a>
             </div>
           )}
@@ -1409,6 +1553,30 @@ export function ListeningWorkspace({
               <div className="w-full aspect-video rounded-xl overflow-hidden border border-[#CBD1DC] bg-black">
                 {videoMedia.kind === 'youtube' ? (
                   <div ref={ytContainerRef} className="w-full h-full" />
+                ) : videoMedia.kind === 'mp4' ? (
+                  <video
+                    ref={mp4VideoRef}
+                    src={videoMedia.videoUrl}
+                    title={assignment.title}
+                    controls
+                    playsInline
+                    preload="metadata"
+                    className="w-full h-full"
+                    onLoadedMetadata={(e) => {
+                      const video = e.currentTarget;
+                      if (
+                        clipStart > 0 &&
+                        clipStart < (Number.isFinite(video.duration) ? video.duration : Infinity)
+                      ) {
+                        video.currentTime = clipStart;
+                      }
+                      lastMp4TimeRef.current = video.currentTime;
+                    }}
+                    onPlay={handleMp4Play}
+                    onPause={handleMp4Pause}
+                    onEnded={handleMp4Ended}
+                    onTimeUpdate={handleMp4TimeUpdate}
+                  />
                 ) : (
                   <iframe
                     src={videoMedia.embedUrl}
@@ -1436,7 +1604,7 @@ export function ListeningWorkspace({
                   rel="noopener noreferrer"
                   className="font-medium text-[#244372] underline underline-offset-4"
                 >
-                  Open on TED / YouTube
+                  {isAnimatedVideo ? 'Open Original Video' : 'Open on TED / YouTube'}
                 </a>{' '}
                 or switch to{' '}
                 <button

@@ -61,6 +61,8 @@ import {
   getExtensivePublicDomainExcerpt,
   isAudioPreviewOnly,
 } from '../data/extensivePublicDomain';
+import { ANIMATED_STORY_OPTIONS } from '../data/animatedStories';
+import { resolveAnimatedEmbedSource } from '../utils/animatedEmbed';
 import BookJacketCover from './BookJacketCover';
 
 interface TeacherCoDesignProps {
@@ -565,7 +567,7 @@ function parseCustomVideoLink(rawUrl: string): ParsedCustomVideo | null {
   return null;
 }
 
-type SourceFilterTab = 'all' | 'ted' | 'originals' | 'archive';
+type SourceFilterTab = 'all' | 'ted' | 'animated' | 'originals' | 'archive';
 
 export function TeacherCoDesign({
   teacherId,
@@ -840,6 +842,10 @@ export function TeacherCoDesign({
       setPreviewingId(item.id);
       return;
     }
+    if (item.sourceType === 'animated') {
+      setPreviewingId(item.id);
+      return;
+    }
 
     setPreviewLoadingId(item.id);
     const activeText = isCuratedForCurrentLevel ? override.excerptText : item.excerptText;
@@ -1006,6 +1012,12 @@ export function TeacherCoDesign({
       return list.map(applyCardState);
     }
 
+    if (sourceTab === 'animated') {
+      const animatedFiltered = ANIMATED_STORY_OPTIONS.filter(matchesSearch);
+      const list = animatedFiltered.length > 0 ? animatedFiltered : ANIMATED_STORY_OPTIONS;
+      return list.map(applyCardState);
+    }
+
     if (sourceTab === 'originals') {
       const origModeFiltered = STUDIO_CURATED_PASSAGES.filter(
         (p) => p.mode === mode && matchesSearch(p)
@@ -1021,13 +1033,19 @@ export function TeacherCoDesign({
       return archiveItems.map(applyCardState);
     }
 
-    const combinedCurated = [...CURATED_TED_TALKS, ...STUDIO_CURATED_PASSAGES].filter(
-      (p) => p.mode === mode && matchesSearch(p)
-    );
+    const combinedCurated = [
+      ...CURATED_TED_TALKS,
+      ...STUDIO_CURATED_PASSAGES,
+      ...ANIMATED_STORY_OPTIONS,
+    ].filter((p) => (p.sourceType === 'animated' || p.mode === mode) && matchesSearch(p));
     const base =
       combinedCurated.length > 0
         ? combinedCurated
-        : [...CURATED_TED_TALKS, ...STUDIO_CURATED_PASSAGES].filter((p) => p.mode === mode);
+        : [
+            ...CURATED_TED_TALKS,
+            ...STUDIO_CURATED_PASSAGES,
+            ...ANIMATED_STORY_OPTIONS,
+          ].filter((p) => p.sourceType === 'animated' || p.mode === mode);
     const allArchiveItems =
       mode === 'extensive'
         ? archiveItems.filter((item) => !isAudioPreviewOnly(item))
@@ -1681,6 +1699,8 @@ export function TeacherCoDesign({
             ? `https://www.youtube.com/watch?v=${selectedPassage.videoId}`
             : ''),
         videoId: selectedPassage.videoId,
+        embedType: selectedPassage.embedType,
+        videoUrl: selectedPassage.videoUrl ?? selectedPassage.audioUrl,
         startSeconds: selectedPassage.startSeconds,
         endSeconds: selectedPassage.endSeconds,
         attribution: selectedPassage.attribution,
@@ -1766,6 +1786,7 @@ export function TeacherCoDesign({
   }
 
   const tedModeCount = CURATED_TED_TALKS.filter((p) => p.mode === mode).length;
+  const animatedCount = ANIMATED_STORY_OPTIONS.length;
   const origModeCount = STUDIO_CURATED_PASSAGES.filter((p) => p.mode === mode).length;
   const extensiveArchiveCount =
     mode === 'extensive'
@@ -2061,7 +2082,9 @@ export function TeacherCoDesign({
                   }`}
                 >
                   All {mode === 'extensive' ? 'Extensive' : 'Intensive'} (
-                  {loadingArchive ? '…' : tedModeCount + origModeCount + extensiveArchiveCount})
+                  {loadingArchive
+                    ? '…'
+                    : tedModeCount + origModeCount + animatedCount + extensiveArchiveCount})
                 </button>
                 <button
                   type="button"
@@ -2077,6 +2100,21 @@ export function TeacherCoDesign({
                 >
                   <Video aria-hidden="true" className="w-3.5 h-3.5" />
                   TED &amp; TED-Ed ({tedModeCount})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    stopPreviewAudio();
+                    setArchiveError(null);
+                    setSourceQualityError(null);
+                    setSourceTab('animated');
+                  }}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer ${
+                    sourceTab === 'animated' ? 'bg-[#5B21B6] text-white' : 'text-[#525B6B]'
+                  }`}
+                >
+                  <Sparkles aria-hidden="true" className="w-3.5 h-3.5" />
+                  Animated Stories ({animatedCount})
                 </button>
                 <button
                   type="button"
@@ -2284,6 +2322,12 @@ export function TeacherCoDesign({
                 const parsedTedUrl = item.audioUrl ? parseCustomVideoLink(item.audioUrl) : null;
                 const isTed =
                   item.sourceType === 'ted' && (Boolean(item.videoId) || Boolean(parsedTedUrl));
+                const isAnimated = item.sourceType === 'animated';
+                const isVideoCard = isTed || isAnimated;
+                const animatedEmbed = isAnimated
+                  ? resolveAnimatedEmbedSource(item.embedType, item.videoUrl ?? item.audioUrl)
+                  : null;
+                const isPlaceholderVideo = isAnimated && !animatedEmbed;
                 const coverSrc = resolveStoryIllustration(item);
                 const wordCount = item.excerptText.trim().split(/\s+/).filter(Boolean).length;
                 const isAudioPreview = isAudioPreviewOnly(item);
@@ -2305,7 +2349,9 @@ export function TeacherCoDesign({
                     }`
                   : parsedTedUrl?.kind === 'ted_talk'
                     ? parsedTedUrl.embedUrl
-                    : null;
+                    : animatedEmbed?.kind === 'iframe'
+                      ? animatedEmbed.embedUrl
+                      : null;
 
                 return (
                   <article
@@ -2325,9 +2371,11 @@ export function TeacherCoDesign({
                                 ? 'bg-[#EAF5F3] text-[#0F766E]'
                                 : isArchiveOriginal
                                   ? 'bg-[#FDF6EC] text-[#A1520B]'
-                                  : isTed
-                                    ? 'bg-[#FEE2E2] text-[#B91C1C]'
-                                    : 'bg-[#EDF2F8] text-[#244372]'
+                                  : isAnimated
+                                    ? 'bg-[#EEF2FF] text-[#3730A3]'
+                                    : isTed
+                                      ? 'bg-[#FEE2E2] text-[#B91C1C]'
+                                      : 'bg-[#EDF2F8] text-[#244372]'
                             }`}
                           >
                             {isCuratedForCurrentLevel
@@ -2336,14 +2384,18 @@ export function TeacherCoDesign({
                                 ? 'LibriVox Audio'
                                 : isArchiveOriginal
                                   ? 'Original Book Excerpt'
-                                  : isTed
-                                    ? `TED · CEFR ${item.cefrLevel}`
-                                    : `CEFR ${item.cefrLevel}`}
+                                  : isAnimated
+                                    ? `Animated · CEFR ${item.cefrLevel}`
+                                    : isTed
+                                      ? `TED · CEFR ${item.cefrLevel}`
+                                      : `CEFR ${item.cefrLevel}`}
                           </span>
                           <span className="px-2 py-0.5 rounded bg-[#F6F7F9] text-[#525B6B] capitalize">
                             {isTed
                               ? `${item.durationMinutes}m`
-                              : isAudioPreview
+                              : isAnimated
+                                ? `${item.durationMinutes} min`
+                                : isAudioPreview
                                 ? `Audio Preview · ${wordCount}w`
                                 : item.mode === 'extensive'
                                   ? `Extensive · ${wordCount}w · ~${listeningMinutes} min`
@@ -2351,11 +2403,15 @@ export function TeacherCoDesign({
                           </span>
                         </div>
                         <span className="text-[#244372] font-medium">
-                          {isTed
-                            ? 'Embedded TED Video'
-                            : item.audioUrl
-                              ? 'Public Archive Audio'
-                              : '1:1 Neural Voice Sync'}
+                          {isAnimated
+                            ? isPlaceholderVideo
+                              ? 'Placeholder Video Slot'
+                              : 'Embedded Animated Story'
+                            : isTed
+                              ? 'Embedded TED Video'
+                              : item.audioUrl
+                                ? 'Public Archive Audio'
+                                : '1:1 Neural Voice Sync'}
                         </span>
                       </div>
 
@@ -2367,6 +2423,17 @@ export function TeacherCoDesign({
                           {item.author} · {item.topicMatch}
                         </p>
                       </div>
+
+                      {isPlaceholderVideo && (
+                        <div
+                          role="status"
+                          className="p-2.5 rounded-lg bg-[#F5F3FF] border border-[#DDD6FE] text-[11px] text-[#5B21B6]"
+                        >
+                          {item.placeholderNote ||
+                            'Placeholder slot — add a verified Vimeo, Internet Archive, or MP4 video URL.'}{' '}
+                          The calibrated transcript and Read-Aloud audio still work.
+                        </div>
+                      )}
 
                       <div
                         className={`text-xs text-[#141923] p-3 rounded-lg border leading-relaxed max-h-56 overflow-y-auto whitespace-pre-line ${
@@ -2402,16 +2469,38 @@ export function TeacherCoDesign({
                             : '')}
                       </div>
 
-                      {isTed && isPreviewing && previewEmbedSrc ? (
-                        <div className="w-full aspect-video rounded-lg overflow-hidden border border-[#CBD1DC] bg-black">
-                          <iframe
-                            title={`Preview: ${item.title}`}
-                            src={previewEmbedSrc}
-                            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                            allowFullScreen
-                            className="w-full h-full border-0"
-                          />
-                        </div>
+                      {isVideoCard && isPreviewing ? (
+                        isAnimated && isPlaceholderVideo ? (
+                          <div className="w-full aspect-video rounded-lg overflow-hidden border border-[#DDD6FE] bg-[#F5F3FF] flex flex-col items-center justify-center gap-1.5 p-4 text-center">
+                            <span className="text-xs font-semibold text-[#5B21B6]">
+                              Animated Story video placeholder
+                            </span>
+                            <span className="text-[11px] text-[#525B6B]">
+                              {item.placeholderNote ||
+                                'Add a verified Vimeo, Internet Archive, or MP4 URL to enable Watch Clip.'}
+                            </span>
+                          </div>
+                        ) : animatedEmbed?.kind === 'mp4' ? (
+                          <div className="w-full aspect-video rounded-lg overflow-hidden border border-[#CBD1DC] bg-black">
+                            <video
+                              title={`Preview: ${item.title}`}
+                              src={animatedEmbed.videoUrl}
+                              controls
+                              playsInline
+                              className="w-full h-full"
+                            />
+                          </div>
+                        ) : previewEmbedSrc ? (
+                          <div className="w-full aspect-video rounded-lg overflow-hidden border border-[#CBD1DC] bg-black">
+                            <iframe
+                              title={`Preview: ${item.title}`}
+                              src={previewEmbedSrc}
+                              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                              allowFullScreen
+                              className="w-full h-full border-0"
+                            />
+                          </div>
+                        ) : null
                       ) : (
                         <BookJacketCover
                           src={coverSrc}
@@ -2446,12 +2535,12 @@ export function TeacherCoDesign({
                           ) : isPreviewing ? (
                             <>
                               <Pause aria-hidden="true" className="w-3.5 h-3.5 text-[#244372]" />
-                              {isTed ? 'Close Video' : 'Stop'}
+                              {isVideoCard ? 'Close Video' : 'Stop'}
                             </>
                           ) : (
                             <>
                               <Play aria-hidden="true" className="w-3.5 h-3.5 text-[#244372]" />
-                              {isTed ? 'Watch Clip' : 'Listen'}
+                              {isVideoCard ? 'Watch Clip' : 'Listen'}
                             </>
                           )}
                         </button>
@@ -2575,7 +2664,8 @@ export function TeacherCoDesign({
                 </button>
               </div>
 
-              {selectedPassage.sourceType === 'ted' && selectedPassage.videoId && (
+              {((selectedPassage.sourceType === 'ted' && selectedPassage.videoId) ||
+                (selectedPassage.sourceType === 'animated' && selectedPassage.embedType)) && (
                 <div className="grid grid-cols-2 gap-2 p-2.5 rounded-lg bg-[#FEF2F2]/70 border border-[#FECACA] text-xs">
                   <label className="flex flex-col gap-1">
                     <span className="text-[11px] text-[#7F1D1D] font-medium">
