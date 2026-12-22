@@ -141,15 +141,28 @@ const KEY_WORD_SKIP = new Set([
   'the', 'and', 'for', 'with', 'that', 'this', 'from', 'your', 'have', 'has',
   'was', 'were', 'are', 'been', 'they', 'them', 'their', 'there', 'just', 'into',
   'about', 'when', 'where', 'what', 'which', 'would', 'could', 'should', 'because',
+  'every', 'each', 'both', 'some', 'many', 'much', 'more', 'most', 'very', 'also',
+  'only', 'over', 'under', 'after', 'before', 'between', 'through', 'during',
+  'without', 'within', 'while', 'first', 'then', 'next', 'finally', 'other',
+  'another', 'such', 'than', 'these', 'those', 'being', 'does', 'doing', 'done',
+  'will', 'shall', 'might', 'must', 'can', 'here',
 ]);
 
 export function sentenceKeyWords(sentence: string): string[] {
-  const words = sentence.match(/[A-Za-z']+/g) ?? [];
+  const matches = Array.from(sentence.matchAll(/[A-Za-z']+/g));
   const unique: string[] = [];
-  for (const word of words) {
-    const clean = word.replace(/^'+|'+$/g, '');
-    if (clean.length < 4 || KEY_WORD_SKIP.has(clean.toLowerCase())) continue;
-    if (unique.some((item) => item.toLowerCase() === clean.toLowerCase())) continue;
+  for (const match of matches) {
+    const raw = match[0];
+    const index = match.index ?? 0;
+    const clean = raw.replace(/^'+|'+$/g, '');
+    if (clean.length < 4) continue;
+    const lower = clean.toLowerCase();
+    if (KEY_WORD_SKIP.has(lower)) continue;
+    const before = sentence.slice(0, index).trim();
+    const atSentenceStart = before.length === 0 || /[.!?]$/.test(before);
+    const isCapitalized = /^[A-Z]/.test(clean);
+    if (isCapitalized && (!atSentenceStart || /^[A-Z]{2,}/.test(clean))) continue;
+    if (unique.some((item) => item.toLowerCase() === lower)) continue;
     unique.push(clean);
     if (unique.length >= 5) break;
   }

@@ -3100,7 +3100,9 @@ export function TeacherCoDesign({
                       <div className="space-y-2">
                         {rosterStudents.map((stu) => {
                           const checked = selectedStudentIds.includes(stu.uid);
-                          const profileTags = listProfileTags(learnerProfiles[stu.uid]);
+                          const recurringTags = listProfileTags(
+                            learnerProfiles[stu.uid]
+                          ).filter((t) => t.recurring);
                           return (
                             <label
                               key={stu.uid}
@@ -3110,18 +3112,20 @@ export function TeacherCoDesign({
                                 <span className="font-medium text-[#141923]">
                                   {stu.displayName} ({stu.cefrLevel})
                                 </span>
-                                {profileTags.map((t) => (
-                                  <span
-                                    key={t.tag}
-                                    className={`px-2 py-0.5 rounded-md text-[10px] font-medium border ${
-                                      t.recurring
-                                        ? 'bg-[#FDF6EC] border-[#F3D5A5] text-[#A1520B]'
-                                        : 'bg-[#F6F7F9] border-[#E3E6EC] text-[#525B6B]'
-                                    }`}
-                                  >
-                                    {formatBreakdownTag(t.tag)} ×{t.count}
+                                {recurringTags.length === 0 ? (
+                                  <span className="text-[10px] text-[#525B6B]">
+                                    No recurring gaps yet
                                   </span>
-                                ))}
+                                ) : (
+                                  recurringTags.map((t) => (
+                                    <span
+                                      key={t.tag}
+                                      className="px-2 py-0.5 rounded-md text-[10px] font-medium border bg-[#FDF6EC] border-[#F3D5A5] text-[#A1520B]"
+                                    >
+                                      {formatBreakdownTag(t.tag)} ×{t.count}
+                                    </span>
+                                  ))
+                                )}
                               </div>
                               <input
                                 type="checkbox"
