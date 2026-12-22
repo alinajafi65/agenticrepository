@@ -342,12 +342,22 @@ async function findGutenbergMatch(
       title?: string;
       formats?: Record<string, string>;
     }> } | null)?.results ?? [];
-    const normalizedTitle = title.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    const normalizeTitle = (value: string) =>
+      value
+        .toLowerCase()
+        .replace(/\([^)]*\)/g, ' ')
+        .replace(/[^a-z0-9]+/g, ' ')
+        .replace(/^(?:the|a|an)\s+/, '')
+        .trim();
+    const normalizedTitle = normalizeTitle(title);
     const match = results.find((book) => {
-      const candidate = (book.title ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-      return candidate === normalizedTitle ||
-        candidate.startsWith(`${normalizedTitle} `) ||
-        normalizedTitle.startsWith(`${candidate} `);
+      const candidate = normalizeTitle(book.title ?? '');
+      return Boolean(
+        candidate &&
+          (candidate === normalizedTitle ||
+            candidate.startsWith(`${normalizedTitle} `) ||
+            normalizedTitle.startsWith(`${candidate} `))
+      );
     });
     return {
       textUrl: getPlainTextUrl(match?.formats),
@@ -826,11 +836,14 @@ async function startServer() {
             findGutenbergMatch(book.title ?? ''),
           ]);
           const secs = Number(book.totaltimesecs ?? 0);
+          const bookTitle = book.title ?? 'Public Domain Audiobook';
+          const verifiedExcerpt = getVerifiedClassicExcerpt({ title: bookTitle });
           return {
             id: `lv_${book.id ?? Math.random().toString(36).slice(2, 8)}`,
-            title: book.title ?? 'Public Domain Audiobook',
+            title: bookTitle,
             author,
             description: truncateAtSentenceBoundary(stripHtml(book.description ?? ''), 420),
+            excerptText: verifiedExcerpt,
             audioUrl: mp3 || extractArchiveAudioUrl(book),
             textUrl: gutenbergMatch.textUrl,
             illustrationUrl:
@@ -842,11 +855,12 @@ async function startServer() {
           };
         })
       );
+      const readableItems = items.filter((item) => Boolean(item.excerptText || item.textUrl));
 
       const payload = {
-        books: items,
+        books: readableItems,
         totalAvailable: 75000,
-        source: items.length > 0 ? 'librivox_live' : 'empty',
+        source: readableItems.length > 0 ? 'librivox_live' : 'empty',
         page,
         totalPages: MAX_CATALOG_PAGES,
         hasNext: items.length === ARCHIVE_PAGE_SIZE && page < MAX_CATALOG_PAGES,
@@ -932,6 +946,7 @@ async function startServer() {
           '';
         const safeTextUrl = plainTextUrl.replace(/^http:\/\//i, 'https://');
         const subjectSummary = (book.subjects ?? []).slice(0, 3).join(' · ');
+        const verifiedExcerpt = getVerifiedClassicExcerpt({ title: book.title });
         return {
           id: `pg_${book.id}`,
           title: book.title,
@@ -941,6 +956,7 @@ async function startServer() {
             (subjectSummary
               ? `Project Gutenberg classic covering: ${subjectSummary}.`
               : 'Public-domain English text from Project Gutenberg ready for read-aloud and close reading.'),
+          excerptText: verifiedExcerpt,
           audioUrl: '',
           textUrl: safeTextUrl,
           illustrationUrl: book.formats?.['image/jpeg'] || '',
@@ -950,15 +966,16 @@ async function startServer() {
           fromLiveApi: true,
         };
       });
+      const readableItems = items.filter((item) => Boolean(item.excerptText || item.textUrl));
       const countPages =
         typeof data.count === 'number' && data.count > 0
           ? Math.min(MAX_CATALOG_PAGES, Math.max(1, Math.ceil(data.count / 32)))
           : MAX_CATALOG_PAGES;
 
       const payload = {
-        books: items,
+        books: readableItems,
         totalAvailable: typeof data.count === 'number' ? data.count : 75000,
-        source: items.length > 0 ? 'gutenberg_live' : 'empty',
+        source: readableItems.length > 0 ? 'gutenberg_live' : 'empty',
         page,
         totalPages: countPages,
         hasNext: Boolean(data.next) && page < MAX_CATALOG_PAGES,

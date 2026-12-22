@@ -790,6 +790,7 @@ export async function fetchPublicArchiveCatalog(params: {
           title?: string;
           author?: string;
           description?: string;
+          excerptText?: string;
           audioUrl?: string;
           textUrl?: string;
           illustrationUrl?: string;
@@ -836,14 +837,17 @@ export async function fetchPublicArchiveCatalog(params: {
           sourceType: provider,
           attribution: provider === 'gutenberg' ? 'Project Gutenberg Public Domain Text' : 'LibriVox Public Domain Audio',
           description,
-          excerptText: '',
+          excerptText: book.excerptText || '',
           topicMatch: subject,
         };
       });
       const itemsWithText = await Promise.all(items.map(async (item) => {
-        const verifiedFallback = getVerifiedClassicExcerpt(item);
+        const verifiedFallback = item.excerptText || getVerifiedClassicExcerpt(item);
         if (!item.textUrl) {
           return { ...item, excerptText: verifiedFallback };
+        }
+        if (item.excerptText && item.excerptText.length >= 80 && findUncleanSourceIssues(item.excerptText).length === 0) {
+          return item;
         }
         const fetched = await fetchGutenbergExcerptWithTrace(
           item.textUrl,
@@ -863,7 +867,10 @@ export async function fetchPublicArchiveCatalog(params: {
         }
         return { ...item, excerptText: verifiedFallback };
       }));
-      return { items: itemsWithText, totalAvailable: data.totalAvailable ?? 75000, provider };
+      const readableItems = itemsWithText.filter(
+        (item) => item.excerptText.trim().split(/\s+/).filter(Boolean).length > 0
+      );
+      return { items: readableItems, totalAvailable: data.totalAvailable ?? 75000, provider };
     } finally {
       clearTimeout(timer);
     }

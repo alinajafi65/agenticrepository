@@ -8,6 +8,16 @@ const VERIFIED_CLASSIC_EXCERPTS: Array<{ title: RegExp; excerpt: string }> = [
       'You don’t know about me, without you have read a book by the name of The Adventures of Tom Sawyer; but that ain’t no matter. That book was made by Mr. Mark Twain, and he told the truth, mainly.',
   },
   {
+    title: /adventures of pinocchio|pinocchio/i,
+    excerpt:
+      'Centuries ago there lived a king? No, my little readers, you are mistaken. Once upon a time there was a piece of wood. It was not an expensive piece of wood. Far from it. Just a common block of firewood, one of those thick, solid logs that are put on the fire in winter to make cold rooms cozy and warm.',
+  },
+  {
+    title: /adventures of tom sawyer|tom sawyer/i,
+    excerpt:
+      '“Tom!” No answer. “Tom!” No answer. “What’s gone with that boy, I wonder? You TOM!” No answer. The old lady pulled her spectacles down and looked over them about the room; then she put them up and looked out under them. She seldom or never looked through them for so small a thing as a boy.',
+  },
+  {
     title: /adventures of sherlock holmes|sherlock holmes/i,
     excerpt:
       'Mr. Sherlock Holmes, who was usually very late in the mornings, save upon those not infrequent occasions when he was up all night, was seated at the breakfast table.',

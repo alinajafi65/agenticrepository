@@ -699,6 +699,17 @@ export function TeacherCoDesign({
 
   async function handleCurateCardToLevel(item: AudiobookOption) {
     stopPreviewAudio();
+    setSourceQualityError(null);
+    const initialWords = item.excerptText.trim().split(/\s+/).filter(Boolean).length;
+    if (
+      item.sourceType !== 'ted' &&
+      initialWords === 0 &&
+      !item.textUrl &&
+      !getVerifiedClassicExcerpt(item)
+    ) {
+      setArchiveError('No readable narrative excerpt is available for this title.');
+      return;
+    }
     setCuratingCardId(item.id);
     setCuratedOverrides((prev) => {
       const next = { ...prev };
@@ -990,6 +1001,7 @@ export function TeacherCoDesign({
     setSourceTab('archive');
     setLoadingArchive(true);
     setArchiveError(null);
+    setSourceQualityError(null);
 
     try {
       const res = await fetchPublicArchiveCatalog({
@@ -1983,6 +1995,7 @@ export function TeacherCoDesign({
                   onClick={() => {
                     stopPreviewAudio();
                     setArchiveError(null);
+                    setSourceQualityError(null);
                     setSourceTab('all');
                   }}
                   className={`px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer ${
@@ -1997,6 +2010,7 @@ export function TeacherCoDesign({
                   onClick={() => {
                     stopPreviewAudio();
                     setArchiveError(null);
+                    setSourceQualityError(null);
                     setSourceTab('ted');
                   }}
                   className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer ${
@@ -2011,6 +2025,7 @@ export function TeacherCoDesign({
                   onClick={() => {
                     stopPreviewAudio();
                     setArchiveError(null);
+                    setSourceQualityError(null);
                     setSourceTab('originals');
                   }}
                   className={`px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer ${
@@ -2022,6 +2037,7 @@ export function TeacherCoDesign({
                 <button
                   type="button"
                   onClick={() => {
+                    setSourceQualityError(null);
                     if (archiveItems.length === 0) {
                       handleSelectArchivePage(1);
                     } else {
@@ -2063,6 +2079,7 @@ export function TeacherCoDesign({
                 onClick={() => {
                   setSourceTab('all');
                   setArchiveError(null);
+                  setSourceQualityError(null);
                 }}
                 className="px-2.5 py-1 rounded-md bg-white border border-[#F5D0A9] font-medium text-[#244372] cursor-pointer"
               >
@@ -2073,6 +2090,7 @@ export function TeacherCoDesign({
                 onClick={() => {
                   setSourceTab('originals');
                   setArchiveError(null);
+                  setSourceQualityError(null);
                 }}
                 className="px-2.5 py-1 rounded-md bg-white border border-[#F5D0A9] font-medium text-[#244372] cursor-pointer"
               >
@@ -2083,6 +2101,7 @@ export function TeacherCoDesign({
                 onClick={() => {
                   setShowCustomForm(true);
                   setArchiveError(null);
+                  setSourceQualityError(null);
                 }}
                 className="px-2.5 py-1 rounded-md bg-white border border-[#F5D0A9] font-medium text-[#244372] cursor-pointer"
               >
@@ -2209,9 +2228,10 @@ export function TeacherCoDesign({
                   item.sourceType === 'ted' && (Boolean(item.videoId) || Boolean(parsedTedUrl));
                 const coverSrc = resolveStoryIllustration(item);
                 const wordCount = item.excerptText.trim().split(/\s+/).filter(Boolean).length;
+                const noReadableText = !isTed && wordCount === 0;
                 const noNarrativeAvailable =
+                  noReadableText &&
                   isArchiveOption(item) &&
-                  !item.excerptText &&
                   !item.textUrl &&
                   !getVerifiedClassicExcerpt(item);
 
@@ -2334,10 +2354,10 @@ export function TeacherCoDesign({
                       <div className="flex flex-wrap items-center gap-1.5">
                         <button
                           type="button"
-                          disabled={isCuratingThis}
+                          disabled={isCuratingThis || noReadableText}
                           aria-pressed={isPreviewing}
                           onClick={() => handleToggleCardPreview(item)}
-                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border disabled:opacity-60 cursor-pointer transition-colors ${
+                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer transition-colors ${
                             isPreviewing
                               ? 'bg-[#EDF2F8] text-[#244372] border-[#244372]'
                               : isLoadingPreview
@@ -2365,9 +2385,9 @@ export function TeacherCoDesign({
 
                         <button
                           type="button"
-                          disabled={isCuratingThis}
+                          disabled={isCuratingThis || noReadableText}
                           onClick={() => handleCurateCardToLevel(item)}
-                          className={`inline-flex items-center gap-1.5 px-3 py-2 text-sm font-semibold rounded-lg border shadow-sm cursor-pointer disabled:opacity-60 ${
+                          className={`inline-flex items-center gap-1.5 px-3 py-2 text-sm font-semibold rounded-lg border shadow-sm cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed ${
                             isCuratedForCurrentLevel
                               ? 'bg-[#EAF5F3] text-[#0F766E] border-[#B7E1DA]'
                               : 'bg-[#EDF2F8] text-[#244372] border-[#C8D6EC] hover:bg-[#DCE6F5]'
@@ -2436,6 +2456,7 @@ export function TeacherCoDesign({
                 type="button"
                 onClick={() => {
                   setArchiveError(null);
+                  setSourceQualityError(null);
                   setSourceTab('ted');
                 }}
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#B91C1C] bg-[#FEF2F2] border border-[#FECACA] rounded-lg hover:bg-[#FEE2E2] cursor-pointer"

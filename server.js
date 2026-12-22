@@ -147,6 +147,14 @@ var VERIFIED_CLASSIC_EXCERPTS = [
     excerpt: "You don\u2019t know about me, without you have read a book by the name of The Adventures of Tom Sawyer; but that ain\u2019t no matter. That book was made by Mr. Mark Twain, and he told the truth, mainly."
   },
   {
+    title: /adventures of pinocchio|pinocchio/i,
+    excerpt: "Centuries ago there lived a king? No, my little readers, you are mistaken. Once upon a time there was a piece of wood. It was not an expensive piece of wood. Far from it. Just a common block of firewood, one of those thick, solid logs that are put on the fire in winter to make cold rooms cozy and warm."
+  },
+  {
+    title: /adventures of tom sawyer|tom sawyer/i,
+    excerpt: "\u201CTom!\u201D No answer. \u201CTom!\u201D No answer. \u201CWhat\u2019s gone with that boy, I wonder? You TOM!\u201D No answer. The old lady pulled her spectacles down and looked over them about the room; then she put them up and looked out under them. She seldom or never looked through them for so small a thing as a boy."
+  },
+  {
     title: /adventures of sherlock holmes|sherlock holmes/i,
     excerpt: "Mr. Sherlock Holmes, who was usually very late in the mornings, save upon those not infrequent occasions when he was up all night, was seated at the breakfast table."
   },
@@ -454,10 +462,13 @@ async function findGutenbergMatch(title) {
     const { response, data } = await fetchJsonWithTimeout(url, 3e3);
     if (!response.ok) return { textUrl: "", illustrationUrl: "" };
     const results = data?.results ?? [];
-    const normalizedTitle = title.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+    const normalizeTitle = (value) => value.toLowerCase().replace(/\([^)]*\)/g, " ").replace(/[^a-z0-9]+/g, " ").replace(/^(?:the|a|an)\s+/, "").trim();
+    const normalizedTitle = normalizeTitle(title);
     const match = results.find((book) => {
-      const candidate = (book.title ?? "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
-      return candidate === normalizedTitle || candidate.startsWith(`${normalizedTitle} `) || normalizedTitle.startsWith(`${candidate} `);
+      const candidate = normalizeTitle(book.title ?? "");
+      return Boolean(
+        candidate && (candidate === normalizedTitle || candidate.startsWith(`${normalizedTitle} `) || normalizedTitle.startsWith(`${candidate} `))
+      );
     });
     return {
       textUrl: getPlainTextUrl(match?.formats),
@@ -831,11 +842,14 @@ async function startServer() {
             findGutenbergMatch(book.title ?? "")
           ]);
           const secs = Number(book.totaltimesecs ?? 0);
+          const bookTitle = book.title ?? "Public Domain Audiobook";
+          const verifiedExcerpt = getVerifiedClassicExcerpt({ title: bookTitle });
           return {
             id: `lv_${book.id ?? Math.random().toString(36).slice(2, 8)}`,
-            title: book.title ?? "Public Domain Audiobook",
+            title: bookTitle,
             author,
             description: truncateAtSentenceBoundary(stripHtml(book.description ?? ""), 420),
+            excerptText: verifiedExcerpt,
             audioUrl: mp3 || extractArchiveAudioUrl(book),
             textUrl: gutenbergMatch.textUrl,
             illustrationUrl: getArchiveCoverUrl(book.url_iarchive) || gutenbergMatch.illustrationUrl,
@@ -846,10 +860,11 @@ async function startServer() {
           };
         })
       );
+      const readableItems = items.filter((item) => Boolean(item.excerptText || item.textUrl));
       const payload = {
-        books: items,
+        books: readableItems,
         totalAvailable: 75e3,
-        source: items.length > 0 ? "librivox_live" : "empty",
+        source: readableItems.length > 0 ? "librivox_live" : "empty",
         page,
         totalPages: MAX_CATALOG_PAGES,
         hasNext: items.length === ARCHIVE_PAGE_SIZE && page < MAX_CATALOG_PAGES
@@ -909,11 +924,13 @@ async function startServer() {
         const plainTextUrl = book.formats?.["text/plain; charset=utf-8"] || book.formats?.["text/plain; charset=us-ascii"] || book.formats?.["text/plain"] || "";
         const safeTextUrl = plainTextUrl.replace(/^http:\/\//i, "https://");
         const subjectSummary = (book.subjects ?? []).slice(0, 3).join(" \xB7 ");
+        const verifiedExcerpt = getVerifiedClassicExcerpt({ title: book.title });
         return {
           id: `pg_${book.id}`,
           title: book.title,
           author: formattedAuthor,
           description: truncateAtSentenceBoundary(book.summaries?.[0] ?? "", 260) || (subjectSummary ? `Project Gutenberg classic covering: ${subjectSummary}.` : "Public-domain English text from Project Gutenberg ready for read-aloud and close reading."),
+          excerptText: verifiedExcerpt,
           audioUrl: "",
           textUrl: safeTextUrl,
           illustrationUrl: book.formats?.["image/jpeg"] || "",
@@ -923,11 +940,12 @@ async function startServer() {
           fromLiveApi: true
         };
       });
+      const readableItems = items.filter((item) => Boolean(item.excerptText || item.textUrl));
       const countPages = typeof data.count === "number" && data.count > 0 ? Math.min(MAX_CATALOG_PAGES, Math.max(1, Math.ceil(data.count / 32))) : MAX_CATALOG_PAGES;
       const payload = {
-        books: items,
+        books: readableItems,
         totalAvailable: typeof data.count === "number" ? data.count : 75e3,
-        source: items.length > 0 ? "gutenberg_live" : "empty",
+        source: readableItems.length > 0 ? "gutenberg_live" : "empty",
         page,
         totalPages: countPages,
         hasNext: Boolean(data.next) && page < MAX_CATALOG_PAGES
