@@ -185,6 +185,8 @@ export interface Submission {
   breakdownTags?: BreakdownTag[];
   sentenceReplayCounts?: Record<string, number>;
   slowSpeedSelections?: number;
+  audioProgressPercent?: number;
+  transcriptUsed?: boolean;
   openResponseGrades?: RubricGrade[];
   preScore?: number | null;
   postScore?: number | null;

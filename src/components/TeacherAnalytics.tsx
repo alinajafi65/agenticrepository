@@ -25,6 +25,7 @@ import {
   type UserProfile,
 } from '../types';
 import {
+  buildEmptyStrengthsNotice,
   collaborateFeedbackDraft,
   generateSlaDiagnosticDraft,
 } from '../utils/agenticEngine';
@@ -878,14 +879,28 @@ export function TeacherAnalytics({
                       </div>
 
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
-                        <div className="p-3.5 rounded-lg bg-[#EAF5F3]/60 border border-[#B7E1DA]">
-                          <p className="font-semibold text-[#0F766E] mb-1">Noticed Strengths</p>
-                          <ul className="list-disc pl-4 space-y-1 text-[#141923]">
-                            {currentDraft.strengths.map((s, i) => (
-                              <li key={i}>{s}</li>
-                            ))}
-                          </ul>
-                        </div>
+                        {currentDraft.strengths.length > 0 ? (
+                          <div className="p-3.5 rounded-lg bg-[#EAF5F3]/60 border border-[#B7E1DA]">
+                            <p className="font-semibold text-[#0F766E] mb-1">Noticed Strengths</p>
+                            <ul className="list-disc pl-4 space-y-1 text-[#141923]">
+                              {currentDraft.strengths.map((s, i) => (
+                                <li key={i}>{s}</li>
+                              ))}
+                            </ul>
+                          </div>
+                        ) : (
+                          <div className="p-3.5 rounded-lg bg-[#F6F7F9] border border-[#E3E6EC]">
+                            <p className="font-semibold text-[#525B6B] mb-1">
+                              No mastery strengths detected yet
+                            </p>
+                            <p className="text-[#525B6B] leading-relaxed">
+                              {buildEmptyStrengthsNotice({
+                                assignment: activeAssignment,
+                                submission: activeSubmission,
+                              })}
+                            </p>
+                          </div>
+                        )}
                         <div className="p-3.5 rounded-lg bg-[#F6F7F9] border border-[#E3E6EC]">
                           <p className="font-semibold text-[#141923] mb-1">Next Growth Focus</p>
                           <ul className="list-disc pl-4 space-y-1 text-[#525B6B]">

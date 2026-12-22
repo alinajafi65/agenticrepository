@@ -1,6 +1,30 @@
 {
   "accounts": [
     {
+      "uid": "tch_verify",
+      "displayName": "Dr. Rivera",
+      "email": "rivera@school.edu",
+      "role": "teacher",
+      "cefrLevel": "C1",
+      "createdAt": "2026-12-20T00:00:00.000Z"
+    },
+    {
+      "uid": "stu_low",
+      "displayName": "Ali",
+      "email": "ali@school.edu",
+      "role": "student",
+      "cefrLevel": "B1",
+      "createdAt": "2026-12-20T00:00:00.000Z"
+    },
+    {
+      "uid": "stu_high",
+      "displayName": "Maya",
+      "email": "maya@school.edu",
+      "role": "student",
+      "cefrLevel": "B1",
+      "createdAt": "2026-12-20T00:00:00.000Z"
+    },
+    {
       "uid": "t1",
       "displayName": "Ali Najafi",
       "email": "ali@school.edu",
@@ -23,6 +47,78 @@
     }
   ],
   "assignments": [
+    {
+      "id": "asg_strengths_test",
+      "teacherId": "tch_verify",
+      "title": "Harbor Fog Listening",
+      "author": "Studio",
+      "cefrLevel": "B1",
+      "topic": "Travel",
+      "mode": "intensive",
+      "durationMinutes": 3,
+      "audioUrl": "",
+      "sourceLabel": "Studio Original",
+      "sourceType": "custom",
+      "excerptText": "A dense fog settled across the harbor while distant bells guided small fishing boats toward the wooden pier.",
+      "preListening": {
+        "enabled": true,
+        "strategy": "Vocabulary Preview",
+        "title": "Warm-Up",
+        "prompt": "Listen for harbor cues.",
+        "keyVocabulary": []
+      },
+      "activityTypes": [
+        "comprehension",
+        "cloze"
+      ],
+      "activities": [
+        {
+          "id": "act_comp",
+          "type": "comprehension",
+          "title": "Comprehension Check",
+          "instructions": "Choose the best answer.",
+          "questions": [
+            {
+              "id": "q1",
+              "format": "multiple_choice",
+              "question": "What settled across the harbor?",
+              "options": [
+                "Fog",
+                "Snow"
+              ],
+              "correctAnswer": "Fog"
+            },
+            {
+              "id": "q2",
+              "format": "multiple_choice",
+              "question": "What guided the boats?",
+              "options": [
+                "Bells",
+                "Lights"
+              ],
+              "correctAnswer": "Bells"
+            }
+          ]
+        },
+        {
+          "id": "act_cloze",
+          "type": "cloze",
+          "title": "Cloze",
+          "instructions": "Fill in the blank.",
+          "clozeItems": [
+            {
+              "id": "c1",
+              "sentenceWithBlank": "A dense ___ settled.",
+              "answer": "fog"
+            }
+          ]
+        }
+      ],
+      "assignedScope": "all",
+      "assignedStudentIds": [],
+      "createdAt": "2026-12-21T00:00:00.000Z",
+      "updatedAt": "2026-12-21T00:00:00.000Z"
+    },
     {
       "id": "asg_1797970363139",
       "teacherId": "t1",
@@ -153,8 +249,182 @@
       "updatedAt": "2026-12-22T20:12:43.139Z"
     }
   ],
-  "submissions": [],
-  "feedbackDrafts": {},
+  "submissions": [
+    {
+      "id": "sub_ali_low",
+      "assignmentId": "asg_strengths_test",
+      "teacherId": "tch_verify",
+      "studentId": "stu_low",
+      "studentName": "Ali",
+      "mode": "intensive",
+      "preListeningCompleted": true,
+      "replayCount": 1,
+      "fullReplayCount": 1,
+      "sentenceLoopCount": 0,
+      "audioProgressPercent": 40,
+      "transcriptUsed": false,
+      "playbackSpeedUsed": 1,
+      "minutesListened": 1,
+      "answers": {
+        "comprehension": {
+          "q1": "Snow",
+          "q2": "Lights"
+        },
+        "cloze": {
+          "c1": "rain"
+        },
+        "gist": "",
+        "mainIdea": "",
+        "reflection": ""
+      },
+      "autoScore": 0,
+      "status": "completed",
+      "submittedAt": "2026-12-22T12:00:00.000Z",
+      "updatedAt": "2026-12-22T12:00:00.000Z"
+    },
+    {
+      "id": "sub_maya_high",
+      "assignmentId": "asg_strengths_test",
+      "teacherId": "tch_verify",
+      "studentId": "stu_high",
+      "studentName": "Maya",
+      "mode": "intensive",
+      "preListeningCompleted": true,
+      "replayCount": 2,
+      "fullReplayCount": 2,
+      "sentenceLoopCount": 0,
+      "sentenceReplayCounts": {
+        "0": 3
+      },
+      "audioProgressPercent": 92,
+      "transcriptUsed": true,
+      "playbackSpeedUsed": 1,
+      "minutesListened": 3,
+      "answers": {
+        "comprehension": {
+          "q1": "Fog",
+          "q2": "Bells"
+        },
+        "cloze": {
+          "c1": "rain"
+        },
+        "gist": "Fog covered the harbor and bells guided boats.",
+        "mainIdea": "",
+        "reflection": ""
+      },
+      "autoScore": 67,
+      "openResponseGrades": [
+        {
+          "id": "gist",
+          "mastered": true,
+          "misconceptionTag": "",
+          "targetedHint": "Captured the main event."
+        },
+        {
+          "id": "mainIdea",
+          "mastered": false,
+          "misconceptionTag": "inference",
+          "targetedHint": "Check the ending."
+        }
+      ],
+      "status": "completed",
+      "submittedAt": "2026-12-22T12:15:00.000Z",
+      "updatedAt": "2026-12-22T12:15:00.000Z"
+    }
+  ],
+  "feedbackDrafts": {
+    "sub_ali_low": {
+      "submissionId": "sub_ali_low",
+      "assignmentId": "asg_strengths_test",
+      "teacherId": "tch_verify",
+      "studentId": "stu_low",
+      "draftFeedback": "Ali's submission for \"Harbor Fog Listening\" (CEFR B1 · intensive) does not show mastery strengths yet. Audio was only partially played (40%) and 0/3 post-listening checks were correct.",
+      "strengths": [],
+      "growthAreas": [
+        "Listen through at least 85% of \"Harbor Fog Listening\" before submitting (currently 40%).",
+        "Review the missed post-listening items (0/3 correct) and point to exact words from the recording."
+      ],
+      "recommendTranscriptHint": true,
+      "transcriptHintReason": "Unlocking the transcript can help verify exact phrasing for missed checks.",
+      "nextStepRecommendation": {
+        "title": "Harbor Fog Listening",
+        "author": "Studio",
+        "cefrLevel": "B1",
+        "mode": "intensive",
+        "topic": "Travel",
+        "rationale": "Play \"Harbor Fog Listening\" through to the end before retrying the questions. Review 3–4 target words from \"Harbor Fog Listening\" in context."
+      },
+      "status": "pending_review",
+      "createdAt": "2026-12-22T21:18:30.166Z",
+      "updatedAt": "2026-12-22T21:18:30.166Z",
+      "summary": "Ali's submission for \"Harbor Fog Listening\" (CEFR B1 · intensive) does not show mastery strengths yet. Audio was only partially played (40%) and 0/3 post-listening checks were correct.",
+      "overallSummary": "Ali's submission for \"Harbor Fog Listening\" (CEFR B1 · intensive) does not show mastery strengths yet. Audio was only partially played (40%) and 0/3 post-listening checks were correct.",
+      "areasForGrowth": [
+        "Listen through at least 85% of \"Harbor Fog Listening\" before submitting (currently 40%).",
+        "Review the missed post-listening items (0/3 correct) and point to exact words from the recording."
+      ],
+      "bottlenecks": [
+        "Listen through at least 85% of \"Harbor Fog Listening\" before submitting (currently 40%).",
+        "Review the missed post-listening items (0/3 correct) and point to exact words from the recording."
+      ],
+      "recommendedCefr": "B1",
+      "nextSteps": [
+        "Play \"Harbor Fog Listening\" through to the end before retrying the questions.",
+        "Review 3–4 target words from \"Harbor Fog Listening\" in context."
+      ],
+      "pedagogicalFeedback": "Ali's submission for \"Harbor Fog Listening\" (CEFR B1 · intensive) does not show mastery strengths yet. Audio was only partially played (40%) and 0/3 post-listening checks were correct."
+    },
+    "sub_maya_high": {
+      "submissionId": "sub_maya_high",
+      "assignmentId": "asg_strengths_test",
+      "teacherId": "tch_verify",
+      "studentId": "stu_high",
+      "draftFeedback": "Maya's submission for \"Harbor Fog Listening\" (CEFR B1 · intensive): Played 92% of the listening recording. Objective score: 67%. Next, focus on the growth items below.",
+      "strengths": [
+        "Played 92% of the listening recording.",
+        "Answered 2/2 comprehension check(s) correctly (100%).",
+        "Mastered \"gist summary\" based on the open-response rubric.",
+        "Replayed a difficult segment 3 times to check details.",
+        "Checked the transcript before finalizing responses."
+      ],
+      "growthAreas": [
+        "Review the missed post-listening items (2/3 correct) and point to exact words from the recording.",
+        "Check the ending.",
+        "Try one first listen without the transcript before checking wording."
+      ],
+      "recommendTranscriptHint": true,
+      "transcriptHintReason": "Unlocking the transcript can help verify exact phrasing for missed checks.",
+      "nextStepRecommendation": {
+        "title": "Harbor Fog Listening",
+        "author": "Studio",
+        "cefrLevel": "B1",
+        "mode": "intensive",
+        "topic": "Travel",
+        "rationale": "Re-listen to one challenging sentence from \"Harbor Fog Listening\" without pausing. Review 3–4 target words from \"Harbor Fog Listening\" in context."
+      },
+      "status": "pending_review",
+      "createdAt": "2026-12-22T21:18:39.086Z",
+      "updatedAt": "2026-12-22T21:18:39.086Z",
+      "summary": "Maya's submission for \"Harbor Fog Listening\" (CEFR B1 · intensive): Played 92% of the listening recording. Objective score: 67%. Next, focus on the growth items below.",
+      "overallSummary": "Maya's submission for \"Harbor Fog Listening\" (CEFR B1 · intensive): Played 92% of the listening recording. Objective score: 67%. Next, focus on the growth items below.",
+      "areasForGrowth": [
+        "Review the missed post-listening items (2/3 correct) and point to exact words from the recording.",
+        "Check the ending.",
+        "Try one first listen without the transcript before checking wording."
+      ],
+      "bottlenecks": [
+        "Review the missed post-listening items (2/3 correct) and point to exact words from the recording.",
+        "Check the ending.",
+        "Try one first listen without the transcript before checking wording."
+      ],
+      "recommendedCefr": "B1",
+      "nextSteps": [
+        "Re-listen to one challenging sentence from \"Harbor Fog Listening\" without pausing.",
+        "Review 3–4 target words from \"Harbor Fog Listening\" in context."
+      ],
+      "pedagogicalFeedback": "Maya's submission for \"Harbor Fog Listening\" (CEFR B1 · intensive): Played 92% of the listening recording. Objective score: 67%. Next, focus on the growth items below."
+    }
+  },
   "approvedFeedback": {},
   "learnerProfiles": {
     "s1": {
@@ -166,5 +436,5 @@
     }
   },
   "deletedAssignmentIds": [],
-  "updatedAt": "2026-12-22T20:13:41.587Z"
+  "updatedAt": "2026-12-22T21:18:39.097Z"
 }

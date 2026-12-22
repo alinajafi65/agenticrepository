@@ -522,7 +522,7 @@ export function StudentDashboard({
                     {entry.feedbackText}
                   </p>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs pt-1">
-                    {entry.strengths.length > 0 && (
+                    {entry.strengths.length > 0 ? (
                       <div>
                         <p className="font-semibold text-[#0F766E] mb-1">What went well</p>
                         <ul className="list-disc ml-4 space-y-1 text-[#525B6B]">
@@ -530,6 +530,15 @@ export function StudentDashboard({
                             <li key={s}>{s}</li>
                           ))}
                         </ul>
+                      </div>
+                    ) : (
+                      <div>
+                        <p className="font-semibold text-[#525B6B] mb-1">
+                          No mastery strengths detected yet
+                        </p>
+                        <p className="text-[#525B6B]">
+                          Review the focus items below and try again after listening through the full passage.
+                        </p>
                       </div>
                     )}
                     {entry.growthAreas.length > 0 && (

@@ -2,9 +2,12 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { AudiobookOption, FeedbackDraft } from '../types';
 import {
+  buildEmptyStrengthsNotice,
+  buildGroundedStrengths,
   coDesignLessonWithAgent,
   collaborateFeedbackDraft,
   extractKeyVocabulary,
+  generateSlaDiagnosticDraft,
   POST_LISTENING_QUICK_OPTIONS,
   PRE_LISTENING_QUICK_OPTIONS,
   stripLeakedTeacherPrompt,
@@ -242,3 +245,134 @@ test('evaluateRemediationFallback accepts valid semantic cues like surrounding c
   assert.equal(unrelated.passed, false);
 });
 
+test('buildGroundedStrengths and generateSlaDiagnosticDraft strictly gate strengths and emit no boilerplate', async () => {
+  const assignment = {
+    id: 'asg_gate',
+    teacherId: 'tch_1',
+    title: 'Harbor Fog',
+    author: 'Studio',
+    cefrLevel: 'B1' as const,
+    mode: 'intensive' as const,
+    topic: 'Travel',
+    activities: [
+      {
+        id: 'act_comp',
+        type: 'comprehension' as const,
+        title: 'Comprehension Check',
+        instructions: 'Choose the best answer.',
+        questions: [
+          {
+            id: 'q1',
+            format: 'multiple_choice' as const,
+            question: 'What settled across the harbor?',
+            options: ['Fog', 'Snow'],
+            correctAnswer: 'Fog',
+          },
+          {
+            id: 'q2',
+            format: 'multiple_choice' as const,
+            question: 'What guided the boats?',
+            options: ['Bells', 'Lights'],
+            correctAnswer: 'Bells',
+          },
+        ],
+      },
+      {
+        id: 'act_cloze',
+        type: 'cloze' as const,
+        title: 'Cloze',
+        instructions: 'Fill in the blank.',
+        clozeItems: [
+          { id: 'c1', sentenceWithBlank: 'A dense ___ settled.', answer: 'fog' },
+        ],
+      },
+    ],
+  };
+
+  // Case 1: Partial audio (40%) + 0/3 correct + 1 replay + no transcript => empty strengths
+  const lowInput = {
+    assignment,
+    submission: {
+      id: 'sub_low',
+      assignmentId: 'asg_gate',
+      teacherId: 'tch_1',
+      studentId: 'stu_1',
+      studentName: 'Ali',
+      replayCount: 1,
+      sentenceLoopCount: 0,
+      playbackSpeedUsed: 1,
+      audioProgressPercent: 40,
+      transcriptUsed: false,
+      autoScore: 0,
+      answers: {
+        comprehension: { q1: 'Snow', q2: 'Lights' },
+        cloze: { c1: 'rain' },
+        gist: '',
+        mainIdea: '',
+        reflection: '',
+      },
+    },
+  };
+
+  const lowStrengths = buildGroundedStrengths(lowInput);
+  assert.deepEqual(lowStrengths, []);
+  const lowNotice = buildEmptyStrengthsNotice(lowInput);
+  assert.match(lowNotice, /40%/);
+  assert.match(lowNotice, /0\/3/);
+
+  const draft = await generateSlaDiagnosticDraft(lowInput);
+  assert.deepEqual(draft.strengths, []);
+  assert.ok(!/Completed intensive listening tasks/i.test(draft.draftFeedback));
+  assert.ok(!/meaning reconstruction/i.test(draft.draftFeedback));
+  assert.ok(!/Engaged persistently/i.test(draft.draftFeedback));
+
+  // Case 2: Partial audio (50%) + 2/2 comp (100%) + 0/1 cloze (0%) => cites comp ONLY, NOT completion or cloze
+  const partialStrengths = buildGroundedStrengths({
+    assignment,
+    submission: {
+      ...lowInput.submission,
+      audioProgressPercent: 50,
+      autoScore: 67,
+      answers: {
+        comprehension: { q1: 'Fog', q2: 'Bells' },
+        cloze: { c1: 'rain' },
+        gist: '',
+        mainIdea: '',
+        reflection: '',
+      },
+    },
+  });
+  assert.equal(partialStrengths.length, 1);
+  assert.match(partialStrengths[0], /2\/2 comprehension check\(s\) correctly \(100%\)/);
+  assert.ok(!partialStrengths.some((s) => /Played|cloze|replayed/i.test(s)));
+
+  // Case 3: Audio >= 85% + mastered rubric + targeted segment replay
+  const strongStrengths = buildGroundedStrengths({
+    assignment,
+    submission: {
+      ...lowInput.submission,
+      audioProgressPercent: 92,
+      sentenceReplayCounts: { '0': 3 },
+      transcriptUsed: true,
+      openResponseGrades: [
+        { id: 'gist', mastered: true, misconceptionTag: '', targetedHint: 'Good.' },
+        { id: 'mainIdea', mastered: false, misconceptionTag: 'inference', targetedHint: 'Check ending.' },
+      ],
+    },
+  });
+  assert.ok(strongStrengths.some((s) => /Played 92%/.test(s)));
+  assert.ok(strongStrengths.some((s) => /Mastered "gist summary"/.test(s)));
+  assert.ok(!strongStrengths.some((s) => /main idea/i.test(s)));
+  assert.ok(strongStrengths.some((s) => /Replayed a difficult segment 3 times/.test(s)));
+  assert.ok(strongStrengths.some((s) => /Checked the transcript/.test(s)));
+
+  // Case 4: Missing audioProgressPercent does NOT claim completion
+  const unknownAudio = buildGroundedStrengths({
+    assignment,
+    submission: {
+      ...lowInput.submission,
+      audioProgressPercent: undefined,
+    },
+  });
+  assert.deepEqual(unknownAudio, []);
+});

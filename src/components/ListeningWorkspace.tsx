@@ -289,6 +289,12 @@ export function ListeningWorkspace({
   const [secondsListened, setSecondsListened] = useState<number>(
     (existingSubmission?.minutesListened ?? 0) * 60
   );
+  const maxAudioProgressRef = useRef<number>(
+    existingSubmission?.audioProgressPercent ?? 0
+  );
+  const transcriptCheckedRef = useRef<boolean>(
+    Boolean(existingSubmission?.transcriptUsed)
+  );
 
   // Click-to-define micro-scaffold popover state
   const [selectedGloss, setSelectedGloss] = useState<{
@@ -518,6 +524,10 @@ export function ListeningWorkspace({
         audio.ontimeupdate = () => {
           if (!audio.duration || Number.isNaN(audio.duration)) return;
           const ratio = audio.currentTime / audio.duration;
+          const pct = Math.min(100, Math.round(ratio * 100));
+          if (pct > maxAudioProgressRef.current) {
+            maxAudioProgressRef.current = pct;
+          }
 
           if (singleSentenceLoop !== null && sentenceCharWeights[singleSentenceLoop]) {
             const { startRatio, endRatio } = sentenceCharWeights[singleSentenceLoop];
@@ -541,6 +551,7 @@ export function ListeningWorkspace({
 
         audio.onended = () => {
           if (!stopFlagRef.current) {
+            maxAudioProgressRef.current = 100;
             setIsPlaying(false);
             setActiveSentenceIdx(0);
             setAudioSourceLabel('');
@@ -580,6 +591,7 @@ export function ListeningWorkspace({
           idx = singleSentenceLoop;
         }
         if (idx >= transcriptSentences.length) {
+          maxAudioProgressRef.current = 100;
           setIsPlaying(false);
           setActiveSentenceIdx(0);
           setAudioSourceLabel('');
@@ -603,6 +615,13 @@ export function ListeningWorkspace({
 
         utter.onend = () => {
           if (stopFlagRef.current) return;
+          const pct = Math.min(
+            100,
+            Math.round(((idx + 1) / Math.max(1, transcriptSentences.length)) * 100)
+          );
+          if (pct > maxAudioProgressRef.current) {
+            maxAudioProgressRef.current = pct;
+          }
           if (singleSentenceLoop !== null) {
             setSentenceLoopCount((c) => c + 1);
             window.setTimeout(() => speakSentence(singleSentenceLoop), 320);
@@ -700,6 +719,7 @@ export function ListeningWorkspace({
   async function handleWordClick(rawToken: string, sentence: string) {
     const clean = rawToken.replace(/^[^a-zA-Z'-]+|[^a-zA-Z'-]+$/g, '').trim();
     if (!clean || clean.length < 2) return;
+    transcriptCheckedRef.current = true;
     setLoadingGloss(true);
     try {
       const gloss = await lookupContextualWordDefinition({
@@ -1150,6 +1170,8 @@ export function ListeningWorkspace({
         pauseResumeCount,
         sentenceReplayCounts,
         slowSpeedSelections,
+        audioProgressPercent: maxAudioProgressRef.current,
+        transcriptUsed: transcriptCheckedRef.current,
         playbackSpeedUsed: playbackSpeed,
         minutesListened: Math.max(1, Math.round(secondsListened / 60)),
         answers: {
@@ -1185,12 +1207,16 @@ export function ListeningWorkspace({
 
       const diagnosticDraft = await generateSlaDiagnosticDraft({
         assignment: {
+          id: assignment.id,
+          teacherId: assignment.teacherId,
           title: assignment.title,
+          author: assignment.author,
           cefrLevel: assignment.cefrLevel,
           mode: assignment.mode,
           topic: assignment.topic,
           activities: assignment.activities,
         },
+        submission,
         student: { displayName: studentName, cefrLevel: assignment.cefrLevel },
         responses: {
           ...compAnswers,
@@ -1202,7 +1228,8 @@ export function ListeningWorkspace({
         },
         scorePercent: submission.autoScore >= 0 ? submission.autoScore : undefined,
         replayCount: submission.replayCount,
-        transcriptUsed: showTranscript,
+        audioProgressPercent: submission.audioProgressPercent,
+        transcriptUsed: submission.transcriptUsed,
       });
       if (onSaveFeedbackDraft) {
         const now = new Date().toISOString();
@@ -1696,7 +1723,10 @@ export function ListeningWorkspace({
                   {canViewTranscript && !showTranscript && (
                     <button
                       type="button"
-                      onClick={() => setShowTranscript(true)}
+                      onClick={() => {
+                        transcriptCheckedRef.current = true;
+                        setShowTranscript(true);
+                      }}
                       className="px-2.5 py-1 rounded-lg bg-[#0F766E] text-white text-[11px] font-medium hover:bg-[#0B5A54] cursor-pointer"
                     >
                       Show transcript hint
@@ -1729,7 +1759,9 @@ export function ListeningWorkspace({
                   onClick={() => {
                     setShowTranscript((prev) => {
                       const next = !prev;
-                      if (!next) {
+                      if (next) {
+                        transcriptCheckedRef.current = true;
+                      } else {
                         setSelectedGloss(null);
                         setLoadingGloss(false);
                       }

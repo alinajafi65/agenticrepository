@@ -10,6 +10,10 @@ import type {
   PublicDomainBook,
   Submission,
 } from '../types';
+import {
+  buildEmptyStrengthsNotice,
+  buildGroundedStrengths,
+} from '../utils/agenticEngine';
 
 async function postGeminiJson<T>(
   endpoint: string,
@@ -638,8 +642,16 @@ export async function generateFeedbackDraft(params: {
     submission: {
       studentName: submission.studentName,
       replayCount: submission.replayCount,
+      fullReplayCount: submission.fullReplayCount,
+      sentenceLoopCount: submission.sentenceLoopCount,
+      sentenceReplayCounts: submission.sentenceReplayCounts,
+      slowSpeedSelections: submission.slowSpeedSelections,
       playbackSpeedUsed: submission.playbackSpeedUsed,
       minutesListened: submission.minutesListened,
+      audioProgressPercent: submission.audioProgressPercent,
+      transcriptUsed: submission.transcriptUsed,
+      autoScore: submission.autoScore,
+      openResponseGrades: submission.openResponseGrades,
       answers: submission.answers,
     },
     automatedDiagnosticSummary: diag,
@@ -650,6 +662,17 @@ export async function generateFeedbackDraft(params: {
   }
 
   // Deterministic evidence-based SLA feedback when offline or without API key
+  const groundedStrengths = buildGroundedStrengths({
+    assignment,
+    submission,
+    scorePercent: submission.autoScore >= 0 ? submission.autoScore : undefined,
+  });
+  const emptyNotice = buildEmptyStrengthsNotice({
+    assignment,
+    submission,
+    scorePercent: submission.autoScore >= 0 ? submission.autoScore : undefined,
+  });
+
   const needsRedo =
     diag.substantiveCount === 0 &&
     (diag.offTopicOrMinimalCount > 0 || diag.emptyCount > 0);
@@ -667,12 +690,10 @@ export async function generateFeedbackDraft(params: {
       .join(' and ');
 
     return {
-      draftFeedback: `${submission.studentName}, thank you for completing the audio session on "${assignment.title}" (${submission.replayCount} replay(s) at ${submission.playbackSpeedUsed}x speed). However, your current written responses${
+      draftFeedback: `${submission.studentName}, your current written responses for "${assignment.title}"${
         sampleQuotes ? ` (${sampleQuotes})` : ''
-      } are too brief and do not connect to the events, characters, or language in the recording. Please re-listen and revise your answers for ${missedTasks} using complete sentences and specific examples from the passage.`,
-      strengths: [
-        `Completed the listening playback (${submission.replayCount} replay(s) at ${submission.playbackSpeedUsed}x speed), though written answers do not yet reflect comprehension of the recording.`,
-      ],
+      } are too brief and do not connect to the events, characters, or language in the recording. ${emptyNotice} Please re-listen and revise your answers for ${missedTasks} using complete sentences and specific examples from the passage.`,
+      strengths: groundedStrengths,
       growthAreas: diag.items.map((item) =>
         item.studentResponse
           ? `${item.taskTitle}: "${item.studentResponse}" does not address the prompt or cite evidence from "${assignment.title}".`
@@ -702,14 +723,12 @@ export async function generateFeedbackDraft(params: {
     );
 
     return {
-      draftFeedback: `Good start on "${assignment.title}", ${submission.studentName}—you captured key details from the passage${
-        matchedWords.length > 0 ? ` (such as ${matchedWords.map((w) => `"${w}"`).join(', ')})` : '' }. To strengthen your submission, expand your response${ weakItems.length > 0 ? ` on ${weakItems.map((w) => w.taskTitle).join(' & ')}` : ''
-      } with specific verbs or evidence from the narration.`,
-      strengths: [
-        matchedWords.length > 0
-          ? `Connected parts of the response to passage vocabulary (${matchedWords.join(', ')}).`
-          : `Used ${submission.replayCount} replay(s) at ${submission.playbackSpeedUsed}x speed to work through the audio.`,
-      ],
+      draftFeedback: `${submission.studentName}, your submission for "${assignment.title}" includes some relevant details${
+        matchedWords.length > 0 ? ` (such as ${matchedWords.map((w) => `"${w}"`).join(', ')})` : ''
+      }. To strengthen your work, expand your response${
+        weakItems.length > 0 ? ` on ${weakItems.map((w) => w.taskTitle).join(' & ')}` : ''
+      } with specific evidence from the recording.`,
+      strengths: groundedStrengths,
       growthAreas: diag.items
         .filter((i) => i.status !== 'substantive')
         .map((i) =>
@@ -736,26 +755,25 @@ export async function generateFeedbackDraft(params: {
   ).slice(0, 4);
 
   return {
-    draftFeedback: `Strong analytical work on "${assignment.title}", ${submission.studentName}. Your responses accurately reference details from the recording${
+    draftFeedback: `${submission.studentName}, your responses on "${assignment.title}" reference specific details from the recording${
       citedTerms.length > 0 ? ` (${citedTerms.map((w) => `"${w}"`).join(', ')})` : ''
-    } and directly address the post-listening prompts. As a next step, challenge yourself with a longer extensive listening passage at CEFR ${assignment.cefrLevel}.`,
-    strengths: [
-      'Directly answered every post-listening prompt with specific evidence from the audio.',
-      `Effective listening self-regulation (${submission.replayCount} replay(s) at ${submission.playbackSpeedUsed}x speed).`,
-    ],
+    } and address the post-listening prompts.${
+      groundedStrengths.length === 0 ? ` ${emptyNotice}` : ''
+    } As a next step, try a longer extensive listening passage at CEFR ${assignment.cefrLevel}.`,
+    strengths: groundedStrengths,
     growthAreas: [
       'Continue analyzing how subtle shifts in verb choice signal speaker attitude or urgency.',
     ],
     recommendTranscriptHint: false,
     transcriptHintReason:
-      'Student demonstrated solid comprehension directly from the audio; transcript hint not required.',
+      'Student demonstrated accurate detail recall from the audio; transcript hint not required.',
     nextStepRecommendation: {
       title: `${assignment.topic} — Extensive Listening Extension`,
       author: assignment.author,
       cefrLevel: assignment.cefrLevel,
       mode: 'extensive',
       topic: assignment.topic,
-      rationale: `Extends listening fluency in ${assignment.topic} following strong comprehension on "${assignment.title}".`,
+      rationale: `Extends listening fluency in ${assignment.topic} following accurate responses on "${assignment.title}".`,
     },
   };
 }

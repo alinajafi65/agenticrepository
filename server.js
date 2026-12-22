@@ -1758,22 +1758,29 @@ Return ONLY valid JSON:
     let systemInstruction;
     let prompt;
     if (mode === "diagnose") {
-      systemInstruction = 'You are a candid, rigorous Second Language Acquisition (SLA) teacher assistant evaluating student listening responses against the exact audio transcript and task prompts. NEVER praise off-topic, minimal, placeholder, or nonsensical responses (such as "I went there" or "go there") as thoughtful or accurate. If responses are off-task, too short, or lack evidence from the passage, state that clearly and kindly, quote what the student wrote, explain what specific evidence from the passage is missing, and recommend unlocking the transcript hint. Return valid JSON with keys: draftFeedback, strengths (string[]), growthAreas (string[]), recommendTranscriptHint (boolean), transcriptHintReason (string), nextStepRecommendation ({title, author, cefrLevel, mode, topic, rationale}).';
+      systemInstruction = 'You are a candid, rigorous Second Language Acquisition (SLA) teacher assistant evaluating student listening responses against the exact audio transcript, task prompts, and telemetry. NEVER praise off-topic, minimal, placeholder, or nonsensical responses, and NEVER use generic boilerplate (e.g., "Completed intensive listening tasks...", "Engaged persistently...") or vague jargon like "meaning reconstruction". Strict gating for strengths (string[]): (1) Only cite listening completion if audioProgressPercent >= 85. (2) Only cite comprehension strengths for specific skills/questions where objective accuracy >= 70% or a rubric item has mastered: true. (3) Only cite persistence/strategy use if sentenceLoopCount >= 2, max sentence replay >= 2, full replays >= 2 with substantive answers, or transcriptUsed === true with answers. If zero criteria are met, return strengths: [] and state the factual reason in draftFeedback using the real metrics. Return valid JSON with keys: draftFeedback, strengths (string[]), growthAreas (string[]), recommendTranscriptHint (boolean), transcriptHintReason (string), nextStepRecommendation ({title, author, cefrLevel, mode, topic, rationale}).';
       prompt = JSON.stringify({
         assignmentTitle: String(assignment?.title ?? "").slice(0, 200),
         passageTranscript: String(assignment?.excerptText ?? "").slice(0, 4e3),
         tasks: Array.isArray(assignment?.activities) ? assignment.activities : [],
         studentName: String(submission?.studentName ?? "Learner").slice(0, 120),
         telemetry: {
-          replays: submission?.replayCount ?? 0,
+          replays: submission?.fullReplayCount ?? submission?.replayCount ?? 0,
+          sentenceLoopCount: submission?.sentenceLoopCount ?? 0,
+          sentenceReplayCounts: submission?.sentenceReplayCounts ?? {},
+          slowSpeedSelections: submission?.slowSpeedSelections ?? 0,
           speed: submission?.playbackSpeedUsed ?? 1,
-          minutes: submission?.minutesListened ?? 0
+          minutes: submission?.minutesListened ?? 0,
+          audioProgressPercent: submission?.audioProgressPercent ?? null,
+          transcriptUsed: Boolean(submission?.transcriptUsed),
+          autoScore: submission?.autoScore ?? null
         },
+        openResponseGrades: Array.isArray(submission?.openResponseGrades) ? submission.openResponseGrades : [],
         studentAnswers: submission?.answers ?? {},
         automatedDiagnosticSummary
       });
     } else if (mode === "refine_feedback") {
-      systemInstruction = "You refine formative L2 teacher feedback drafts based on teacher instructions while remaining completely honest about whether the student answers actually addressed the listening passage. Return valid JSON with keys: agentReply, draftFeedback, strengths, growthAreas, recommendTranscriptHint, transcriptHintReason, quickOptions.";
+      systemInstruction = 'You refine formative L2 teacher feedback drafts based on teacher instructions while remaining completely honest about whether the student answers actually addressed the listening passage. NEVER invent praise or use boilerplate/jargon like "meaning reconstruction"; keep strengths strictly grounded in audioProgressPercent >= 85, objective score >= 70%, rubric mastered: true, or verified replay/transcript telemetry, otherwise return strengths: []. Return valid JSON with keys: agentReply, draftFeedback, strengths, growthAreas, recommendTranscriptHint, transcriptHintReason, quickOptions.';
       prompt = JSON.stringify({
         assignmentTitle: String(assignment?.title ?? "").slice(0, 200),
         passageTranscript: String(assignment?.excerptText ?? "").slice(0, 4e3),
@@ -1790,6 +1797,7 @@ Student Name: ${submission?.studentName ?? "Student"}
 Lesson: ${assignment?.title ?? "Listening Lesson"} (${assignment?.cefrLevel ?? "B1"})
 
 Update the feedback message, strengths, growthAreas, and recommendTranscriptHint boolean according to the teacher's instruction.
+Do NOT invent ungrounded praise or generic boilerplate; return strengths: [] if no concrete criterion is met.
 Return ONLY valid JSON:
 {
   "agentReply": "string",
@@ -1804,14 +1812,14 @@ Return ONLY valid JSON:
       prompt = `You are an SLA-informed TESOL assessment partner analyzing a learner's listening submission.
 Lesson: "${assignment?.title ?? "Listening Lesson"}" | CEFR: ${assignment?.cefrLevel ?? "B1"} | Mode: ${assignment?.mode ?? "intensive"}
 Student: ${submission?.studentName ?? "Learner"}
-Telemetry: Full Replays=${submission?.fullReplayCount ?? submission?.replayCount ?? 1}, Sentence Loops=${submission?.sentenceLoopCount ?? 0}, Speed=${submission?.playbackSpeedUsed ?? 1}x, Minutes=${submission?.minutesListened ?? 1}, Objective Score=${submission?.autoScore ?? -1}%
+Telemetry: Full Replays=${submission?.fullReplayCount ?? submission?.replayCount ?? 0}, Sentence Loops=${submission?.sentenceLoopCount ?? 0}, Speed=${submission?.playbackSpeedUsed ?? 1}x, Minutes=${submission?.minutesListened ?? 0}, Audio Progress=${submission?.audioProgressPercent ?? "unknown"}%, Transcript Used=${Boolean(submission?.transcriptUsed)}, Objective Score=${submission?.autoScore ?? -1}%
 Answers: ${JSON.stringify(submission?.answers ?? {})}
 
-Write supportive, specific formative feedback referencing their listening strategy (e.g., targeted A-B sentence looping vs full replays) and comprehension responses.
+Strict rules for "strengths": only include concrete items supported by data (audio progress >= 85%, objective score >= 70%, rubric mastered: true, or verified replay/transcript strategy). Never emit generic praise or jargon like "meaning reconstruction". Return [] if no criterion is met.
 Return ONLY valid JSON:
 {
   "draftFeedback": "string",
-  "strengths": ["string", "string"],
+  "strengths": [],
   "growthAreas": ["string"],
   "recommendTranscriptHint": false,
   "transcriptHintReason": "string",

@@ -1187,75 +1187,432 @@ export async function coDesignLessonWithAgent(params: {
   };
 }
 
-export async function generateSlaDiagnosticDraft(params: {
+export interface GroundedStrengthsInput {
   assignment?: {
+    id?: string;
+    teacherId?: string;
     title?: string;
+    author?: string;
     cefrLevel?: CefrLevel;
     mode?: ListeningMode;
     topic?: string;
     activities?: ActivityBlock[];
   };
-  student?: {
-    displayName?: string;
-    cefrLevel?: CefrLevel;
+  submission?: {
+    id?: string;
+    assignmentId?: string;
+    teacherId?: string;
+    studentId?: string;
+    studentName?: string;
+    mode?: ListeningMode;
+    replayCount?: number;
+    fullReplayCount?: number;
+    sentenceLoopCount?: number;
+    sentenceReplayCounts?: Record<string, number>;
+    slowSpeedSelections?: number;
+    playbackSpeedUsed?: number;
+    minutesListened?: number;
+    audioProgressPercent?: number;
+    transcriptUsed?: boolean;
+    hintUnlocked?: boolean;
+    transcriptHintAllowed?: boolean;
+    autoScore?: number;
+    openResponseGrades?: Array<{
+      id?: string;
+      mastered: boolean;
+      misconceptionTag: string;
+      targetedHint: string;
+    }>;
+    answers?: {
+      comprehension?: Record<string, string>;
+      cloze?: Record<string, string>;
+      gist?: string;
+      mainIdea?: string;
+      reflection?: string;
+      custom?: Record<string, string>;
+    };
   };
   responses?: Record<string, string>;
   scorePercent?: number;
   replayCount?: number;
+  fullReplayCount?: number;
+  sentenceLoopCount?: number;
+  sentenceReplayCounts?: Record<string, number>;
+  slowSpeedSelections?: number;
+  playbackSpeedUsed?: number;
+  audioProgressPercent?: number;
   transcriptUsed?: boolean;
-}): Promise<{
-  summary: string;
-  overallSummary: string;
-  strengths: string[];
-  areasForGrowth: string[];
-  bottlenecks: string[];
-  recommendedCefr: CefrLevel;
-  nextSteps: string[];
-  pedagogicalFeedback: string;
-  createdAt: string;
-}> {
+}
+
+interface ObjectiveBreakdown {
+  compTotal: number;
+  compCorrect: number;
+  clozeTotal: number;
+  clozeCorrect: number;
+  total: number;
+  correct: number;
+}
+
+function normalizeCheckAnswer(value: string): string {
+  return value
+    .trim()
+    .toLowerCase()
+    .replace(/[.,!?;:"'()[\]{}]/g, '')
+    .replace(/\s+/g, ' ');
+}
+
+function computeObjectiveBreakdown(input: GroundedStrengthsInput): ObjectiveBreakdown {
+  const activities = input.assignment?.activities ?? [];
+  const subAnswers = input.submission?.answers;
+  const flatResponses = input.responses ?? {};
+
+  let compTotal = 0;
+  let compCorrect = 0;
+  let clozeTotal = 0;
+  let clozeCorrect = 0;
+
+  for (const block of activities) {
+    if (block.type === 'comprehension' && block.questions) {
+      for (const q of block.questions) {
+        if (q.format === 'multiple_choice' && q.correctAnswer) {
+          compTotal += 1;
+          const raw = subAnswers?.comprehension?.[q.id] ?? flatResponses[q.id] ?? '';
+          if (normalizeCheckAnswer(raw) === normalizeCheckAnswer(q.correctAnswer)) {
+            compCorrect += 1;
+          }
+        }
+      }
+    }
+    if (block.type === 'cloze' && block.clozeItems) {
+      for (const item of block.clozeItems) {
+        if (item.answer) {
+          clozeTotal += 1;
+          const raw = subAnswers?.cloze?.[item.id] ?? flatResponses[item.id] ?? '';
+          if (normalizeCheckAnswer(raw) === normalizeCheckAnswer(item.answer)) {
+            clozeCorrect += 1;
+          }
+        }
+      }
+    }
+  }
+
+  return {
+    compTotal,
+    compCorrect,
+    clozeTotal,
+    clozeCorrect,
+    total: compTotal + clozeTotal,
+    correct: compCorrect + clozeCorrect,
+  };
+}
+
+function hasSubmittedAnyResponse(input: GroundedStrengthsInput): boolean {
+  const subAnswers = input.submission?.answers;
+  if (subAnswers) {
+    const pools = [
+      ...Object.values(subAnswers.comprehension ?? {}),
+      ...Object.values(subAnswers.cloze ?? {}),
+      ...Object.values(subAnswers.custom ?? {}),
+      subAnswers.gist ?? '',
+      subAnswers.mainIdea ?? '',
+      subAnswers.reflection ?? '',
+    ];
+    if (pools.some((v) => String(v ?? '').trim().length > 0)) return true;
+  }
+  if (input.responses) {
+    if (Object.values(input.responses).some((v) => String(v ?? '').trim().length > 0)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function resolveRubricItemLabel(
+  itemId: string | undefined,
+  activities: ActivityBlock[]
+): string {
+  if (!itemId) return 'open-ended response';
+  for (const act of activities) {
+    if (act.id === itemId) return act.title || act.type;
+    const q = act.questions?.find((item) => item.id === itemId);
+    if (q) return q.question.length > 52 ? `${q.question.slice(0, 49).trim()}…` : q.question;
+  }
+  if (itemId === 'gist') return 'gist summary';
+  if (itemId === 'mainIdea') return 'main idea response';
+  if (itemId === 'reflection') return 'reflection note';
+  return 'open-ended response';
+}
+
+export function buildGroundedStrengths(input: GroundedStrengthsInput): string[] {
+  const strengths: string[] = [];
+  const audioProgress =
+    typeof input.audioProgressPercent === 'number'
+      ? input.audioProgressPercent
+      : typeof input.submission?.audioProgressPercent === 'number'
+        ? input.submission.audioProgressPercent
+        : undefined;
+
+  // 1. Listening completion: ONLY cite if audio progress >= 85%
+  if (typeof audioProgress === 'number' && Number.isFinite(audioProgress) && audioProgress >= 85) {
+    const clamped = Math.min(100, Math.round(audioProgress));
+    strengths.push(`Played ${clamped}% of the listening recording.`);
+  }
+
+  // 2. Comprehension strengths: ONLY cite specific skills/items with score >= 70% or rubric mastered: true
+  const breakdown = computeObjectiveBreakdown(input);
+  const scorePercent =
+    typeof input.scorePercent === 'number'
+      ? input.scorePercent
+      : typeof input.submission?.autoScore === 'number' && input.submission.autoScore >= 0
+        ? input.submission.autoScore
+        : undefined;
+
+  let citedSpecificObjective = false;
+  if (breakdown.compTotal > 0) {
+    const compPct = Math.round((breakdown.compCorrect / breakdown.compTotal) * 100);
+    if (compPct >= 70) {
+      strengths.push(
+        `Answered ${breakdown.compCorrect}/${breakdown.compTotal} comprehension check(s) correctly (${compPct}%).`
+      );
+      citedSpecificObjective = true;
+    }
+  }
+  if (breakdown.clozeTotal > 0) {
+    const clozePct = Math.round((breakdown.clozeCorrect / breakdown.clozeTotal) * 100);
+    if (clozePct >= 70) {
+      strengths.push(
+        `Completed ${breakdown.clozeCorrect}/${breakdown.clozeTotal} cloze blank(s) accurately (${clozePct}%).`
+      );
+      citedSpecificObjective = true;
+    }
+  }
+  if (!citedSpecificObjective && breakdown.total === 0 && typeof scorePercent === 'number' && scorePercent >= 70) {
+    strengths.push(`Scored ${Math.round(scorePercent)}% on objective post-listening checks.`);
+  }
+
+  const activities = input.assignment?.activities ?? [];
+  const masteredGrades = (input.submission?.openResponseGrades ?? []).filter(
+    (g) => g && g.mastered === true
+  );
+  for (const grade of masteredGrades.slice(0, 2)) {
+    const label = resolveRubricItemLabel(grade.id, activities);
+    strengths.push(`Mastered "${label}" based on the open-response rubric.`);
+  }
+
+  // 3. Persistence / strategy use: ONLY cite if actual replay/scaffolding telemetry supports it
+  const hasAnswer = hasSubmittedAnyResponse(input);
+  const sentenceLoops = input.sentenceLoopCount ?? input.submission?.sentenceLoopCount ?? 0;
+  const segCounts = Object.values(
+    input.sentenceReplayCounts ?? input.submission?.sentenceReplayCounts ?? {}
+  ).filter((n) => Number.isFinite(n) && n > 0);
+  const maxSegReplay = segCounts.length > 0 ? Math.max(...segCounts) : 0;
+  const fullReplays =
+    input.fullReplayCount ??
+    input.submission?.fullReplayCount ??
+    input.replayCount ??
+    input.submission?.replayCount ??
+    0;
+  const slowCount = input.slowSpeedSelections ?? input.submission?.slowSpeedSelections ?? 0;
+  const speedUsed = input.playbackSpeedUsed ?? input.submission?.playbackSpeedUsed ?? 1;
+  const transcriptUsed = Boolean(
+    input.transcriptUsed ?? input.submission?.transcriptUsed ?? false
+  );
+
+  if (maxSegReplay >= 2) {
+    strengths.push(`Replayed a difficult segment ${maxSegReplay} times to check details.`);
+  } else if (sentenceLoops >= 2) {
+    strengths.push(`Used ${sentenceLoops} targeted sentence loops to re-listen to key lines.`);
+  } else if (fullReplays >= 2 && hasAnswer) {
+    strengths.push(`Replayed the full recording ${fullReplays} times while working on answers.`);
+  }
+
+  if (transcriptUsed && hasAnswer) {
+    strengths.push('Checked the transcript before finalizing responses.');
+  } else if (slowCount >= 1 && speedUsed < 1 && hasAnswer) {
+    strengths.push(`Slowed playback to ${speedUsed}x to catch specific phrasing.`);
+  }
+
+  return strengths;
+}
+
+export function buildEmptyStrengthsNotice(input: GroundedStrengthsInput): string {
+  const audioProgress =
+    typeof input.audioProgressPercent === 'number'
+      ? input.audioProgressPercent
+      : typeof input.submission?.audioProgressPercent === 'number'
+        ? input.submission.audioProgressPercent
+        : undefined;
+
+  const breakdown = computeObjectiveBreakdown(input);
+  const scorePercent =
+    typeof input.scorePercent === 'number'
+      ? input.scorePercent
+      : typeof input.submission?.autoScore === 'number' && input.submission.autoScore >= 0
+        ? input.submission.autoScore
+        : undefined;
+
+  const audioPart =
+    typeof audioProgress === 'number' && Number.isFinite(audioProgress)
+      ? audioProgress >= 85
+        ? `Audio progress reached ${Math.min(100, Math.round(audioProgress))}%`
+        : audioProgress > 0
+          ? `Audio was only partially played (${Math.round(audioProgress)}%)`
+          : 'Audio playback was not recorded (0%)'
+      : 'Audio completion was not recorded';
+
+  const grades = input.submission?.openResponseGrades ?? [];
+  const masteredCount = grades.filter((g) => g.mastered === true).length;
+
+  let checkPart = 'no post-listening items met the mastery threshold yet';
+  if (breakdown.total > 0) {
+    checkPart = `${breakdown.correct}/${breakdown.total} post-listening checks were correct`;
+  } else if (typeof scorePercent === 'number') {
+    checkPart = `objective score was ${Math.round(scorePercent)}% (below the 70% threshold)`;
+  } else if (grades.length > 0) {
+    checkPart = `${masteredCount}/${grades.length} open-response rubric items were marked mastered`;
+  }
+
+  return `${audioPart} and ${checkPart}.`;
+}
+
+export async function generateSlaDiagnosticDraft(
+  params: GroundedStrengthsInput & {
+    student?: {
+      displayName?: string;
+      cefrLevel?: CefrLevel;
+    };
+  }
+): Promise<
+  FeedbackDraft & {
+    summary: string;
+    overallSummary: string;
+    areasForGrowth: string[];
+    bottlenecks: string[];
+    recommendedCefr: CefrLevel;
+    nextSteps: string[];
+    pedagogicalFeedback: string;
+  }
+> {
   const title = params?.assignment?.title ?? 'Listening Passage';
   const targetCefr: CefrLevel =
     params?.assignment?.cefrLevel ?? params?.student?.cefrLevel ?? 'B1';
-  const mode = params?.assignment?.mode ?? 'intensive';
-  const studentName = params?.student?.displayName ?? 'Learner';
-  const score = typeof params?.scorePercent === 'number' ? params.scorePercent : 80;
-  const replays = params?.replayCount ?? 1;
+  const mode: ListeningMode =
+    params?.assignment?.mode ?? params?.submission?.mode ?? 'intensive';
+  const studentName =
+    params?.submission?.studentName ?? params?.student?.displayName ?? 'Learner';
+  const fullReplays =
+    params?.fullReplayCount ??
+    params?.submission?.fullReplayCount ??
+    params?.replayCount ??
+    params?.submission?.replayCount ??
+    0;
+  const audioProgress =
+    typeof params?.audioProgressPercent === 'number'
+      ? params.audioProgressPercent
+      : typeof params?.submission?.audioProgressPercent === 'number'
+        ? params.submission.audioProgressPercent
+        : undefined;
+  const transcriptUsed = Boolean(
+    params?.transcriptUsed ?? params?.submission?.transcriptUsed ?? false
+  );
+  const breakdown = computeObjectiveBreakdown(params);
+  const score =
+    typeof params?.scorePercent === 'number'
+      ? params.scorePercent
+      : typeof params?.submission?.autoScore === 'number' && params.submission.autoScore >= 0
+        ? params.submission.autoScore
+        : undefined;
 
-  const strengths: string[] = [
-    `Completed ${mode} listening tasks for "${title}" at CEFR ${targetCefr}.`,
-    score >= 75
-      ? 'Demonstrated solid top-down gist comprehension and key detail extraction.'
-      : 'Engaged persistently with post-listening meaning reconstruction.',
-  ];
+  const strengths = buildGroundedStrengths(params);
+  const emptyReason = buildEmptyStrengthsNotice(params);
 
-  const areasForGrowth: string[] = [
-    replays > 2
-      ? 'Connected-speech segmentation and reduced forms required multiple replays.'
-      : 'Continue building lexical automaticity under real-time speech rates.',
-    params?.transcriptUsed
-      ? 'Gradually reduce reliance on simultaneous transcript support on first listen.'
-      : 'Practice predicting discourse markers before listening.',
+  const areasForGrowth: string[] = [];
+  if (typeof audioProgress === 'number' && audioProgress < 85) {
+    areasForGrowth.push(
+      `Listen through at least 85% of "${title}" before submitting (currently ${Math.round(audioProgress)}%).`
+    );
+  }
+  if (breakdown.total > 0 && breakdown.correct < breakdown.total) {
+    areasForGrowth.push(
+      `Review the missed post-listening items (${breakdown.correct}/${breakdown.total} correct) and point to exact words from the recording.`
+    );
+  } else if (typeof score === 'number' && score < 70) {
+    areasForGrowth.push(
+      `Objective accuracy was ${Math.round(score)}%—replay the relevant segment and verify specific details.`
+    );
+  }
+  const unmasteredGrades = (params?.submission?.openResponseGrades ?? []).filter(
+    (g) => g && g.mastered === false
+  );
+  if (unmasteredGrades.length > 0 && unmasteredGrades[0].targetedHint) {
+    areasForGrowth.push(unmasteredGrades[0].targetedHint);
+  }
+  if (fullReplays > 2) {
+    areasForGrowth.push(
+      'Practice catching word boundaries and reduced forms on the first two listens.'
+    );
+  }
+  if (transcriptUsed) {
+    areasForGrowth.push(
+      'Try one first listen without the transcript before checking wording.'
+    );
+  }
+  if (areasForGrowth.length === 0) {
+    areasForGrowth.push(
+      `On your next listen, cite one exact phrase from "${title}" to back up your answer.`
+    );
+  }
+
+  const nextSteps = [
+    typeof audioProgress === 'number' && audioProgress < 85
+      ? `Play "${title}" through to the end before retrying the questions.`
+      : `Re-listen to one challenging sentence from "${title}" without pausing.`,
+    `Review 3–4 target words from "${title}" in context.`,
   ];
 
   const summary =
-    `${studentName} completed "${title}" (CEFR ${targetCefr} · ${mode}) with ${score}% accuracy ` +
-    `across ${replays} playback cycle(s). Focus next on bottom-up phonological decoding and ` +
-    `high-frequency lexical chunks in context.`;
+    strengths.length === 0
+      ? `${studentName}'s submission for "${title}" (CEFR ${targetCefr} · ${mode}) does not show mastery strengths yet. ${emptyReason}`
+      : `${studentName}'s submission for "${title}" (CEFR ${targetCefr} · ${mode}): ${strengths[0]}${
+          typeof score === 'number' ? ` Objective score: ${Math.round(score)}%.` : ''
+        } Next, focus on the growth items below.`;
+
+  const now = new Date().toISOString();
+  const recommendTranscriptHint =
+    (typeof score === 'number' && score < 70) ||
+    (breakdown.total > 0 && breakdown.correct / breakdown.total < 0.7) ||
+    unmasteredGrades.length > 0;
 
   return {
+    submissionId: params?.submission?.id ?? '',
+    assignmentId: params?.submission?.assignmentId ?? params?.assignment?.id ?? '',
+    teacherId: params?.submission?.teacherId ?? params?.assignment?.teacherId ?? '',
+    studentId: params?.submission?.studentId ?? '',
+    draftFeedback: summary,
+    strengths,
+    growthAreas: areasForGrowth,
+    recommendTranscriptHint,
+    transcriptHintReason: recommendTranscriptHint
+      ? 'Unlocking the transcript can help verify exact phrasing for missed checks.'
+      : '',
+    nextStepRecommendation: {
+      title,
+      author: params?.assignment?.author ?? 'Studio',
+      cefrLevel: targetCefr,
+      mode,
+      topic: params?.assignment?.topic ?? 'Listening fluency',
+      rationale: nextSteps.join(' '),
+    },
+    status: 'pending_review',
+    createdAt: now,
+    updatedAt: now,
     summary,
     overallSummary: summary,
-    strengths,
     areasForGrowth,
     bottlenecks: areasForGrowth,
     recommendedCefr: targetCefr,
-    nextSteps: [
-      `Re-listen once without transcript pauses to consolidate prosodic phrasing.`,
-      `Review 3–4 target words from "${title}" in original sentence frames.`,
-    ],
+    nextSteps,
     pedagogicalFeedback: summary,
-    createdAt: new Date().toISOString(),
   };
 }
 
