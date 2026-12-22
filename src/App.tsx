@@ -26,12 +26,19 @@ import {
   type Assignment,
   type CefrLevel,
   type FeedbackDraft,
+  type LearnerProfileMemory,
   type NextStepRecommendation,
   type Submission,
   type UserProfile,
   type UserRole,
 } from './types';
 import { generateRemediationDrill } from './utils/agenticEngine';
+import {
+  mergeProfileMaps,
+  persistLearnerProfileToFirestore,
+  rebuildLearnerProfile,
+  subscribeLearnerProfiles,
+} from './utils/learnerMemory';
 import { resolveStoryIllustration } from './utils/storyMedia';
 import BookJacketCover from './components/BookJacketCover';
 
@@ -51,6 +58,7 @@ interface PersistedStudioState {
   submissions: Submission[];
   feedbackDrafts: Record<string, FeedbackDraft>;
   approvedFeedback: Record<string, ApprovedFeedback>;
+  learnerProfiles: Record<string, LearnerProfileMemory>;
 }
 
 const FAKE_SEED_IDS = new Set([
@@ -140,6 +148,7 @@ function loadInitialStudioState(): PersistedStudioState {
           ),
           feedbackDrafts: parsed.feedbackDrafts ?? {},
           approvedFeedback: parsed.approvedFeedback ?? {},
+          learnerProfiles: parsed.learnerProfiles ?? {},
         };
       }
     }
@@ -155,6 +164,7 @@ function loadInitialStudioState(): PersistedStudioState {
           ),
           feedbackDrafts: {},
           approvedFeedback: {},
+          learnerProfiles: {},
         };
       }
     }
@@ -167,6 +177,7 @@ function loadInitialStudioState(): PersistedStudioState {
     submissions: [],
     feedbackDrafts: {},
     approvedFeedback: {},
+    learnerProfiles: {},
   };
 }
 
@@ -230,6 +241,7 @@ function AppContent() {
           submissions?: Submission[];
           feedbackDrafts?: Record<string, FeedbackDraft>;
           approvedFeedback?: Record<string, ApprovedFeedback>;
+          learnerProfiles?: Record<string, LearnerProfileMemory>;
         };
 
         if (Array.isArray(remote.accounts) && remote.accounts.length > 0) {
@@ -267,6 +279,7 @@ function AppContent() {
               ...(remote.approvedFeedback ?? {}),
               ...prev.approvedFeedback,
             },
+            learnerProfiles: mergeProfileMaps(prev.learnerProfiles, remote.learnerProfiles ?? {}),
           };
         });
       } catch {
@@ -277,9 +290,17 @@ function AppContent() {
     pullSharedState();
     const onFocus = () => pullSharedState();
     window.addEventListener('focus', onFocus);
+    const unsubProfiles = subscribeLearnerProfiles((remoteProfiles) => {
+      if (!active) return;
+      setStudioState((prev) => ({
+        ...prev,
+        learnerProfiles: mergeProfileMaps(prev.learnerProfiles, remoteProfiles),
+      }));
+    });
     return () => {
       active = false;
       window.removeEventListener('focus', onFocus);
+      unsubProfiles();
     };
   }, []);
 
@@ -298,6 +319,7 @@ function AppContent() {
           submissions: nextState.submissions,
           feedbackDrafts: nextState.feedbackDrafts,
           approvedFeedback: nextState.approvedFeedback,
+          learnerProfiles: nextState.learnerProfiles,
           deletedAssignmentIds: deletedIds,
         }),
       });
@@ -518,9 +540,18 @@ function AppContent() {
       const nextSubs = exists
         ? prev.submissions.map((s) => (s.id === submission.id ? submission : s))
         : [submission, ...prev.submissions];
+      const updatedProfile = rebuildLearnerProfile(
+        submission.studentId,
+        nextSubs,
+        submission.updatedAt || new Date().toISOString()
+      );
+      void persistLearnerProfileToFirestore(updatedProfile);
       const next = {
         ...prev,
         submissions: nextSubs,
+        learnerProfiles: mergeProfileMaps(prev.learnerProfiles, {
+          [updatedProfile.studentId]: updatedProfile,
+        }),
       };
       pushSharedState(accounts, next, deletedAssignmentIdsRef.current);
       return next;
@@ -572,6 +603,7 @@ function AppContent() {
                 ...s,
                 status: 'feedback_ready' as const,
                 transcriptHintAllowed: unlockTranscriptHint,
+                hintUnlocked: unlockTranscriptHint,
                 updatedAt: now,
               }
             : s
@@ -1073,6 +1105,7 @@ function AppContent() {
                 teacherId={currentUser.uid}
                 teacherName={currentUser.displayName}
                 students={registeredStudents}
+                learnerProfiles={studioState.learnerProfiles}
                 onPublishAssignment={handlePublishAssignment}
                 onCancel={() => setTeacherTab('assignments')}
               />
@@ -1097,6 +1130,7 @@ function AppContent() {
                 assignments={studioState.assignments}
                 submissions={studioState.submissions}
                 students={registeredStudents}
+                learnerProfiles={studioState.learnerProfiles}
                 feedbackDrafts={studioState.feedbackDrafts}
                 approvedFeedback={studioState.approvedFeedback}
                 initialAssignmentFilter={analyticsFilterAssignmentId}

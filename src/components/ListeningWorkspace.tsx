@@ -23,6 +23,7 @@ import {
   ACTIVITY_TYPE_META,
   type Assignment,
   type FeedbackDraft,
+  type RubricGrade,
   type Submission,
 } from '../types';
 import {
@@ -34,7 +35,17 @@ import {
   type AdaptiveMicroDrill,
   type NarratorVoiceName,
 } from '../utils/agenticEngine';
-import { evaluateRemediationFallback } from '../utils/cohort';
+import {
+  gradeOpenResponseFallback,
+  gradeRemediationFallback,
+} from '../utils/cohort';
+import {
+  formatBreakdownTag,
+  inferBreakdownTags,
+  isBreakdownTag,
+  scorePreNotes,
+  sentenceKeyWords,
+} from '../utils/learnerMemory';
 import { resolveStoryIllustration } from '../utils/storyMedia';
 
 interface ListeningWorkspaceProps {
@@ -259,6 +270,16 @@ export function ListeningWorkspace({
   const [pauseResumeCount, setPauseResumeCount] = useState<number>(
     existingSubmission?.pauseResumeCount ?? 0
   );
+  const [sentenceReplayCounts, setSentenceReplayCounts] = useState<Record<string, number>>(
+    existingSubmission?.sentenceReplayCounts ?? {}
+  );
+  const [slowSpeedSelections, setSlowSpeedSelections] = useState<number>(
+    existingSubmission?.slowSpeedSelections ?? 0
+  );
+  const [nudgeDismissedKey, setNudgeDismissedKey] = useState<string>('');
+  const [agentNextStepApplied, setAgentNextStepApplied] = useState<boolean>(
+    existingSubmission?.agentNextStepApplied ?? false
+  );
   const [activeSentenceIdx, setActiveSentenceIdx] = useState<number>(0);
   const [loopSentenceIdx, setLoopSentenceIdx] = useState<number | null>(null);
   const [secondsListened, setSecondsListened] = useState<number>(
@@ -300,6 +321,7 @@ export function ListeningWorkspace({
   const [quickCheckAnswer, setQuickCheckAnswer] = useState('');
   const [quickCheckPassed, setQuickCheckPassed] = useState<boolean | null>(null);
   const [quickCheckFeedback, setQuickCheckFeedback] = useState<string>('');
+  const [quickCheckRubric, setQuickCheckRubric] = useState<RubricGrade | null>(null);
   const [checkingQuickCheck, setCheckingQuickCheck] = useState(false);
   const microDrillRef = useRef<HTMLDivElement>(null);
 
@@ -645,6 +667,10 @@ export function ListeningWorkspace({
   }
 
   function handleJumpToSentence(idx: number) {
+    setSentenceReplayCounts((prev) => ({
+      ...prev,
+      [String(idx)]: (prev[String(idx)] ?? 0) + 1,
+    }));
     setActiveSentenceIdx(idx);
     startNaturalPlayback(idx, loopSentenceIdx, loopSentenceIdx !== null ? 'loop' : 'jump');
   }
@@ -654,6 +680,10 @@ export function ListeningWorkspace({
       setLoopSentenceIdx(null);
       if (isPlaying) startNaturalPlayback(idx, null, 'jump');
     } else {
+      setSentenceReplayCounts((prev) => ({
+        ...prev,
+        [String(idx)]: (prev[String(idx)] ?? 0) + 1,
+      }));
       setLoopSentenceIdx(idx);
       setActiveSentenceIdx(idx);
       startNaturalPlayback(idx, idx, 'loop');
@@ -683,6 +713,9 @@ export function ListeningWorkspace({
 
   function handleSpeedChange(nextSpeed: number) {
     setPlaybackSpeed(nextSpeed);
+    if (nextSpeed <= 0.75) {
+      setSlowSpeedSelections((prev) => prev + 1);
+    }
     if (isYouTubePlayer && ytPlayerRef.current && ytReady) {
       try {
         ytPlayerRef.current.setPlaybackRate(nextSpeed);
@@ -817,9 +850,11 @@ export function ListeningWorkspace({
         activityTypes: result.lesson.recommendedActivityTypes,
         updatedAt: new Date().toISOString(),
       });
+      setAgentNextStepApplied(true);
       setMicroDrill(null);
       setQuickCheckAnswer('');
       setQuickCheckPassed(null);
+      setQuickCheckRubric(null);
       setStage('listen');
       setSubmittedNotice(`Passage adapted to CEFR ${nextLevel} (${microDrill.recommendedDirection}).`);
     } finally {
@@ -831,8 +866,14 @@ export function ListeningWorkspace({
     if (!microDrill) return;
     const answer = quickCheckAnswer.trim();
     if (!answer) {
+      const hint = 'Write a short listening cue you will use before checking.';
       setQuickCheckPassed(false);
-      setQuickCheckFeedback('Write a short listening cue you will use before checking.');
+      setQuickCheckFeedback(hint);
+      setQuickCheckRubric({
+        mastered: false,
+        misconceptionTag: 'inference',
+        targetedHint: hint,
+      });
       return;
     }
     setCheckingQuickCheck(true);
@@ -852,33 +893,49 @@ export function ListeningWorkspace({
           fallback?: boolean;
           passed?: boolean;
           feedback?: string;
+          mastered?: boolean;
+          misconceptionTag?: string;
+          targetedHint?: string;
         };
-        if (!data.fallback && typeof data.passed === 'boolean') {
-          setQuickCheckPassed(data.passed);
-          setQuickCheckFeedback(
+        if (
+          !data.fallback &&
+          (typeof data.mastered === 'boolean' || typeof data.passed === 'boolean')
+        ) {
+          const mastered =
+            typeof data.mastered === 'boolean' ? data.mastered : Boolean(data.passed);
+          const hint =
+            data.targetedHint?.trim() ||
             data.feedback?.trim() ||
-              (data.passed
-                ? 'Good work — you identified a useful listening cue.'
-                : `Try again. Hint: ${microDrill.scaffoldingHint}`)
-          );
+            (mastered
+              ? 'Good work — you identified a useful listening cue.'
+              : `Try again. Hint: ${microDrill.scaffoldingHint}`);
+          setQuickCheckPassed(mastered);
+          setQuickCheckFeedback(hint);
+          setQuickCheckRubric({
+            mastered,
+            misconceptionTag: mastered ? '' : String(data.misconceptionTag ?? 'inference'),
+            targetedHint: hint,
+          });
           return;
         }
       }
-      const fallback = evaluateRemediationFallback(
+      const fallback = gradeRemediationFallback(
         answer,
         microDrill.scaffoldingHint,
         microDrill.quickCheck.expectedAnswer
       );
-      setQuickCheckPassed(fallback.passed);
-      setQuickCheckFeedback(fallback.feedback);
+      setQuickCheckPassed(fallback.mastered);
+      setQuickCheckFeedback(fallback.targetedHint);
+      setQuickCheckRubric(fallback);
     } catch {
-      const fallback = evaluateRemediationFallback(
+      const fallback = gradeRemediationFallback(
         answer,
         microDrill.scaffoldingHint,
         microDrill.quickCheck.expectedAnswer
       );
-      setQuickCheckPassed(fallback.passed);
-      setQuickCheckFeedback(fallback.feedback);
+      setQuickCheckPassed(fallback.mastered);
+      setQuickCheckFeedback(fallback.targetedHint);
+      setQuickCheckRubric(fallback);
     } finally {
       setCheckingQuickCheck(false);
     }
@@ -891,6 +948,10 @@ export function ListeningWorkspace({
     try {
       let totalObjective = 0;
       let correctObjective = 0;
+      let clozeMisses = 0;
+
+      const openItems: Array<{ id: string; prompt: string; expectedAnswer: string; answer: string }> =
+        [];
 
       for (const act of assignment.activities ?? []) {
         if (act.clozeItems) {
@@ -899,6 +960,8 @@ export function ListeningWorkspace({
             const given = (clozeAnswers[item.id] ?? '').trim().toLowerCase();
             if (given && given === item.answer.trim().toLowerCase()) {
               correctObjective += 1;
+            } else {
+              clozeMisses += 1;
             }
           }
         }
@@ -909,12 +972,113 @@ export function ListeningWorkspace({
               if ((compAnswers[q.id] ?? '').trim() === q.correctAnswer.trim()) {
                 correctObjective += 1;
               }
+            } else if ((compAnswers[q.id] ?? '').trim()) {
+              openItems.push({
+                id: q.id,
+                prompt: q.question,
+                expectedAnswer: q.correctAnswer ?? '',
+                answer: compAnswers[q.id].trim(),
+              });
             }
           }
         }
+        if (act.type === 'gist' && gistAnswer.trim()) {
+          openItems.push({
+            id: 'gist',
+            prompt: act.instructions || 'Summarize the gist of the listening passage.',
+            expectedAnswer: '',
+            answer: gistAnswer.trim(),
+          });
+        }
+        if (act.type === 'mainIdea' && mainIdeaAnswer.trim()) {
+          openItems.push({
+            id: 'mainIdea',
+            prompt: act.instructions || 'Identify the speaker’s main idea.',
+            expectedAnswer: '',
+            answer: mainIdeaAnswer.trim(),
+          });
+        }
+        if (act.type === 'reflection' && reflectionAnswer.trim()) {
+          openItems.push({
+            id: 'reflection',
+            prompt: act.instructions || 'Reflect on what you heard.',
+            expectedAnswer: '',
+            answer: reflectionAnswer.trim(),
+          });
+        }
+        if (
+          !act.questions?.length &&
+          !act.clozeItems?.length &&
+          act.type !== 'gist' &&
+          act.type !== 'mainIdea' &&
+          act.type !== 'reflection' &&
+          (compAnswers[act.id] ?? customAnswers[act.id] ?? '').trim()
+        ) {
+          openItems.push({
+            id: act.id,
+            prompt: act.instructions || act.title,
+            expectedAnswer: '',
+            answer: (compAnswers[act.id] ?? customAnswers[act.id] ?? '').trim(),
+          });
+        }
       }
 
+      const openResponseGrades: RubricGrade[] = await Promise.all(
+        openItems.slice(0, 6).map(async (item) => {
+          try {
+            const resp = await fetch('/api/gemini/grade-open', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                id: item.id,
+                prompt: item.prompt,
+                expectedAnswer: item.expectedAnswer,
+                studentAnswer: item.answer,
+              }),
+            });
+            if (resp.ok) {
+              const data = (await resp.json()) as {
+                fallback?: boolean;
+                mastered?: boolean;
+                misconceptionTag?: string;
+                targetedHint?: string;
+              };
+              if (!data.fallback && typeof data.mastered === 'boolean') {
+                return {
+                  id: item.id,
+                  mastered: data.mastered,
+                  misconceptionTag: data.mastered ? '' : String(data.misconceptionTag ?? 'inference'),
+                  targetedHint:
+                    data.targetedHint?.trim() ||
+                    (data.mastered
+                      ? 'Clear understanding shown.'
+                      : 'Add one specific detail from the passage.'),
+                };
+              }
+            }
+          } catch {
+            // Use local fallback rubric
+          }
+          const fb = gradeOpenResponseFallback(item.answer, item.prompt, item.expectedAnswer);
+          return { id: item.id, ...fb };
+        })
+      );
+
       const effectiveFullReplays = Math.max(1, fullReplayCount);
+      const postScore =
+        totalObjective > 0 ? Math.round((correctObjective / totalObjective) * 100) : null;
+      const preScore = scorePreNotes(preNotes);
+      const breakdownTags = inferBreakdownTags({
+        replayCount: effectiveFullReplays,
+        sentenceLoopCount,
+        sentenceReplayCounts,
+        playbackSpeedUsed: playbackSpeed,
+        slowSpeedSelections,
+        clozeMisses,
+        gist: gistAnswer,
+        mainIdea: mainIdeaAnswer,
+        openResponseGrades,
+      });
       const now = new Date().toISOString();
       const submission: Submission = {
         id: existingSubmission?.id ?? `sub_${assignment.id}_${studentId}`,
@@ -928,6 +1092,8 @@ export function ListeningWorkspace({
         fullReplayCount: effectiveFullReplays,
         sentenceLoopCount,
         pauseResumeCount,
+        sentenceReplayCounts,
+        slowSpeedSelections,
         playbackSpeedUsed: playbackSpeed,
         minutesListened: Math.max(1, Math.round(secondsListened / 60)),
         answers: {
@@ -939,8 +1105,15 @@ export function ListeningWorkspace({
           reflection: reflectionAnswer,
           custom: customAnswers,
         },
-        autoScore:
-          totalObjective > 0 ? Math.round((correctObjective / totalObjective) * 100) : -1,
+        autoScore: postScore ?? -1,
+        preScore,
+        postScore,
+        breakdownTags,
+        openResponseGrades,
+        hintUnlocked: Boolean(
+          existingSubmission?.hintUnlocked ?? existingSubmission?.transcriptHintAllowed
+        ),
+        agentNextStepApplied,
         status: existingSubmission?.status === 'feedback_ready' ? 'feedback_ready' : 'completed',
         transcriptHintAllowed: existingSubmission?.transcriptHintAllowed,
         submittedAt: existingSubmission?.submittedAt ?? now,
@@ -950,6 +1123,7 @@ export function ListeningWorkspace({
       setMicroDrill(null);
       setQuickCheckAnswer('');
       setQuickCheckPassed(null);
+      setQuickCheckRubric(null);
       await runLearnerDiagnosis(submission.autoScore >= 0 ? submission.autoScore : undefined);
       await onSubmitAnswers(submission);
 
@@ -1364,6 +1538,98 @@ export function ListeningWorkspace({
             )}
           </div>
 
+          {(() => {
+            const entries = Object.entries(sentenceReplayCounts);
+            let maxIdx = -1;
+            let maxCount = 0;
+            for (const [key, val] of entries) {
+              if (val > maxCount) {
+                maxCount = val;
+                maxIdx = Number(key);
+              }
+            }
+            const triggeredByReplay = maxCount >= 3 && maxIdx >= 0;
+            const triggeredBySlow = slowSpeedSelections >= 2;
+            if (!triggeredByReplay && !triggeredBySlow) return null;
+            const targetIdx = triggeredByReplay ? maxIdx : activeSentenceIdx;
+            const nudgeKey = `${targetIdx}_${maxCount}_${slowSpeedSelections}`;
+            if (nudgeDismissedKey === nudgeKey) return null;
+            const targetSentence = transcriptSentences[targetIdx] ?? '';
+            const keyWords = sentenceKeyWords(targetSentence);
+            const focusLabel = triggeredByReplay ? 'connected speech' : 'weak forms';
+            return (
+              <div
+                role="status"
+                className="p-4 rounded-xl bg-[#FDF6EC] border border-[#F3D5A5] space-y-2.5"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="space-y-1">
+                    <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#A1520B]">
+                      <Sparkles aria-hidden="true" className="w-3.5 h-3.5" />
+                      Proactive Listening Tip · Focus on {focusLabel}
+                    </p>
+                    <p className="text-xs text-[#525B6B]">
+                      {triggeredByReplay
+                        ? `You replayed sentence ${targetIdx + 1} ${maxCount} times.`
+                        : `You switched to 0.75x speed ${slowSpeedSelections} times.`}{' '}
+                      Try listening for how the stressed words connect before catching every small
+                      function word.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setNudgeDismissedKey(nudgeKey)}
+                    className="text-[11px] font-medium text-[#A1520B] underline underline-offset-2 shrink-0 cursor-pointer"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+                {keyWords.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] font-medium text-[#92400E]">Key words:</span>
+                    {keyWords.map((word) => (
+                      <span
+                        key={word}
+                        className="px-2 py-0.5 rounded bg-white border border-[#E8C085] text-[11px] font-medium text-[#141923]"
+                      >
+                        {word}
+                      </span>
+                    ))}
+                  </div>
+                )}
+                <div className="flex flex-wrap items-center gap-2">
+                  {playbackSpeed > 0.75 && (
+                    <button
+                      type="button"
+                      onClick={() => handleSpeedChange(0.75)}
+                      className="px-2.5 py-1 rounded-lg bg-white border border-[#E8C085] text-[11px] font-medium text-[#92400E] hover:bg-[#FEF3C7] cursor-pointer"
+                    >
+                      Try 0.75x speed
+                    </button>
+                  )}
+                  {!isVideoMode && targetIdx >= 0 && loopSentenceIdx !== targetIdx && (
+                    <button
+                      type="button"
+                      onClick={() => handleToggleSentenceLoop(targetIdx)}
+                      className="px-2.5 py-1 rounded-lg bg-white border border-[#E8C085] text-[11px] font-medium text-[#92400E] hover:bg-[#FEF3C7] cursor-pointer"
+                    >
+                      Loop sentence {targetIdx + 1}
+                    </button>
+                  )}
+                  {canViewTranscript && !showTranscript && (
+                    <button
+                      type="button"
+                      onClick={() => setShowTranscript(true)}
+                      className="px-2.5 py-1 rounded-lg bg-[#0F766E] text-white text-[11px] font-medium hover:bg-[#0B5A54] cursor-pointer"
+                    >
+                      Show transcript hint
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
+
           {canViewTranscript ? (
             <div className="rounded-xl border border-[#B7E1DA] bg-[#EAF5F3]/40 p-5 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1765,6 +2031,7 @@ export function ListeningWorkspace({
                       setQuickCheckAnswer(event.target.value);
                       setQuickCheckPassed(null);
                       setQuickCheckFeedback('');
+                      setQuickCheckRubric(null);
                     }}
                     className="flex-1 h-9 px-3 rounded-lg border border-[#CBD1DC] text-xs"
                     placeholder="Write the listening cue you will use..."
@@ -1786,12 +2053,34 @@ export function ListeningWorkspace({
                   </button>
                 </div>
                 {quickCheckPassed !== null && (
-                  <p className={`text-xs font-medium ${quickCheckPassed ? 'text-[#0F766E]' : 'text-[#92400E]'}`}>
-                    {quickCheckFeedback ||
-                      (quickCheckPassed
-                        ? 'Good work — you identified a useful cue.'
-                        : `Try again. Hint: ${microDrill.scaffoldingHint}`)}
-                  </p>
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span
+                        className={`px-2 py-0.5 rounded text-[10px] font-semibold ${
+                          quickCheckPassed
+                            ? 'bg-[#EAF5F3] border border-[#B7E1DA] text-[#0F766E]'
+                            : 'bg-[#FDF6EC] border border-[#F3D5A5] text-[#A1520B]'
+                        }`}
+                      >
+                        {quickCheckPassed
+                          ? 'Mastered'
+                          : quickCheckRubric?.misconceptionTag &&
+                              isBreakdownTag(quickCheckRubric.misconceptionTag)
+                            ? `Focus: ${formatBreakdownTag(quickCheckRubric.misconceptionTag)}`
+                            : 'Keep practicing'}
+                      </span>
+                    </div>
+                    <p
+                      className={`text-xs font-medium ${
+                        quickCheckPassed ? 'text-[#0F766E]' : 'text-[#92400E]'
+                      }`}
+                    >
+                      {quickCheckFeedback ||
+                        (quickCheckPassed
+                          ? 'Good work — you identified a useful cue.'
+                          : `Try again. Hint: ${microDrill.scaffoldingHint}`)}
+                    </p>
+                  </div>
                 )}
               </div>
             </div>

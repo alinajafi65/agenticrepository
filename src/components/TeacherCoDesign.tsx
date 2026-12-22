@@ -32,13 +32,16 @@ import {
   type AgentChatTurn,
   type Assignment,
   type AudiobookOption,
+  type BreakdownTag,
   type CefrLevel,
+  type LearnerProfileMemory,
   type ListeningMode,
   type PreListeningPlan,
   type TranscriptPolicy,
   type UserProfile,
 } from '../types';
 import { getEnrolledStudents } from '../utils/cohort';
+import { formatBreakdownTag, listProfileTags } from '../utils/learnerMemory';
 import {
   fetchGutenbergExcerptWithTrace,
   fetchPublicArchiveCatalog,
@@ -58,6 +61,7 @@ interface TeacherCoDesignProps {
   teacherId: string;
   teacherName: string;
   students: UserProfile[];
+  learnerProfiles?: Record<string, LearnerProfileMemory>;
   onPublishAssignment: (assignment: Assignment) => Promise<void> | void;
   onCancel?: () => void;
 }
@@ -555,10 +559,13 @@ export function TeacherCoDesign({
   teacherId,
   teacherName,
   students,
+  learnerProfiles = {},
   onPublishAssignment,
   onCancel,
 }: TeacherCoDesignProps) {
   const [step, setStep] = useState<1 | 2 | 3>(1);
+  const [agentSteeringRuns, setAgentSteeringRuns] = useState<number>(0);
+  const [editsBeforePublish, setEditsBeforePublish] = useState<number>(0);
 
   const [sourceTab, setSourceTab] = useState<SourceFilterTab>('all');
   const [cefrLevel, setCefrLevel] = useState<CefrLevel>('B1');
@@ -1244,6 +1251,7 @@ export function TeacherCoDesign({
 
   async function handleRerunAgents() {
     if (!selectedPassage) return;
+    setAgentSteeringRuns((c) => c + 1);
     setRerunningAgents(true);
     setPreCoDesigning(true);
     setPostCoDesigning(true);
@@ -1337,6 +1345,7 @@ export function TeacherCoDesign({
     const nextHistory = [...preChatTurns, teacherTurn];
     setPreChatTurns(nextHistory);
     if (!messageOverride) setPreChatInput('');
+    setAgentSteeringRuns((c) => c + 1);
     setPreCoDesigning(true);
 
     const inferred = inferPreOptionsFromPrompt(msg, selectedPreOptions);
@@ -1501,6 +1510,7 @@ export function TeacherCoDesign({
     const nextHistory = [...postChatTurns, teacherTurn];
     setPostChatTurns(nextHistory);
     if (!messageOverride) setPostChatInput('');
+    setAgentSteeringRuns((c) => c + 1);
     setPostCoDesigning(true);
 
     try {
@@ -1628,11 +1638,15 @@ export function TeacherCoDesign({
         assignedScope,
         assignedStudentIds: targetStudents.map((s) => s.uid),
         assignedStudentEmails: targetStudents.map((s) => s.email ?? '').filter(Boolean),
+        agentSteeringRuns,
+        editsBeforePublish,
         createdAt: now,
         updatedAt: now,
       };
 
       await onPublishAssignment(assignment);
+      setAgentSteeringRuns(0);
+      setEditsBeforePublish(0);
       setPublishedBanner(
         `Published "${assignment.title}" (${cefrLevel} · ${mode}) to ${
           assignedScope === 'all'
@@ -1773,6 +1787,36 @@ export function TeacherCoDesign({
                 Auto-repair: {issue}
               </p>
             ))}
+            {entry.repairTrace && (
+              <div className="mt-2 p-2.5 rounded-lg bg-white border border-[#C8D6EC] space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[10px] font-semibold uppercase tracking-wide text-[#244372]">
+                    Generate → Critique → Revise Diff
+                  </span>
+                  <span className="text-[11px] font-medium text-[#0F766E]">
+                    {entry.repairTrace.summary}
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-[11px]">
+                  <div className="p-2 rounded bg-[#FDF0EE]/70 border border-[#F5C6C2] space-y-1">
+                    <p className="font-semibold text-[#B42318] text-[10px] uppercase">
+                      Before (Draft)
+                    </p>
+                    <p className="text-[#141923] whitespace-pre-wrap break-words max-h-32 overflow-y-auto">
+                      {entry.repairTrace.beforeText}
+                    </p>
+                  </div>
+                  <div className="p-2 rounded bg-[#EAF5F3]/70 border border-[#B7E1DA] space-y-1">
+                    <p className="font-semibold text-[#0F766E] text-[10px] uppercase">
+                      After (Critic-Revised)
+                    </p>
+                    <p className="text-[#141923] whitespace-pre-wrap break-words max-h-32 overflow-y-auto">
+                      {entry.repairTrace.afterText}
+                    </p>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
         ))}
       </div>
@@ -2637,7 +2681,10 @@ export function TeacherCoDesign({
                   <textarea
                     rows={2}
                     value={preListening.prompt}
-                    onChange={(e) => setPreListening({ ...preListening, prompt: e.target.value })}
+                    onChange={(e) => {
+                      setEditsBeforePublish((c) => c + 1);
+                      setPreListening({ ...preListening, prompt: e.target.value });
+                    }}
                     className="w-full p-2.5 rounded-lg bg-[#F6F7F9] border border-[#CBD1DC] text-xs"
                   />
                   {preListening.keyVocabulary && preListening.keyVocabulary.length > 0 && (
@@ -2856,23 +2903,25 @@ export function TeacherCoDesign({
                     <input
                       type="text"
                       value={act.title}
-                      onChange={(e) =>
+                      onChange={(e) => {
+                        setEditsBeforePublish((c) => c + 1);
                         setActivities((prev) =>
                           prev.map((a) => (a.id === act.id ? { ...a, title: e.target.value } : a))
-                        )
-                      }
+                        );
+                      }}
                       className="w-full h-8 px-2.5 rounded bg-white border border-[#CBD1DC] text-xs font-semibold"
                     />
                     <textarea
                       rows={2}
                       value={act.instructions}
-                      onChange={(e) =>
+                      onChange={(e) => {
+                        setEditsBeforePublish((c) => c + 1);
                         setActivities((prev) =>
                           prev.map((a) =>
                             a.id === act.id ? { ...a, instructions: e.target.value } : a
                           )
-                        )
-                      }
+                        );
+                      }}
                       className="w-full p-2 rounded bg-white border border-[#CBD1DC] text-xs"
                     />
                   </div>
@@ -2953,35 +3002,89 @@ export function TeacherCoDesign({
           </div>
 
           {assignedScope === 'individual' && (
-            <div className="p-4 rounded-xl bg-[#F6F7F9] border border-[#E3E6EC] space-y-2">
+            <div className="p-4 rounded-xl bg-[#F6F7F9] border border-[#E3E6EC] space-y-3">
               {rosterStudents.length === 0 ? (
                 <p className="text-xs text-[#525B6B]">
                   No student accounts registered yet. Switch to Entire Cohort so new students see it
                   as soon as they sign in.
                 </p>
               ) : (
-                rosterStudents.map((stu) => {
-                  const checked = selectedStudentIds.includes(stu.uid);
+                (() => {
+                  const recurringGroups = new Map<BreakdownTag, string[]>();
+                  for (const stu of rosterStudents) {
+                    for (const entry of listProfileTags(learnerProfiles[stu.uid])) {
+                      if (!entry.recurring) continue;
+                      const list = recurringGroups.get(entry.tag) ?? [];
+                      list.push(stu.uid);
+                      recurringGroups.set(entry.tag, list);
+                    }
+                  }
+                  const suggestions = Array.from(recurringGroups.entries());
                   return (
-                    <label
-                      key={stu.uid}
-                      className="flex items-center justify-between p-2.5 rounded-lg bg-white border border-[#E3E6EC] text-xs cursor-pointer"
-                    >
-                      <span className="font-medium text-[#141923]">
-                        {stu.displayName} ({stu.cefrLevel})
-                      </span>
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={() =>
-                          setSelectedStudentIds((prev) =>
-                            checked ? prev.filter((id) => id !== stu.uid) : [...prev, stu.uid]
-                          )
-                        }
-                      />
-                    </label>
+                    <>
+                      {suggestions.length > 0 && (
+                        <div className="p-3 rounded-lg bg-[#FDF6EC] border border-[#F3D5A5] space-y-2">
+                          <p className="text-[11px] font-semibold text-[#A1520B]">
+                            Suggested Focus Groups (recurring breakdown patterns)
+                          </p>
+                          <div className="flex flex-wrap gap-2">
+                            {suggestions.map(([tag, uids]) => (
+                              <button
+                                key={tag}
+                                type="button"
+                                onClick={() => setSelectedStudentIds(uids)}
+                                className="px-2.5 py-1 rounded-md bg-white border border-[#E8C085] text-[11px] font-medium text-[#92400E] hover:bg-[#FEF3C7] cursor-pointer"
+                              >
+                                Select {formatBreakdownTag(tag)} ({uids.length})
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                      <div className="space-y-2">
+                        {rosterStudents.map((stu) => {
+                          const checked = selectedStudentIds.includes(stu.uid);
+                          const profileTags = listProfileTags(learnerProfiles[stu.uid]);
+                          return (
+                            <label
+                              key={stu.uid}
+                              className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg bg-white border border-[#E3E6EC] text-xs cursor-pointer"
+                            >
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="font-medium text-[#141923]">
+                                  {stu.displayName} ({stu.cefrLevel})
+                                </span>
+                                {profileTags.map((t) => (
+                                  <span
+                                    key={t.tag}
+                                    className={`px-2 py-0.5 rounded-md text-[10px] font-medium border ${
+                                      t.recurring
+                                        ? 'bg-[#FDF6EC] border-[#F3D5A5] text-[#A1520B]'
+                                        : 'bg-[#F6F7F9] border-[#E3E6EC] text-[#525B6B]'
+                                    }`}
+                                  >
+                                    {formatBreakdownTag(t.tag)} ×{t.count}
+                                  </span>
+                                ))}
+                              </div>
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() =>
+                                  setSelectedStudentIds((prev) =>
+                                    checked
+                                      ? prev.filter((id) => id !== stu.uid)
+                                      : [...prev, stu.uid]
+                                  )
+                                }
+                              />
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </>
                   );
-                })
+                })()
               )}
             </div>
           )}

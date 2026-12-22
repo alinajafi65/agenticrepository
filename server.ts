@@ -1692,28 +1692,43 @@ Return ONLY valid JSON with this exact shape:
 
     const cleanStudent = String(studentAnswer ?? '').trim().slice(0, 600);
     if (!cleanStudent) {
+      const hint = 'Write a brief listening cue you will use before checking.';
       return res.json({
         passed: false,
-        feedback: 'Write a brief listening cue you will use before checking.',
+        feedback: hint,
+        mastered: false,
+        misconceptionTag: 'inference',
+        targetedHint: hint,
       });
     }
 
     const evalPrompt = `You are a supportive TESOL listening coach grading a student's short strategy response for a quick remediation check.
 Accept any semantically equivalent, valid answer — do NOT require exact keyword wording (for example, "surrounding context clues" is equivalent to "context clues" or "listen to the words around it").
-Only mark passed=false if the response is off-topic, empty, nonsensical, or contradicts the helpful listening strategy.
+Only mark passed=false (and mastered=false) if the response is off-topic, empty, nonsensical, or contradicts the helpful listening strategy.
 
 Question: ${String(prompt).slice(0, 400)}
 Expected concept / cue: ${String(expectedAnswer).slice(0, 400)}
 Scaffolding hint: ${String(scaffoldingHint).slice(0, 500)}
 Student's answer: "${cleanStudent}"
 
+When mastered is false, choose misconceptionTag from: "lexical_gap", "connected_speech", "weak_forms", "inference". When mastered is true, set misconceptionTag to "".
+
 Return ONLY valid JSON:
 {
   "passed": true,
+  "mastered": true,
+  "misconceptionTag": "",
+  "targetedHint": "One short encouraging sentence explaining why it works or what to refine.",
   "feedback": "One short encouraging sentence explaining why it works or what to refine."
 }`;
 
-    const result = await callGeminiJson<{ passed: boolean; feedback: string }>(
+    const result = await callGeminiJson<{
+      passed?: boolean;
+      mastered?: boolean;
+      misconceptionTag?: string;
+      targetedHint?: string;
+      feedback?: string;
+    }>(
       evalPrompt,
       'You evaluate short L2 listening strategy answers by meaning, not exact string matching.'
     );
@@ -1723,14 +1738,99 @@ Return ONLY valid JSON:
       }
       return res.json({ fallback: true, reason: 'unavailable', error: result.error });
     }
+    const allowedTags = new Set(['lexical_gap', 'connected_speech', 'weak_forms', 'inference']);
+    const mastered = Boolean(
+      typeof result.data?.mastered === 'boolean' ? result.data.mastered : result.data?.passed
+    );
+    const rawTag = String(result.data?.misconceptionTag ?? '').trim();
+    const misconceptionTag = mastered
+      ? ''
+      : allowedTags.has(rawTag)
+        ? rawTag
+        : 'inference';
+    const message =
+      (typeof result.data?.targetedHint === 'string' && result.data.targetedHint.trim()) ||
+      (typeof result.data?.feedback === 'string' && result.data.feedback.trim()) ||
+      (mastered
+        ? 'Good work — you identified a useful listening cue.'
+        : `Try again. Hint: ${String(scaffoldingHint).slice(0, 240)}`);
     return res.json({
-      passed: Boolean(result.data?.passed),
-      feedback:
-        typeof result.data?.feedback === 'string' && result.data.feedback.trim()
-          ? result.data.feedback.trim()
-          : result.data?.passed
-            ? 'Good work — you identified a useful listening cue.'
-            : `Try again. Hint: ${String(scaffoldingHint).slice(0, 240)}`,
+      passed: mastered,
+      feedback: message,
+      mastered,
+      misconceptionTag,
+      targetedHint: message,
+    });
+  });
+
+  // 6c. Structured Rubric Grading for Open Post-Listening Responses
+  app.post('/api/gemini/grade-open', async (req, res) => {
+    const {
+      id = '',
+      prompt = '',
+      expectedAnswer = '',
+      studentAnswer = '',
+    } = req.body ?? {};
+
+    const cleanStudent = String(studentAnswer ?? '').trim().slice(0, 1200);
+    if (!cleanStudent) {
+      return res.json({
+        id: String(id),
+        mastered: false,
+        misconceptionTag: 'inference',
+        targetedHint: 'Add one specific detail you heard in the passage.',
+      });
+    }
+
+    const gradePrompt = `You are a TESOL listening assessor applying a concise structured rubric to a student's open-ended post-listening response.
+Accept valid paraphrases and concise evidence grounded in the prompt. Mark mastered=false if off-topic, too vague, placeholder text, or missing key listening evidence.
+
+Task prompt: ${String(prompt).slice(0, 500)}
+Target / expected idea (may be blank): ${String(expectedAnswer).slice(0, 500)}
+Student's response: "${cleanStudent}"
+
+When mastered is false, pick misconceptionTag from: "lexical_gap", "connected_speech", "weak_forms", "inference". When mastered is true, set misconceptionTag to "".
+
+Return ONLY valid JSON:
+{
+  "mastered": true,
+  "misconceptionTag": "",
+  "targetedHint": "One short sentence praising the evidence or giving one concrete listening tip."
+}`;
+
+    const result = await callGeminiJson<{
+      mastered?: boolean;
+      misconceptionTag?: string;
+      targetedHint?: string;
+    }>(
+      gradePrompt,
+      'You return concise structured rubric grades for L2 listening open responses.'
+    );
+    if (!result.ok) {
+      if (isRateLimitError(result.status, result.error)) {
+        return res.json({ fallback: true, reason: 'rate_limited', error: result.error });
+      }
+      return res.json({ fallback: true, reason: 'unavailable', error: result.error });
+    }
+    const allowedTags = new Set(['lexical_gap', 'connected_speech', 'weak_forms', 'inference']);
+    const mastered = Boolean(result.data?.mastered);
+    const rawTag = String(result.data?.misconceptionTag ?? '').trim();
+    const misconceptionTag = mastered
+      ? ''
+      : allowedTags.has(rawTag)
+        ? rawTag
+        : 'inference';
+    const targetedHint =
+      typeof result.data?.targetedHint === 'string' && result.data.targetedHint.trim()
+        ? result.data.targetedHint.trim()
+        : mastered
+          ? 'Your answer shows clear understanding of the listening passage.'
+          : 'Listen once more and add one concrete detail from the speaker.';
+    return res.json({
+      id: String(id),
+      mastered,
+      misconceptionTag,
+      targetedHint,
     });
   });
 

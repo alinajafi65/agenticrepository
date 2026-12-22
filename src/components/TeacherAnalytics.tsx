@@ -3,6 +3,7 @@ import {
   AlertCircle,
   ArrowRight,
   CheckCircle2,
+  Download,
   Eye,
   EyeOff,
   Loader2,
@@ -17,6 +18,7 @@ import {
   type ApprovedFeedback,
   type Assignment,
   type FeedbackDraft,
+  type LearnerProfileMemory,
   type NextStepRecommendation,
   type StudentAnalyticsRow,
   type Submission,
@@ -27,12 +29,19 @@ import {
   generateSlaDiagnosticDraft,
 } from '../utils/agenticEngine';
 import { getEnrolledStudents } from '../utils/cohort';
+import {
+  buildStudyDataCsv,
+  formatBreakdownTag,
+  isBreakdownTag,
+  listProfileTags,
+} from '../utils/learnerMemory';
 
 interface TeacherAnalyticsProps {
   teacherName: string;
   assignments: Assignment[];
   submissions: Submission[];
   students: UserProfile[];
+  learnerProfiles?: Record<string, LearnerProfileMemory>;
   feedbackDrafts: Record<string, FeedbackDraft>;
   approvedFeedback: Record<string, ApprovedFeedback>;
   initialAssignmentFilter?: string;
@@ -53,6 +62,7 @@ export function TeacherAnalytics({
   assignments,
   submissions,
   students,
+  learnerProfiles = {},
   feedbackDrafts,
   approvedFeedback,
   initialAssignmentFilter = 'all',
@@ -300,7 +310,7 @@ export function TeacherAnalytics({
             Student Analytics &amp; Feedback Chat
           </h1>
         </div>
-        <div className="flex items-center gap-4 text-xs font-mono text-[#525B6B] tabular-nums">
+        <div className="flex flex-wrap items-center gap-4 text-xs font-mono text-[#525B6B] tabular-nums">
           <span>
             Pending Review: <strong className="text-[#141923]">{pendingTotal}</strong>
           </span>
@@ -308,6 +318,25 @@ export function TeacherAnalytics({
           <span>
             Class Listening: <strong className="text-[#141923]">{totalMinutesAll} min</strong>
           </span>
+          <button
+            type="button"
+            onClick={() => {
+              const csv = buildStudyDataCsv({ submissions, assignments });
+              const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+              const url = URL.createObjectURL(blob);
+              const link = document.createElement('a');
+              link.href = url;
+              link.download = 'listenlab-study-data.csv';
+              document.body.appendChild(link);
+              link.click();
+              document.body.removeChild(link);
+              URL.revokeObjectURL(url);
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-2 font-sans text-xs font-medium text-[#244372] bg-white border border-[#CBD1DC] rounded-lg hover:bg-[#EDF2F8] cursor-pointer"
+          >
+            <Download aria-hidden="true" className="w-3.5 h-3.5" />
+            Export Study Data (CSV)
+          </button>
         </div>
       </div>
 
@@ -360,46 +389,70 @@ export function TeacherAnalytics({
                 <th className="py-3 px-4">Full Replays</th>
                 <th className="py-3 px-4">Listening Time</th>
                 <th className="py-3 px-4">Objective Score</th>
+                <th className="py-3 px-4">Recurring Patterns</th>
                 <th className="py-3 px-5">Status</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#E3E6EC]">
-              {analyticsRows.map((row) => (
-                <tr key={row.student.uid} className="hover:bg-[#F6F7F9]/60">
-                  <td className="py-3.5 px-5 font-medium text-[#141923]">
-                    {row.student.displayName}
-                    {row.student.email && (
-                      <span className="block text-xs font-normal text-[#525B6B]">
-                        {row.student.email}
-                      </span>
-                    )}
-                  </td>
-                  <td className="py-3.5 px-4 font-mono text-xs">{row.student.cefrLevel}</td>
-                  <td className="py-3.5 px-4 font-mono text-xs tabular-nums">
-                    {row.completedCount} / {row.assignedCount}
-                  </td>
-                  <td className="py-3.5 px-4 font-mono text-xs tabular-nums">{row.totalReplays}</td>
-                  <td className="py-3.5 px-4 font-mono text-xs tabular-nums">
-                    {row.totalMinutes} min ({row.extensiveMinutes}m ext)
-                  </td>
-                  <td className="py-3.5 px-4 font-mono text-xs tabular-nums">
-                    {row.averageAutoScore !== null ? `${row.averageAutoScore}%` : 'Open-ended'}
-                  </td>
-                  <td className="py-3.5 px-5 text-xs">
-                    {row.pendingReviewCount > 0 ? (
-                      <span className="px-2.5 py-1 rounded-md bg-[#FDF6EC] text-[#A1520B] font-medium">
-                        {row.pendingReviewCount} awaiting review
-                      </span>
-                    ) : row.feedbackReadyCount > 0 ? (
-                      <span className="px-2.5 py-1 rounded-md bg-[#EAF5F3] text-[#0F766E] font-medium">
-                        All reviewed
-                      </span>
-                    ) : (
-                      <span className="text-[#525B6B]">No submissions yet</span>
-                    )}
-                  </td>
-                </tr>
-              ))}
+              {analyticsRows.map((row) => {
+                const profileTags = listProfileTags(learnerProfiles[row.student.uid]);
+                return (
+                  <tr key={row.student.uid} className="hover:bg-[#F6F7F9]/60">
+                    <td className="py-3.5 px-5 font-medium text-[#141923]">
+                      {row.student.displayName}
+                      {row.student.email && (
+                        <span className="block text-xs font-normal text-[#525B6B]">
+                          {row.student.email}
+                        </span>
+                      )}
+                    </td>
+                    <td className="py-3.5 px-4 font-mono text-xs">{row.student.cefrLevel}</td>
+                    <td className="py-3.5 px-4 font-mono text-xs tabular-nums">
+                      {row.completedCount} / {row.assignedCount}
+                    </td>
+                    <td className="py-3.5 px-4 font-mono text-xs tabular-nums">{row.totalReplays}</td>
+                    <td className="py-3.5 px-4 font-mono text-xs tabular-nums">
+                      {row.totalMinutes} min ({row.extensiveMinutes}m ext)
+                    </td>
+                    <td className="py-3.5 px-4 font-mono text-xs tabular-nums">
+                      {row.averageAutoScore !== null ? `${row.averageAutoScore}%` : 'Open-ended'}
+                    </td>
+                    <td className="py-3.5 px-4 text-xs">
+                      {profileTags.length === 0 ? (
+                        <span className="text-[#525B6B]">None recorded</span>
+                      ) : (
+                        <div className="flex flex-wrap gap-1">
+                          {profileTags.map((t) => (
+                            <span
+                              key={t.tag}
+                              className={`px-2 py-0.5 rounded-md text-[10px] font-medium border ${
+                                t.recurring
+                                  ? 'bg-[#FDF6EC] border-[#F3D5A5] text-[#A1520B]'
+                                  : 'bg-[#F6F7F9] border-[#E3E6EC] text-[#525B6B]'
+                              }`}
+                            >
+                              {formatBreakdownTag(t.tag)} ×{t.count}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </td>
+                    <td className="py-3.5 px-5 text-xs">
+                      {row.pendingReviewCount > 0 ? (
+                        <span className="px-2.5 py-1 rounded-md bg-[#FDF6EC] text-[#A1520B] font-medium">
+                          {row.pendingReviewCount} awaiting review
+                        </span>
+                      ) : row.feedbackReadyCount > 0 ? (
+                        <span className="px-2.5 py-1 rounded-md bg-[#EAF5F3] text-[#0F766E] font-medium">
+                          All reviewed
+                        </span>
+                      ) : (
+                        <span className="text-[#525B6B]">No submissions yet</span>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -487,7 +540,53 @@ export function TeacherAnalytics({
                     <h3 className="font-display text-lg font-semibold text-[#141923] mt-0.5">
                       {activeSubmission.studentName}’s Responses
                     </h3>
+                    {activeSubmission.breakdownTags && activeSubmission.breakdownTags.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5 mt-2">
+                        {activeSubmission.breakdownTags.map((tag) => (
+                          <span
+                            key={tag}
+                            className="px-2 py-0.5 rounded-md bg-[#FDF6EC] border border-[#F3D5A5] text-[10px] font-medium text-[#A1520B]"
+                          >
+                            {formatBreakdownTag(tag)}
+                          </span>
+                        ))}
+                      </div>
+                    )}
                   </div>
+                  {activeSubmission.openResponseGrades &&
+                    activeSubmission.openResponseGrades.length > 0 && (
+                      <div className="p-3 rounded-lg bg-[#F6F7F9] border border-[#E3E6EC] space-y-2">
+                        <p className="text-[11px] font-semibold text-[#244372]">
+                          Structured Rubric Grades
+                        </p>
+                        {activeSubmission.openResponseGrades.map((grade, idx) => (
+                          <div
+                            key={`${grade.id ?? 'grade'}_${idx}`}
+                            className="flex flex-col gap-1 p-2 rounded bg-white border border-[#E3E6EC] text-[11px]"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-mono text-[#525B6B]">
+                                {grade.id || `Item ${idx + 1}`}
+                              </span>
+                              <span
+                                className={`px-2 py-0.5 rounded text-[10px] font-semibold ${
+                                  grade.mastered
+                                    ? 'bg-[#EAF5F3] text-[#0F766E]'
+                                    : 'bg-[#FDF6EC] text-[#A1520B]'
+                                }`}
+                              >
+                                {grade.mastered
+                                  ? 'Mastered'
+                                  : isBreakdownTag(grade.misconceptionTag)
+                                    ? formatBreakdownTag(grade.misconceptionTag)
+                                    : 'Needs support'}
+                              </span>
+                            </div>
+                            <p className="text-[#141923]">{grade.targetedHint}</p>
+                          </div>
+                        ))}
+                      </div>
+                    )}
 
                   <div className="space-y-3 text-sm">
                     {activeAssignment.activities.map((block) => (
