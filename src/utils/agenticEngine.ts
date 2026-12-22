@@ -3,6 +3,7 @@ import type {
   ActivityType,
   AudiobookOption,
   CefrLevel,
+  FeedbackDraft,
   ListeningMode,
   PreListeningPlan,
 } from '../types';
@@ -52,6 +53,57 @@ export interface AgentPipelineRun {
   whileListeningChecks: string[];
   diagnostic: AdaptiveMicroDrill;
   trace: AgentTraceStep[];
+  usedFallback?: boolean;
+  fallbackReason?: string;
+}
+
+export const PRE_LISTENING_QUICK_OPTIONS: string[] = [
+  'Pre-teach 4 key vocabulary items',
+  'Focus on prediction & schema questions',
+  'Skip pre-listening warm-up',
+];
+
+export const POST_LISTENING_QUICK_OPTIONS: string[] = [
+  'Focus on detail comprehension & cloze',
+  'Switch to gist summary & personal reflection',
+  'Add an inference task',
+];
+
+function toTrimmedString(value: unknown): string {
+  if (typeof value === 'string') return value.trim();
+  if (value && typeof value === 'object') {
+    const rec = value as Record<string, unknown>;
+    if (typeof rec.draftFeedback === 'string') return rec.draftFeedback.trim();
+    if (typeof rec.feedback === 'string') return rec.feedback.trim();
+    if (typeof rec.text === 'string') return rec.text.trim();
+  }
+  return '';
+}
+
+export function stripLeakedTeacherPrompt(text: string, teacherPrompt?: string): string {
+  let cleaned = toTrimmedString(text);
+  if (!cleaned) return '';
+
+  cleaned = cleaned
+    .replace(/\bTeacher\s+Focus\s*\([^)]*\)\s*:?\s*/gi, '')
+    .replace(/\bNote\s+from\s+teacher\s*:.*$/gim, '')
+    .replace(/\band\s+follow\s+your\s+teacher['’]s\s+prompt\s*:.*$/gim, 'before you listen.')
+    .replace(/\bfollow\s+your\s+teacher['’]s\s+prompt\s*:.*$/gim, '')
+    .replace(/\bFocus\s*:\s*Replace\s+the\s+current\b[^.\n]*[.?!]?/gi, '')
+    .replace(/\(Selected\s+pre-listening\s+scaffolds\s*:[^)]*\)/gi, '');
+
+  const trimmedPrompt = typeof teacherPrompt === 'string' ? teacherPrompt.trim() : '';
+  if (trimmedPrompt.length >= 12 && cleaned.toLowerCase().includes(trimmedPrompt.toLowerCase())) {
+    cleaned = cleaned.replace(
+      new RegExp(trimmedPrompt.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'),
+      ''
+    );
+  }
+
+  return cleaned
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
 }
 
 const gutenbergCache = new Map<string, string>();
@@ -515,20 +567,28 @@ export function deterministicCefrCalibrate(
   return outputParagraphs.join('\n\n').trim();
 }
 
-export async function adaptPassageWithAgent(params: {
+async function adaptPassageWithStatus(params: {
+  passageId?: string;
   text: string;
   title: string;
   author: string;
   cefrLevel: CefrLevel;
   mode: ListeningMode;
-}): Promise<string> {
-  const { text, title, author, cefrLevel, mode } = params;
+}): Promise<{ text: string; usedFallback: boolean; fallbackReason?: string }> {
+  const { passageId, text, title, author, cefrLevel, mode } = params;
 
   try {
     const res = await fetch('/api/gemini/adapt-passage', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text, title, author, cefrLevel, mode }),
+      body: JSON.stringify({
+        passageId: passageId || title,
+        text,
+        title,
+        author,
+        cefrLevel,
+        mode,
+      }),
     });
 
     if (res.ok) {
@@ -536,19 +596,46 @@ export async function adaptPassageWithAgent(params: {
       const candidate =
         typeof data?.adaptedText === 'string' ? data.adaptedText.trim() : '';
       if (candidate) {
-        return candidate;
+        return { text: candidate, usedFallback: false };
       }
       console.warn('Gemini passage adaptation returned no adapted text; using local calibration.');
-    } else {
-      console.warn(
-        `Gemini passage adaptation request failed (${res.status}); using local calibration.`
-      );
+      return {
+        text: deterministicCefrCalibrate(text, cefrLevel, mode),
+        usedFallback: true,
+        fallbackReason: 'The adaptation service returned an empty result, so local calibration was used.',
+      };
     }
+    console.warn(
+      `Gemini passage adaptation request failed (${res.status}); using local calibration.`
+    );
+    return {
+      text: deterministicCefrCalibrate(text, cefrLevel, mode),
+      usedFallback: true,
+      fallbackReason:
+        res.status === 429
+          ? 'Rate limit reached (HTTP 429). Showing local fallback adaptation.'
+          : `Adaptation service unavailable (HTTP ${res.status}). Showing local fallback adaptation.`,
+    };
   } catch (error) {
     console.warn('Gemini passage adaptation could not complete; using local calibration.', error);
+    return {
+      text: deterministicCefrCalibrate(text, cefrLevel, mode),
+      usedFallback: true,
+      fallbackReason: 'Adaptation request timed out or failed. Showing local fallback adaptation.',
+    };
   }
+}
 
-  return deterministicCefrCalibrate(text, cefrLevel, mode);
+export async function adaptPassageWithAgent(params: {
+  passageId?: string;
+  text: string;
+  title: string;
+  author: string;
+  cefrLevel: CefrLevel;
+  mode: ListeningMode;
+}): Promise<string> {
+  const result = await adaptPassageWithStatus(params);
+  return result.text;
 }
 
 function cleanGutenbergRawText(raw: string, mode: ListeningMode): string {
@@ -810,20 +897,59 @@ export async function getOrCreateNeuralAudioUrl(
   return null;
 }
 
-function extractKeyVocabulary(text: string): Array<{ term: string; definition: string }> {
+export function extractKeyVocabulary(
+  text: string,
+  maxItems = 4
+): Array<{ term: string; definition: string }> {
   const stopWords = new Set([
-    'about', 'after', 'again', 'against', 'almost', 'alone', 'along', 'already', 'although',
-    'always', 'among', 'another', 'around', 'because', 'before', 'behind', 'being', 'below',
-    'beside', 'between', 'beyond', 'could', 'during', 'every', 'first', 'found', 'from',
-    'their', 'there', 'these', 'those', 'through', 'today', 'under', 'until', 'where',
-    'which', 'while', 'without', 'would', 'years', 'people', 'other', 'small', 'large',
+    'about', 'above', 'across', 'after', 'again', 'against', 'almost', 'alone', 'along',
+    'already', 'although', 'always', 'among', 'another', 'anyone', 'anything', 'anyway',
+    'around', 'asked', 'became', 'because', 'become', 'before', 'began', 'behind', 'being',
+    'below', 'beneath', 'beside', 'better', 'between', 'beyond', 'called', 'cannot', 'closed',
+    'coming', 'could', 'during', 'either', 'enough', 'every', 'everyone', 'everything', 'except',
+    'first', 'found', 'further', 'getting', 'going', 'great', 'having', 'heard', 'herself',
+    'himself', 'however', 'inside', 'instead', 'itself', 'known', 'large', 'later', 'little',
+    'living', 'looked', 'looking', 'making', 'matter', 'might', 'moment', 'money', 'morning',
+    'mostly', 'mother', 'father', 'myself', 'nearly', 'neither', 'never', 'nothing', 'often',
+    'opened', 'other', 'others', 'outside', 'passed', 'people', 'perhaps', 'place', 'places',
+    'please', 'point', 'pretty', 'professor', 'quite', 'rather', 'really', 'replied', 'right',
+    'saying', 'second', 'seems', 'several', 'shall', 'should', 'since', 'small', 'someone',
+    'something', 'sometimes', 'somewhere', 'started', 'still', 'stood', 'story', 'taking',
+    'talking', 'their', 'theirs', 'there', 'therefore', 'these', 'thing', 'things', 'think',
+    'thinking', 'those', 'though', 'thought', 'three', 'through', 'times', 'today', 'together',
+    'toward', 'towards', 'turned', 'under', 'until', 'using', 'usually', 'walked', 'wanted',
+    'water', 'where', 'whereas', 'whether', 'which', 'while', 'whole', 'whose', 'within',
+    'without', 'women', 'would', 'years', 'young', 'yourself',
   ]);
+
+  const properNouns = new Set<string>();
+  const tokenRegex = /([A-Za-z][A-Za-z'-]*)/g;
+  let match: RegExpExecArray | null;
+  while ((match = tokenRegex.exec(text)) !== null) {
+    const word = match[1];
+    if (!/^[A-Z]/.test(word)) continue;
+    const before = text.slice(0, match.index);
+    const atSentenceStart =
+      before.trim().length === 0 || /(?:[.!?]["'”’)]?\s*|\n\s*|["“‘])$/.test(before);
+    if (!atSentenceStart) {
+      properNouns.add(word.toLowerCase());
+    }
+  }
 
   const words = text
     .replace(/[^a-zA-Z\s-]/g, ' ')
     .split(/\s+/)
     .map((w) => w.trim())
-    .filter((w) => w.length >= 6 && !stopWords.has(w.toLowerCase()));
+    .filter((w) => {
+      const lower = w.toLowerCase();
+      if (lower.length < 6) return false;
+      if (stopWords.has(lower)) return false;
+      if (properNouns.has(lower)) return false;
+      if (/^[A-Z]/.test(w) && /^[A-Z][a-z]+$/.test(w) && text.indexOf(lower) === -1) {
+        return false;
+      }
+      return true;
+    });
 
   const unique: string[] = [];
   for (const w of words) {
@@ -831,12 +957,12 @@ function extractKeyVocabulary(text: string): Array<{ term: string; definition: s
     if (!unique.some((u) => u.toLowerCase() === lower)) {
       unique.push(lower);
     }
-    if (unique.length >= 4) break;
+    if (unique.length >= maxItems) break;
   }
 
   return unique.map((term) => ({
     term,
-    definition: `Key lexical item appearing in "${term}" context within the passage`,
+    definition: 'Important content word used in this passage; listen for its meaning in context.',
   }));
 }
 
@@ -1013,16 +1139,8 @@ export async function coDesignLessonWithAgent(params: {
 
   const quickOptions =
     targetStage === 'pre'
-      ? [
-          'Pre-teach 4 key vocabulary items',
-          'Focus on prediction & schema questions',
-          'Skip pre-listening warm-up',
-        ]
-      : [
-          'Focus on detail comprehension & cloze',
-          'Switch to gist summary & personal reflection',
-          'Add an inference task',
-        ];
+      ? [...PRE_LISTENING_QUICK_OPTIONS]
+      : [...POST_LISTENING_QUICK_OPTIONS];
 
   return {
     preListening,
@@ -1177,23 +1295,33 @@ export async function collaborateFeedbackDraft(
   paramsOrPrompt?:
     | string
     | {
-        assignment?: { title?: string; cefrLevel?: CefrLevel; mode?: ListeningMode };
+        assignment?: {
+          id?: string;
+          teacherId?: string;
+          title?: string;
+          cefrLevel?: CefrLevel;
+          mode?: ListeningMode;
+        };
+        submission?: { id?: string; studentId?: string; studentName?: string };
         student?: { displayName?: string; cefrLevel?: CefrLevel };
+        chatHistory?: Array<{ role: string; text: string }>;
         teacherPrompt?: string;
+        teacherMessage?: string;
         prompt?: string;
         message?: string;
-        currentDraft?: string;
+        currentDraft?: FeedbackDraft | string;
         currentFeedback?: string;
-        draft?: string;
+        draft?: FeedbackDraft | string;
         scorePercent?: number;
         diagnostic?: { summary?: string; overallSummary?: string; areasForGrowth?: string[] };
       },
-  currentDraftArg?: string
+  currentDraftArg?: FeedbackDraft | string
 ): Promise<{
   draft: string;
   feedback: string;
   feedbackDraft: string;
   revisedDraft: string;
+  updatedDraft: FeedbackDraft;
   agentReply: string;
   reply: string;
   quickOptions: string[];
@@ -1204,13 +1332,19 @@ export async function collaborateFeedbackDraft(
   const instruction =
     typeof paramsOrPrompt === 'string'
       ? paramsOrPrompt.trim()
-      : (obj.teacherPrompt ?? obj.prompt ?? obj.message ?? '').trim();
-  const existingDraft =
+      : toTrimmedString(obj.teacherPrompt ?? obj.teacherMessage ?? obj.prompt ?? obj.message ?? '');
+  const draftInput =
     typeof paramsOrPrompt === 'string'
-      ? (currentDraftArg ?? '').trim()
-      : (obj.currentDraft ?? obj.currentFeedback ?? obj.draft ?? '').trim();
+      ? currentDraftArg
+      : (obj.currentDraft ?? obj.currentFeedback ?? obj.draft ?? '');
+  const existingDraft = toTrimmedString(draftInput);
+  const existingDraftObj =
+    draftInput && typeof draftInput === 'object' ? (draftInput as FeedbackDraft) : null;
 
-  const studentName = obj.student?.displayName ?? 'Learner';
+  const studentName =
+    obj.student?.displayName ??
+    (typeof obj.submission?.studentName === 'string' ? obj.submission.studentName : undefined) ??
+    'Learner';
   const title = obj.assignment?.title ?? 'this listening task';
   const level: CefrLevel = obj.assignment?.cefrLevel ?? obj.student?.cefrLevel ?? 'B1';
   const mode: ListeningMode = obj.assignment?.mode ?? 'intensive';
@@ -1225,24 +1359,59 @@ export async function collaborateFeedbackDraft(
     `Great effort on "${title}"${scoreText}, ${studentName}. At CEFR ${level} (${mode} listening), ` +
       `you captured the core ideas well. For your next listen, ${diagNote.charAt(0).toLowerCase() + diagNote.slice(1)}`;
 
-  let updatedDraft = baseFeedback;
+  let revisedText = baseFeedback;
+  let recommendTranscriptHint = existingDraftObj?.recommendTranscriptHint ?? false;
   if (instruction) {
     const lower = instruction.toLowerCase();
-    if (/\b(short|concise|brief|simpler|simple)\b/.test(lower)) {
-      updatedDraft =
+    if (/\b(unlock|show|enable)\b/.test(lower) && /\btranscript\b/.test(lower)) {
+      recommendTranscriptHint = true;
+    } else if (/\b(hide|keep.*hidden|disable|lock)\b/.test(lower) && /\btranscript\b/.test(lower)) {
+      recommendTranscriptHint = false;
+    }
+
+    if (/\b(short|concise|brief|simpl)/i.test(lower)) {
+      revisedText =
         `Well done on "${title}"${scoreText}, ${studentName}! You understood the main points. ` +
         `Next time, replay the key section once without pausing to catch connected words at CEFR ${level}.`;
-    } else if (/\b(encourag|warm|praise|positive)\b/.test(lower)) {
-      updatedDraft =
+    } else if (/\b(encourag|warm|praise|positive)/i.test(lower)) {
+      revisedText =
         `Strong progress on "${title}"${scoreText}, ${studentName}—your persistence really shows! ` +
         `Keep building confidence by listening once all the way through before checking the notes.`;
+    } else if (/\b(connected[- ]speech|reduced|weak form|linking)\b/.test(lower)) {
+      revisedText = `${baseFeedback}\n\nNext listen tip: Listen closely for how short helper words link together in fast speech, and replay one tricky sentence to spot each word boundary.`;
     } else {
-      updatedDraft = `${baseFeedback}\n\nTeacher Focus (${instruction}): Practice identifying key transition cues and confirming meaning in context.`;
+      revisedText = `${baseFeedback}\n\nNext listen tip: Practice identifying key transition cues and confirming meaning from the speaker's examples in context.`;
     }
   }
 
+  revisedText = stripLeakedTeacherPrompt(revisedText, instruction);
+  const now = new Date().toISOString();
+
+  const updatedDraft: FeedbackDraft = {
+    submissionId: existingDraftObj?.submissionId ?? obj.submission?.id ?? '',
+    assignmentId: existingDraftObj?.assignmentId ?? obj.assignment?.id ?? '',
+    teacherId: existingDraftObj?.teacherId ?? obj.assignment?.teacherId ?? '',
+    studentId: existingDraftObj?.studentId ?? obj.submission?.studentId ?? '',
+    draftFeedback: revisedText,
+    strengths: existingDraftObj?.strengths ?? [],
+    growthAreas: existingDraftObj?.growthAreas ?? [],
+    recommendTranscriptHint,
+    transcriptHintReason: existingDraftObj?.transcriptHintReason,
+    nextStepRecommendation: existingDraftObj?.nextStepRecommendation ?? {
+      title,
+      author: 'Studio',
+      cefrLevel: level,
+      mode,
+      topic: 'Listening fluency',
+      rationale: 'Continue building listening fluency at the current level.',
+    },
+    status: existingDraftObj?.status ?? 'pending_review',
+    createdAt: existingDraftObj?.createdAt ?? now,
+    updatedAt: now,
+  };
+
   const agentReply = instruction
-    ? `Updated the feedback draft for ${studentName} based on: "${instruction}".`
+    ? `Updated the feedback draft for ${studentName} based on your request.`
     : `Drafted CEFR ${level} pedagogical feedback for ${studentName} on "${title}".`;
 
   const quickOptions = [
@@ -1252,15 +1421,16 @@ export async function collaborateFeedbackDraft(
   ];
 
   return {
-    draft: updatedDraft,
-    feedback: updatedDraft,
-    feedbackDraft: updatedDraft,
-    revisedDraft: updatedDraft,
+    draft: revisedText,
+    feedback: revisedText,
+    feedbackDraft: revisedText,
+    revisedDraft: revisedText,
+    updatedDraft,
     agentReply,
     reply: agentReply,
     quickOptions,
     suggestions: quickOptions,
-    updatedAt: new Date().toISOString(),
+    updatedAt: now,
   };
 }
 
@@ -1747,10 +1917,18 @@ async function withTimeoutFallback<T>(
   }
 }
 
+const AGENT_ENDPOINT_TIMEOUT_MS = 15000;
+
+interface AgentEndpointResult {
+  data: Record<string, unknown> | null;
+  status: number;
+  error?: string;
+}
+
 async function requestAgentEndpoint(
   path: string,
   body: Record<string, unknown>
-): Promise<Record<string, unknown> | null> {
+): Promise<AgentEndpointResult> {
   try {
     return await withTimeoutFallback(
       (async () => {
@@ -1759,21 +1937,34 @@ async function requestAgentEndpoint(
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(body),
         });
-        if (!result.ok) return null;
+        if (!result.ok) {
+          return {
+            data: null,
+            status: result.status,
+            error:
+              result.status === 429
+                ? 'Rate limit reached (HTTP 429).'
+                : `Request failed (HTTP ${result.status}).`,
+          };
+        }
         const data: unknown = await result.json();
-        return isRecord(data) ? data : null;
+        return isRecord(data)
+          ? { data, status: result.status }
+          : { data: null, status: 502, error: 'Malformed server response.' };
       })(),
-      null,
-      1200
+      { data: null, status: 504, error: 'Request timed out.' },
+      AGENT_ENDPOINT_TIMEOUT_MS
     );
   } catch {
-    return null;
+    return { data: null, status: 500, error: 'Network error.' };
   }
 }
 
 function useRemoteLessonIfValid(
   data: Record<string, unknown> | null,
-  fallback: Awaited<ReturnType<typeof coDesignLessonWithAgent>>
+  fallback: Awaited<ReturnType<typeof coDesignLessonWithAgent>>,
+  targetStage: 'pre' | 'post' | 'both' = 'both',
+  teacherPrompt?: string
 ): Awaited<ReturnType<typeof coDesignLessonWithAgent>> {
   if (!data || !isRecord(data.preListening) || !Array.isArray(data.activities)) return fallback;
   const rawPre = data.preListening;
@@ -1794,12 +1985,17 @@ function useRemoteLessonIfValid(
     ) {
       return [];
     }
+    const cleanInstructions = stripLeakedTeacherPrompt(raw.instructions, teacherPrompt);
+    const cleanPrompt =
+      typeof raw.prompt === 'string'
+        ? stripLeakedTeacherPrompt(raw.prompt, teacherPrompt)
+        : undefined;
     const activity: ActivityBlock = {
       id: raw.id,
       type: raw.type,
-      title: raw.title,
-      instructions: raw.instructions,
-      ...(typeof raw.prompt === 'string' ? { prompt: raw.prompt } : {}),
+      title: stripLeakedTeacherPrompt(raw.title, teacherPrompt) || raw.title,
+      instructions: cleanInstructions || raw.instructions,
+      ...(cleanPrompt ? { prompt: cleanPrompt } : {}),
     };
     if (Array.isArray(raw.questions)) {
       activity.questions = raw.questions.flatMap(
@@ -1851,25 +2047,52 @@ function useRemoteLessonIfValid(
   });
   if (activities.length === 0) return fallback;
   const recommendedActivityTypes = Array.from(new Set(activities.map((activity) => activity.type)));
+  const cleanPrePrompt = stripLeakedTeacherPrompt(rawPre.prompt, teacherPrompt) || fallback.preListening.prompt;
+  const remoteOptions = Array.isArray(data.quickOptions)
+    ? data.quickOptions.filter((option): option is string => typeof option === 'string' && option.trim().length > 0)
+    : [];
+
+  let scopedQuickOptions: string[];
+  if (targetStage === 'pre') {
+    const preSafe = remoteOptions.filter(
+      (opt) =>
+        !/\b(cloze|detail comprehension|gist summary|inference task|personal reflection|post-listening)\b/i.test(
+          opt
+        )
+    );
+    scopedQuickOptions = preSafe.length > 0 ? preSafe.slice(0, 3) : [...PRE_LISTENING_QUICK_OPTIONS];
+  } else if (targetStage === 'post') {
+    const postSafe = remoteOptions.filter(
+      (opt) => !/\b(pre-listening|pre-teach|skip pre-listening|warm-up)\b/i.test(opt)
+    );
+    scopedQuickOptions = postSafe.length > 0 ? postSafe.slice(0, 3) : [...POST_LISTENING_QUICK_OPTIONS];
+  } else {
+    scopedQuickOptions = remoteOptions.length > 0 ? remoteOptions : fallback.quickOptions;
+  }
+
   return {
-    preListening: {
-      enabled: rawPre.enabled !== false,
-      strategy: typeof rawPre.strategy === 'string' ? rawPre.strategy : fallback.preListening.strategy,
-      title: rawPre.title,
-      prompt: rawPre.prompt,
-      keyVocabulary,
-    },
-    preListeningEnabled: rawPre.enabled !== false,
-    activities,
-    recommendedActivityTypes,
+    preListening:
+      targetStage === 'post'
+        ? fallback.preListening
+        : {
+            enabled: rawPre.enabled !== false,
+            strategy: typeof rawPre.strategy === 'string' ? rawPre.strategy : fallback.preListening.strategy,
+            title: stripLeakedTeacherPrompt(rawPre.title, teacherPrompt) || rawPre.title,
+            prompt: cleanPrePrompt,
+            keyVocabulary: keyVocabulary.length > 0 ? keyVocabulary : fallback.preListening.keyVocabulary,
+          },
+    preListeningEnabled:
+      targetStage === 'post' ? fallback.preListeningEnabled : rawPre.enabled !== false,
+    activities: targetStage === 'pre' ? fallback.activities : activities,
+    recommendedActivityTypes:
+      targetStage === 'pre' ? fallback.recommendedActivityTypes : recommendedActivityTypes,
     agentReply: typeof data.agentReply === 'string' ? data.agentReply : fallback.agentReply,
-    quickOptions: Array.isArray(data.quickOptions)
-      ? data.quickOptions.filter((option): option is string => typeof option === 'string')
-      : fallback.quickOptions,
+    quickOptions: scopedQuickOptions,
   };
 }
 
 export async function runAgenticPedagogyPipeline(params: {
+  passageId?: string;
   text: string;
   title: string;
   author: string;
@@ -1877,6 +2100,7 @@ export async function runAgenticPedagogyPipeline(params: {
   mode: ListeningMode;
   topic?: string;
   steeringDirectives?: string;
+  targetStage?: 'pre' | 'post' | 'both';
   responses?: Record<string, string>;
   activities?: ActivityBlock[];
   scorePercent?: number;
@@ -1884,6 +2108,8 @@ export async function runAgenticPedagogyPipeline(params: {
   selectedActivityTypes?: ActivityType[];
 }): Promise<AgentPipelineRun> {
   const trace: AgentTraceStep[] = [];
+  const fallbackReasons: string[] = [];
+  const targetStage = params.targetStage ?? 'both';
   const sourceText = sanitizeSourceText(params.text);
   const sourceIssues = findUncleanSourceIssues(sourceText);
   if (!sourceText || sourceIssues.length > 0) {
@@ -1903,18 +2129,27 @@ export async function runAgenticPedagogyPipeline(params: {
     const localFallback = deterministicCefrCalibrate(sourceText, params.cefrLevel, params.mode);
     try {
       const adapted = await withTimeoutFallback(
-        adaptPassageWithAgent({
+        adaptPassageWithStatus({
+          passageId: params.passageId || params.title,
           text: sourceText,
           title: params.title,
           author: params.author,
           cefrLevel: params.cefrLevel,
           mode: params.mode,
         }),
-        localFallback,
-        1200
+        {
+          text: localFallback,
+          usedFallback: true,
+          fallbackReason: 'Adaptation request timed out. Showing local fallback adaptation.',
+        },
+        AGENT_ENDPOINT_TIMEOUT_MS
       );
-      return adapted || localFallback;
+      if (adapted.usedFallback && adapted.fallbackReason) {
+        fallbackReasons.push(adapted.fallbackReason);
+      }
+      return adapted.text || localFallback;
     } catch {
+      fallbackReasons.push('Adaptation service failed. Showing local fallback adaptation.');
       return localFallback;
     }
   });
@@ -1923,12 +2158,14 @@ export async function runAgenticPedagogyPipeline(params: {
     role: 'Corpus & Calibration Agent',
     goal: `Calibrate “${params.title}” to CEFR ${params.cefrLevel} for ${params.mode} listening.`,
     rationale: 'Level-appropriate language and listening-mode length support comprehensible input without losing the source narrative.',
-    verificationStatus: 'Verified',
+    verificationStatus: fallbackReasons.length > 0 ? 'Auto-Repaired' : 'Verified',
     durationMs: calibration.durationMs,
-    issues:
-      params.text.trim() === sourceText
+    issues: [
+      ...(params.text.trim() === sourceText
         ? []
-        : ['Removed front matter, index entries, or archive boilerplate before calibration.'],
+        : ['Removed front matter, index entries, or archive boilerplate before calibration.']),
+      ...fallbackReasons,
+    ],
   });
 
   const quality = await timed(async () => {
@@ -1978,7 +2215,7 @@ export async function runAgenticPedagogyPipeline(params: {
   });
 
   const passage: AudiobookOption = {
-    id: `agent_${Date.now()}`,
+    id: params.passageId || `agent_${Date.now()}`,
     title: params.title,
     author: params.author,
     cefrLevel: params.cefrLevel,
@@ -1998,31 +2235,42 @@ export async function runAgenticPedagogyPipeline(params: {
       mode: params.mode,
       topic: params.topic,
       teacherPrompt: params.steeringDirectives,
+      targetStage,
       chatHistory: [],
       selectedActivityTypes: Array.from(
         new Set(['comprehension', 'gist', ...(params.selectedActivityTypes ?? [])])
       ),
     });
-    const remoteLesson = await withTimeoutFallback(
-      requestAgentEndpoint('/api/gemini/co-design', {
-        passage: { title: passage.title, excerptText: passage.excerptText },
-        cefrLevel: params.cefrLevel,
-        mode: params.mode,
-        topic: params.topic ?? '',
-        teacherPrompt: params.steeringDirectives ?? '',
-        chatHistory: [],
-        selectedActivityTypes: localLesson.recommendedActivityTypes,
-      }),
-      null,
-      700
+    const remoteRes = await requestAgentEndpoint('/api/gemini/co-design', {
+      passageId: passage.id,
+      passage: { id: passage.id, title: passage.title, excerptText: passage.excerptText },
+      cefrLevel: params.cefrLevel,
+      mode: params.mode,
+      topic: params.topic ?? '',
+      teacherPrompt: params.steeringDirectives ?? '',
+      targetStage,
+      chatHistory: [],
+      selectedActivityTypes: localLesson.recommendedActivityTypes,
+    });
+    if (!remoteRes.data) {
+      fallbackReasons.push(
+        remoteRes.status === 429
+          ? 'Lesson co-design hit a rate limit (HTTP 429). Showing local fallback tasks.'
+          : remoteRes.error || 'Lesson co-design used local fallback tasks.'
+      );
+    }
+    return useRemoteLessonIfValid(
+      remoteRes.data,
+      localLesson,
+      targetStage,
+      params.steeringDirectives
     );
-    return useRemoteLessonIfValid(remoteLesson, localLesson);
   });
   trace.push({
     role: 'Task Architect Agent',
     goal: 'Create pre-listening schema activation, while-listening gist/detail checks, and post-listening transfer tasks.',
     rationale: params.steeringDirectives?.trim()
-      ? `Teacher steering is incorporated: ${params.steeringDirectives.trim()}`
+      ? 'Teacher steering is applied to lesson tasks without exposing internal instructions to students.'
       : 'Tasks are grounded in the verified passage and sequence learners from activation to comprehension and transfer.',
     verificationStatus: 'Verified',
     durationMs: lessonResult.durationMs,
@@ -2037,32 +2285,29 @@ export async function runAgenticPedagogyPipeline(params: {
   ];
 
   const diagnosticResult = await timed(async () => {
-    const remoteDiagnostic = params.responses
-      ? await withTimeoutFallback(
-          requestAgentEndpoint('/api/gemini/draft-feedback', {
-            mode: 'diagnose',
-            assignment: {
-              title: params.title,
-              excerptText: calibratedText,
-              cefrLevel: params.cefrLevel,
-              mode: params.mode,
-              topic: params.topic ?? '',
-              activities: lessonResult.value.activities,
-            },
-            submission: {
-              studentName: 'Learner',
-              answers: params.responses,
-              replayCount: params.replayCount ?? 0,
-              autoScore: params.scorePercent ?? -1,
-            },
-            automatedDiagnosticSummary: {
-              steeringDirectives: params.steeringDirectives ?? '',
-            },
-          }),
-          null,
-          700
-        )
+    const remoteDiagnosticRes = params.responses
+      ? await requestAgentEndpoint('/api/gemini/draft-feedback', {
+          mode: 'diagnose',
+          assignment: {
+            title: params.title,
+            excerptText: calibratedText,
+            cefrLevel: params.cefrLevel,
+            mode: params.mode,
+            topic: params.topic ?? '',
+            activities: lessonResult.value.activities,
+          },
+          submission: {
+            studentName: 'Learner',
+            answers: params.responses,
+            replayCount: params.replayCount ?? 0,
+            autoScore: params.scorePercent ?? -1,
+          },
+          automatedDiagnosticSummary: {
+            steeringDirectives: params.steeringDirectives ?? '',
+          },
+        })
       : null;
+    const remoteDiagnostic = remoteDiagnosticRes?.data ?? null;
     const diagnosticSignals = [
       ...(Array.isArray(remoteDiagnostic?.growthAreas)
         ? remoteDiagnostic.growthAreas.filter((area): area is string => typeof area === 'string')
@@ -2089,11 +2334,14 @@ export async function runAgenticPedagogyPipeline(params: {
     issues: [],
   });
 
+  const uniqueFallbackReasons = Array.from(new Set(fallbackReasons.filter(Boolean)));
   return {
     calibratedText,
     lesson: lessonResult.value,
     whileListeningChecks,
     diagnostic: diagnosticResult.value,
     trace,
+    usedFallback: uniqueFallbackReasons.length > 0,
+    fallbackReason: uniqueFallbackReasons[0],
   };
 }

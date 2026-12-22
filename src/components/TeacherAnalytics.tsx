@@ -208,9 +208,11 @@ export function TeacherAnalytics({
         chatHistory: updatedHistory.map((t) => ({ role: t.role, text: t.text })),
         teacherMessage: text,
       });
-      await onSaveFeedbackDraft(res.updatedDraft);
-      if (typeof res.updatedDraft.recommendTranscriptHint === 'boolean') {
-        setUnlockTranscriptHint(res.updatedDraft.recommendTranscriptHint);
+      if (res?.updatedDraft) {
+        await onSaveFeedbackDraft(res.updatedDraft);
+        if (typeof res.updatedDraft.recommendTranscriptHint === 'boolean') {
+          setUnlockTranscriptHint(res.updatedDraft.recommendTranscriptHint);
+        }
       }
       setChatBySubmission((prev) => ({
         ...prev,
@@ -226,7 +228,25 @@ export function TeacherAnalytics({
         ],
       }));
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Could not update feedback draft.');
+      const msg = err instanceof Error ? err.message : 'Could not update feedback draft.';
+      setErrorMsg(msg);
+      setChatBySubmission((prev) => ({
+        ...prev,
+        [activeSubmission.id]: [
+          ...updatedHistory,
+          {
+            id: `fba_err_${Date.now()}`,
+            role: 'agent',
+            text: `I couldn't apply that edit right now (${msg}). Try one of the quick options below.`,
+            options: [
+              'Make the tone warmer and more encouraging',
+              'Make it shorter and simpler for the student',
+              'Add a specific connected-speech practice tip',
+            ],
+            timestamp: new Date().toISOString(),
+          },
+        ],
+      }));
     } finally {
       setLoadingDraft(false);
     }

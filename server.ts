@@ -492,6 +492,61 @@ type GeminiJsonResult<T> =
   | { ok: true; data: T }
   | { ok: false; status: number; error: string };
 
+const GEMINI_429_RETRY_DELAYS_MS = [1000, 2000];
+const GEMINI_CACHE_TTL_MS = 15 * 60 * 1000;
+const GEMINI_CACHE_MAX_ENTRIES = 200;
+
+const geminiRouteCache = new Map<
+  string,
+  { expiresAt: number; payload: Record<string, unknown> }
+>();
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function hashCachePart(input: string): string {
+  let hash = 2166136261;
+  for (let i = 0; i < input.length; i += 1) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0).toString(36);
+}
+
+function buildGeminiCacheKey(
+  route: string,
+  passageId: string,
+  targetCEFR: string,
+  mode: string,
+  steering = ''
+): string {
+  const base = `${route}:${passageId.trim().toLowerCase()}:${targetCEFR.toUpperCase()}:${mode.toLowerCase()}`;
+  const trimmedSteering = steering.trim();
+  return trimmedSteering ? `${base}:${hashCachePart(trimmedSteering)}` : base;
+}
+
+function getCachedGeminiResponse(key: string): Record<string, unknown> | null {
+  const entry = geminiRouteCache.get(key);
+  if (!entry) return null;
+  if (Date.now() > entry.expiresAt) {
+    geminiRouteCache.delete(key);
+    return null;
+  }
+  return entry.payload;
+}
+
+function setCachedGeminiResponse(key: string, payload: Record<string, unknown>): void {
+  if (geminiRouteCache.size >= GEMINI_CACHE_MAX_ENTRIES) {
+    const oldestKey = geminiRouteCache.keys().next().value;
+    if (oldestKey) geminiRouteCache.delete(oldestKey);
+  }
+  geminiRouteCache.set(key, {
+    expiresAt: Date.now() + GEMINI_CACHE_TTL_MS,
+    payload,
+  });
+}
+
 async function callGeminiJson<T>(
   prompt: string,
   systemInstruction?: string,
@@ -504,45 +559,53 @@ async function callGeminiJson<T>(
       error: 'Gemini API key is not configured on the server.',
     };
   }
-  try {
-    const interaction = await ai.interactions.create({
-      model: TEXT_MODEL,
-      input: prompt,
-      ...(maxOutputTokens ? { max_output_tokens: maxOutputTokens } : {}),
-      ...(systemInstruction ? { system_instruction: systemInstruction } : {}),
-      response_format: {
-        type: 'text',
-        mime_type: 'application/json',
-      },
-      store: false,
-    });
-    const rawText = interaction.output_text ?? '';
-    const cleaned = rawText
-      .replace(/^```json\s*/i, '')
-      .replace(/^```\s*/i, '')
-      .replace(/\s*```$/i, '')
-      .trim();
-    if (!cleaned) {
-      return {
-        ok: false,
-        status: 502,
-        error: 'Gemini returned an empty response.',
-      };
+  const maxAttempts = GEMINI_429_RETRY_DELAYS_MS.length + 1;
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    try {
+      const interaction = await ai.interactions.create({
+        model: TEXT_MODEL,
+        input: prompt,
+        ...(maxOutputTokens ? { max_output_tokens: maxOutputTokens } : {}),
+        ...(systemInstruction ? { system_instruction: systemInstruction } : {}),
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+        },
+        store: false,
+      });
+      const rawText = interaction.output_text ?? '';
+      const cleaned = rawText
+        .replace(/^```json\s*/i, '')
+        .replace(/^```\s*/i, '')
+        .replace(/\s*```$/i, '')
+        .trim();
+      if (!cleaned) {
+        return {
+          ok: false,
+          status: 502,
+          error: 'Gemini returned an empty response.',
+        };
+      }
+      return { ok: true, data: JSON.parse(cleaned) as T };
+    } catch (err) {
+      const status =
+        typeof (err as { status?: unknown })?.status === 'number' &&
+        (err as { status: number }).status >= 400 &&
+        (err as { status: number }).status < 600
+          ? (err as { status: number }).status
+          : 502;
+      const message =
+        err instanceof Error && err.message
+          ? err.message
+          : 'Gemini API request failed.';
+      if (status === 429 && attempt < GEMINI_429_RETRY_DELAYS_MS.length) {
+        await sleep(GEMINI_429_RETRY_DELAYS_MS[attempt]);
+        continue;
+      }
+      return { ok: false, status, error: message };
     }
-    return { ok: true, data: JSON.parse(cleaned) as T };
-  } catch (err) {
-    const status =
-      typeof (err as { status?: unknown })?.status === 'number' &&
-      (err as { status: number }).status >= 400 &&
-      (err as { status: number }).status < 600
-        ? (err as { status: number }).status
-        : 502;
-    const message =
-      err instanceof Error && err.message
-        ? err.message
-        : 'Gemini API request failed.';
-    return { ok: false, status, error: message };
   }
+  return { ok: false, status: 429, error: 'Gemini rate limit exceeded.' };
 }
 
 // Wrap 24kHz 16-bit mono PCM bytes from Gemini TTS in a standard 44-byte RIFF WAV header
@@ -1239,6 +1302,16 @@ Return ONLY valid JSON with 3 distinct CEFR-${cefrLevel}-appropriate options (ea
         (level) => level === requestedCefrLevel
       ) ?? 'B1';
     const mode = String(body.mode ?? 'intensive');
+    const passageId = String(
+      body.passageId ?? body.id ?? title ?? hashCachePart(sourceText)
+    ).slice(0, 200);
+    const cacheKey = buildGeminiCacheKey('adapt-passage', passageId, cefrLevel, mode);
+    const cached = getCachedGeminiResponse(cacheKey);
+    if (cached) {
+      res.json({ ...cached, cached: true });
+      return;
+    }
+
     const targetWords = mode === 'extensive' ? '200 to 250 words' : '100 to 135 words';
     const levelConstraints: Record<typeof cefrLevel, string> = {
       A1: 'Rewrite in clean 5–9 word Subject-Verb-Object sentences using ONLY the top 500 everyday concrete words. Never split a phrase or sentence at an arbitrary word boundary. Replace academic terms with these everyday phrases: “utterances” → “spoken words”; “seldom” → “almost never”; “decode” → “understand”; “solely” → “only”; “rely heavily on” → “use”; “declarative sentence” → “simple statement”; “signal” → “show”; “genuine enthusiasm” → “real excitement”; “ironic skepticism” → “joking doubt”; “nuclear stress” → “the main strong word”; “boundary tone” → “voice ending”; “spontaneous conversation” → “everyday talk”; “lexical semantics” → “word meanings”; “prosodic cues” → “how a voice goes up and down”; “tonic prominence” → “stressing a key word”; “hedged reluctance” → “sounding unsure”. Never start multiple sentences with “First,” or “Then,”.',
@@ -1270,7 +1343,11 @@ Return ONLY valid JSON with 3 distinct CEFR-${cefrLevel}-appropriate options (ea
       res.status(result.status).json({ error: result.error, adaptedText: null });
       return;
     }
-    res.json({ adaptedText: result.data?.adaptedText ?? null });
+    const payload = { adaptedText: result.data?.adaptedText ?? null };
+    if (typeof payload.adaptedText === 'string' && payload.adaptedText.trim()) {
+      setCachedGeminiResponse(cacheKey, payload);
+    }
+    res.json({ ...payload, cached: false });
   };
 
   app.post('/api/gemini/adapt-text', handleAdaptText);
@@ -1285,14 +1362,35 @@ Return ONLY valid JSON with 3 distinct CEFR-${cefrLevel}-appropriate options (ea
       return;
     }
 
+    const title = String(body.title ?? '').slice(0, 200);
+    const excerptText = String(body.excerptText ?? '').slice(0, 4000);
+    const cefrLevel = String(body.cefrLevel ?? 'B1').toUpperCase();
+    const mode = String(body.mode ?? 'intensive');
+    const passageId = String(body.passageId ?? body.id ?? title ?? hashCachePart(excerptText)).slice(
+      0,
+      200
+    );
+    const cacheKey = buildGeminiCacheKey(
+      'pre-listening',
+      passageId,
+      cefrLevel,
+      mode,
+      teacherInstruction
+    );
+    const cached = getCachedGeminiResponse(cacheKey);
+    if (cached) {
+      res.json({ ...cached, cached: true });
+      return;
+    }
+
     const systemInstruction =
-      'You are an expert SLA and L2 listening curriculum co-designer. Tailor the pre-listening scaffold strictly to the teacher instruction and audio passage. Return valid JSON with keys: agentReply, strategy, title, prompt, keyVocabulary (array of {term, definition}), quickOptions (array of 3 short strings).';
+      'You are an expert SLA and L2 listening curriculum co-designer. Tailor the pre-listening scaffold to the teacher instruction and audio passage. NEVER copy or quote the teacher instruction or phrases like "Teacher Focus (...)", "Focus: Replace...", or "follow your teacher\'s prompt" into student-facing title or prompt text. Keep keyVocabulary strictly to common lexical words (exclude proper nouns and stop words). Keep quickOptions strictly about pre-listening warm-up/scaffolds (never post-listening tasks). Return valid JSON with keys: agentReply, strategy, title, prompt, keyVocabulary (array of {term, definition}), quickOptions (array of 3 short strings).';
 
     const payload = JSON.stringify({
-      lessonTitle: String(body.title ?? '').slice(0, 200),
-      cefrLevel: String(body.cefrLevel ?? 'B1'),
-      mode: String(body.mode ?? 'intensive'),
-      excerptText: String(body.excerptText ?? '').slice(0, 4000),
+      lessonTitle: title,
+      cefrLevel,
+      mode,
+      excerptText,
       currentPreListening: body.currentPreListening ?? null,
       teacherInstruction,
     });
@@ -1302,7 +1400,8 @@ Return ONLY valid JSON with 3 distinct CEFR-${cefrLevel}-appropriate options (ea
       res.status(result.status).json({ error: result.error });
       return;
     }
-    res.json(result.data);
+    setCachedGeminiResponse(cacheKey, result.data);
+    res.json({ ...result.data, cached: false });
   });
 
   // 5D. Post-Listening Activities Co-Design Chat
@@ -1315,7 +1414,7 @@ Return ONLY valid JSON with 3 distinct CEFR-${cefrLevel}-appropriate options (ea
     }
 
     const systemInstruction =
-      'You are an expert L2 listening assessment designer. Create or revise post-listening activities based on the teacher instruction and audio passage. Every activity must require active student text/choice input (never passive checkboxes). Return valid JSON with keys: agentReply, activities (array of ActivityBlock), quickOptions (array of 3 strings).';
+      'You are an expert L2 listening assessment designer. Create or revise post-listening activities based on the teacher instruction and audio passage. Every activity must require active student text/choice input (never passive checkboxes). NEVER quote or echo the teacher instruction or phrases like "Teacher Focus (...)" or "Focus: Replace..." inside student-facing titles, instructions, or prompts. Return valid JSON with keys: agentReply, activities (array of ActivityBlock), quickOptions (array of 3 strings).';
 
     const payload = JSON.stringify({
       lessonTitle: String(body.title ?? '').slice(0, 200),
@@ -1338,21 +1437,55 @@ Return ONLY valid JSON with 3 distinct CEFR-${cefrLevel}-appropriate options (ea
   app.post('/api/gemini/co-design', async (req, res) => {
     const {
       passage,
+      passageId: rawPassageId,
       cefrLevel = 'B1',
       mode = 'intensive',
       topic = '',
       teacherPrompt = '',
+      targetStage = 'both',
       chatHistory = [],
       selectedActivityTypes = ['comprehension', 'cloze', 'gist'],
     } = req.body ?? {};
 
+    const normalizedStage =
+      targetStage === 'pre' || targetStage === 'post' ? targetStage : 'both';
+    const excerptText = String(passage?.excerptText ?? '').slice(0, 1800);
+    const passageId = String(
+      rawPassageId ?? passage?.id ?? passage?.title ?? hashCachePart(excerptText)
+    ).slice(0, 200);
+    const cacheMode = `${mode}:${normalizedStage}`;
+    const cacheKey = buildGeminiCacheKey(
+      'co-design',
+      passageId,
+      String(cefrLevel),
+      cacheMode,
+      String(teacherPrompt ?? '')
+    );
+    const cached = getCachedGeminiResponse(cacheKey);
+    if (cached) {
+      res.json({ ...cached, cached: true });
+      return;
+    }
+
+    const stageChipRule =
+      normalizedStage === 'pre'
+        ? 'quickOptions MUST contain ONLY 3 short pre-listening warm-up/vocabulary/prediction suggestions (never post-listening tasks like cloze, detail comprehension, gist summary, or inference).'
+        : normalizedStage === 'post'
+          ? 'quickOptions MUST contain ONLY 3 short post-listening task suggestions (comprehension, cloze, gist, reflection, or inference).'
+          : 'quickOptions should contain 3 clickable follow-up co-design suggestions.';
+
     const prompt = `You are an SLA-grounded TESOL Instructional Co-Design Agent helping a teacher build a listening lesson.
 Passage Title: "${passage?.title ?? 'Listening Passage'}"
-CEFR Level: ${cefrLevel} | Mode: ${mode} | Topic: ${topic}
+CEFR Level: ${cefrLevel} | Mode: ${mode} | Topic: ${topic} | Target Stage: ${normalizedStage}
 Selected Post-Listening Task Types: ${JSON.stringify(selectedActivityTypes)}
-Transcript: "${String(passage?.excerptText ?? '').slice(0, 1800)}"
-Teacher's Latest Instruction: "${teacherPrompt}"
+Transcript: "${excerptText}"
+Teacher's Latest Instruction (internal steering only—DO NOT quote, paraphrase, or paste into student-facing text): "${teacherPrompt}"
 Recent Chat History: ${JSON.stringify(Array.isArray(chatHistory) ? chatHistory.slice(-4) : [])}
+
+CRITICAL RULES:
+- Never include "Teacher Focus (...)", "Focus: Replace...", or internal teacher commands inside student-facing preListening.prompt, activity.title, activity.instructions, or activity.prompt.
+- Keep preListening.keyVocabulary strictly to common content words (exclude proper nouns, character names, and stop words).
+- ${stageChipRule}
 
 Generate a warm, concise conversational reply, 3 clickable follow-up co-design suggestions, a pre-listening plan, and post-listening activities matching the selected types (using exact words from the transcript for any cloze items).
 Return ONLY valid JSON with this exact shape:
@@ -1384,7 +1517,8 @@ Return ONLY valid JSON with this exact shape:
       res.status(result.status).json({ error: result.error });
       return;
     }
-    res.json(result.data);
+    setCachedGeminiResponse(cacheKey, result.data);
+    res.json({ ...result.data, cached: false });
   });
 
   // 7. SLA Diagnostic Feedback & Conversational Refinement

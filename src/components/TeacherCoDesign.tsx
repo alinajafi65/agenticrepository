@@ -42,6 +42,7 @@ import {
   fetchGutenbergExcerptWithTrace,
   fetchPublicArchiveCatalog,
   getOrCreateNeuralAudioUrl,
+  PRE_LISTENING_QUICK_OPTIONS,
   runAgenticPedagogyPipeline,
   type AgentTraceStep,
   type NarratorVoiceName,
@@ -569,6 +570,12 @@ export function TeacherCoDesign({
   const [archiveError, setArchiveError] = useState<string | null>(null);
   const [selectingPassageId, setSelectingPassageId] = useState<string | null>(null);
   const [sourceQualityError, setSourceQualityError] = useState<string | null>(null);
+  const [fallbackNotice, setFallbackNotice] = useState<{
+    message: string;
+    stage: 'curate' | 'select' | 'adapt' | 'pre' | 'post' | 'post-ticks' | 'rerun';
+    item?: AudiobookOption;
+    retryMessage?: string;
+  } | null>(null);
 
   const [curatedOverrides, setCuratedOverrides] = useState<
     Record<string, { excerptText: string; cefrLevel: CefrLevel; mode: ListeningMode }>
@@ -694,12 +701,24 @@ export function TeacherCoDesign({
       }
 
       const pipeline = await runAgenticPedagogyPipeline({
+        passageId: item.id,
         text: originalText,
         title: item.title,
         author: item.author,
         cefrLevel,
         mode,
       });
+      if (pipeline.usedFallback) {
+        setFallbackNotice({
+          message:
+            pipeline.fallbackReason ||
+            'AI service was unavailable; showing local fallback adaptation.',
+          stage: 'curate',
+          item,
+        });
+      } else {
+        setFallbackNotice(null);
+      }
       const curatedText = sanitizeSourceText(pipeline.calibratedText);
       if (
         pipeline.calibratedText.trim().length < 80 ||
@@ -925,6 +944,7 @@ export function TeacherCoDesign({
       }
 
       const pipeline = await runAgenticPedagogyPipeline({
+        passageId: option.id,
         text: activeExcerpt,
         title: option.title,
         author: option.author,
@@ -933,6 +953,17 @@ export function TeacherCoDesign({
         topic: topicQuery || option.topicMatch,
         selectedActivityTypes: defaultPostTypes,
       });
+      if (pipeline.usedFallback) {
+        setFallbackNotice({
+          message:
+            pipeline.fallbackReason ||
+            'AI service was unavailable; showing local fallback adaptation and tasks.',
+          stage: 'select',
+          item: option,
+        });
+      } else {
+        setFallbackNotice(null);
+      }
       if (extractionTraceNote) pipeline.trace[0].issues.push(extractionTraceNote);
       activeExcerpt = pipeline.calibratedText;
       setAgentTrace(pipeline.trace);
@@ -1056,6 +1087,7 @@ export function TeacherCoDesign({
     try {
       const baseText = selectedPassage.excerptText;
       const result = await runAgenticPedagogyPipeline({
+        passageId: selectedPassage.id,
         text: baseText,
         title: selectedPassage.title,
         author: selectedPassage.author,
@@ -1063,6 +1095,16 @@ export function TeacherCoDesign({
         mode,
         topic: topicQuery || selectedPassage.topicMatch,
       });
+      if (result.usedFallback) {
+        setFallbackNotice({
+          message:
+            result.fallbackReason ||
+            'AI adaptation was unavailable; showing local fallback text.',
+          stage: 'adapt',
+        });
+      } else {
+        setFallbackNotice(null);
+      }
       setAgentTrace(result.trace);
       setWhileListeningChecks(result.whileListeningChecks);
       const adapted = result.calibratedText;
@@ -1083,6 +1125,7 @@ export function TeacherCoDesign({
     setPostCoDesigning(true);
     try {
       const result = await runAgenticPedagogyPipeline({
+        passageId: selectedPassage.id,
         text: selectedPassage.excerptText,
         title: selectedPassage.title,
         author: selectedPassage.author,
@@ -1092,6 +1135,16 @@ export function TeacherCoDesign({
         steeringDirectives: agentSteering,
         selectedActivityTypes,
       });
+      if (result.usedFallback) {
+        setFallbackNotice({
+          message:
+            result.fallbackReason ||
+            'AI service was unavailable; showing local fallback lesson.',
+          stage: 'rerun',
+        });
+      } else {
+        setFallbackNotice(null);
+      }
       setAgentTrace(result.trace);
       setWhileListeningChecks(result.whileListeningChecks);
       setSelectedPassage({ ...selectedPassage, excerptText: result.calibratedText });
@@ -1168,6 +1221,7 @@ export function TeacherCoDesign({
           : msg;
 
       const pipeline = await runAgenticPedagogyPipeline({
+        passageId: selectedPassage.id,
         text: selectedPassage.excerptText,
         title: selectedPassage.title,
         author: selectedPassage.author,
@@ -1175,8 +1229,20 @@ export function TeacherCoDesign({
         mode,
         topic: topicQuery || selectedPassage.topicMatch,
         steeringDirectives: guidedPrompt,
+        targetStage: 'pre',
         selectedActivityTypes,
       });
+      if (pipeline.usedFallback) {
+        setFallbackNotice({
+          message:
+            pipeline.fallbackReason ||
+            'Pre-listening AI was unavailable; showing local fallback warm-up.',
+          stage: 'pre',
+          retryMessage: msg,
+        });
+      } else {
+        setFallbackNotice(null);
+      }
       setAgentTrace(pipeline.trace);
       setWhileListeningChecks(pipeline.whileListeningChecks);
       const res = pipeline.lesson;
@@ -1193,13 +1259,19 @@ export function TeacherCoDesign({
           activeLabels.length > 0 ? activeLabels.join(' · ') : res.preListening.strategy,
       });
 
+      const preSafeOptions = res.quickOptions.filter(
+        (opt) =>
+          !/\b(cloze|detail comprehension|gist summary|inference task|personal reflection|post-listening)\b/i.test(
+            opt
+          )
+      );
       setPreChatTurns([
         ...nextHistory,
         {
           id: `prea_${Date.now()}`,
           role: 'agent',
           text: res.agentReply,
-          options: res.quickOptions,
+          options: preSafeOptions.length > 0 ? preSafeOptions : [...PRE_LISTENING_QUICK_OPTIONS],
           timestamp: new Date().toISOString(),
         },
       ]);
@@ -1220,6 +1292,7 @@ export function TeacherCoDesign({
     try {
       const labels = selectedActivityTypes.map((t) => ACTIVITY_TYPE_META[t].shortLabel);
       const pipeline = await runAgenticPedagogyPipeline({
+        passageId: selectedPassage.id,
         text: selectedPassage.excerptText,
         title: selectedPassage.title,
         author: selectedPassage.author,
@@ -1227,8 +1300,19 @@ export function TeacherCoDesign({
         mode,
         topic: topicQuery || selectedPassage.topicMatch,
         steeringDirectives: `Generate tasks matching only these ticked post-listening types: ${labels.join(', ')}`,
+        targetStage: 'post',
         selectedActivityTypes,
       });
+      if (pipeline.usedFallback) {
+        setFallbackNotice({
+          message:
+            pipeline.fallbackReason ||
+            'Post-listening AI was unavailable; showing local fallback tasks.',
+          stage: 'post-ticks',
+        });
+      } else {
+        setFallbackNotice(null);
+      }
       setAgentTrace(pipeline.trace);
       setWhileListeningChecks(pipeline.whileListeningChecks);
       setActivities(pipeline.lesson.activities);
@@ -1255,6 +1339,7 @@ export function TeacherCoDesign({
 
     try {
       const pipeline = await runAgenticPedagogyPipeline({
+        passageId: selectedPassage.id,
         text: selectedPassage.excerptText,
         title: selectedPassage.title,
         author: selectedPassage.author,
@@ -1262,8 +1347,20 @@ export function TeacherCoDesign({
         mode,
         topic: topicQuery || selectedPassage.topicMatch,
         steeringDirectives: msg,
+        targetStage: 'post',
         selectedActivityTypes,
       });
+      if (pipeline.usedFallback) {
+        setFallbackNotice({
+          message:
+            pipeline.fallbackReason ||
+            'Post-listening AI was unavailable; showing local fallback tasks.',
+          stage: 'post',
+          retryMessage: msg,
+        });
+      } else {
+        setFallbackNotice(null);
+      }
       setAgentTrace(pipeline.trace);
       setWhileListeningChecks(pipeline.whileListeningChecks);
       const res = pipeline.lesson;
@@ -1402,6 +1499,56 @@ export function TeacherCoDesign({
 
   const tedModeCount = CURATED_TED_TALKS.filter((p) => p.mode === mode).length;
   const origModeCount = STUDIO_CURATED_PASSAGES.filter((p) => p.mode === mode).length;
+  function handleRetryFallback() {
+    if (!fallbackNotice) return;
+    const notice = fallbackNotice;
+    setFallbackNotice(null);
+    if (notice.stage === 'curate' && notice.item) {
+      void handleCurateCardToLevel(notice.item);
+    } else if (notice.stage === 'select' && notice.item) {
+      void handleSelectPassage(notice.item);
+    } else if (notice.stage === 'adapt') {
+      void handleAdaptSelectedScript();
+    } else if (notice.stage === 'pre') {
+      void handleSendPreChatTurn(notice.retryMessage);
+    } else if (notice.stage === 'post') {
+      void handleSendPostChatTurn(notice.retryMessage);
+    } else if (notice.stage === 'post-ticks') {
+      void handleRegenerateFromPostTicks();
+    } else if (notice.stage === 'rerun') {
+      void handleRerunAgents();
+    }
+  }
+
+  const fallbackBanner = fallbackNotice && (
+    <div
+      role="status"
+      className="px-4 py-3 rounded-xl bg-amber-50 border border-amber-200 flex flex-wrap items-center justify-between gap-3 text-xs sm:text-sm text-amber-900"
+    >
+      <div className="flex items-center gap-2">
+        <AlertCircle aria-hidden="true" className="w-4 h-4 text-amber-700 shrink-0" />
+        <span>{fallbackNotice.message}</span>
+      </div>
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          onClick={handleRetryFallback}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-700 text-white text-xs font-medium hover:bg-amber-800 cursor-pointer"
+        >
+          <RefreshCw aria-hidden="true" className="w-3.5 h-3.5" />
+          Retry
+        </button>
+        <button
+          type="button"
+          onClick={() => setFallbackNotice(null)}
+          className="px-2.5 py-1.5 rounded-lg text-xs font-medium text-amber-800 hover:text-amber-950 cursor-pointer"
+        >
+          Dismiss
+        </button>
+      </div>
+    </div>
+  );
+
   const agentTraceDrawer = agentTrace.length > 0 && (
     <details
       open={step === 2}
@@ -2044,6 +2191,7 @@ export function TeacherCoDesign({
               sources
             </span>
           </div>
+          {fallbackBanner}
           {agentTraceDrawer}
         </div>
       )}
@@ -2171,6 +2319,7 @@ export function TeacherCoDesign({
           </div>
 
           <div className="lg:col-span-8 space-y-6">
+            {fallbackBanner}
             {agentTraceDrawer}
             <form
               onSubmit={(event) => {

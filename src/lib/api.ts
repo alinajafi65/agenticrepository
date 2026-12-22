@@ -30,12 +30,46 @@ async function postGeminiJson<T>(
   }
 }
 
+async function postGeminiJsonWithStatus<T>(
+  endpoint: string,
+  body: Record<string, unknown>
+): Promise<{ data: T | null; status: number }> {
+  try {
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+
+    if (!response.ok) return { data: null, status: response.status };
+    const data = (await response.json()) as T;
+    return { data: data ?? null, status: response.status };
+  } catch {
+    return { data: null, status: 500 };
+  }
+}
+
 const STOP_WORDS = new Set([
-  'about', 'after', 'again', 'although', 'among', 'because', 'before', 'beneath',
-  'between', 'could', 'during', 'every', 'first', 'found', 'their', 'there', 'these',
-  'those', 'through', 'under', 'until', 'where', 'whether', 'which', 'while', 'would',
-  'wrote', 'years', 'across', 'along', 'around', 'being', 'fairly', 'everyone', 'went',
-  'have', 'from', 'that', 'this', 'with', 'they', 'them', 'were', 'said', 'into',
+  'about', 'above', 'across', 'after', 'again', 'against', 'almost', 'alone', 'along',
+  'already', 'although', 'always', 'among', 'another', 'anyone', 'anything', 'anyway',
+  'around', 'asked', 'became', 'because', 'become', 'before', 'began', 'behind', 'being',
+  'below', 'beneath', 'beside', 'better', 'between', 'beyond', 'called', 'cannot', 'closed',
+  'coming', 'could', 'during', 'either', 'enough', 'every', 'everyone', 'everything', 'except',
+  'fairly', 'father', 'first', 'found', 'from', 'further', 'getting', 'going', 'great',
+  'have', 'having', 'heard', 'herself', 'himself', 'however', 'inside', 'instead', 'into',
+  'itself', 'known', 'large', 'later', 'little', 'living', 'looked', 'looking', 'making',
+  'matter', 'might', 'moment', 'money', 'morning', 'mostly', 'mother', 'myself', 'nearly',
+  'neither', 'never', 'nothing', 'often', 'opened', 'other', 'others', 'outside', 'passed',
+  'people', 'perhaps', 'place', 'places', 'please', 'point', 'pretty', 'professor', 'quite',
+  'rather', 'really', 'replied', 'right', 'said', 'saying', 'second', 'seems', 'several',
+  'shall', 'should', 'since', 'small', 'someone', 'something', 'sometimes', 'somewhere',
+  'started', 'still', 'stood', 'story', 'taking', 'talking', 'that', 'their', 'theirs',
+  'them', 'there', 'therefore', 'these', 'they', 'thing', 'things', 'think', 'thinking',
+  'this', 'those', 'though', 'thought', 'three', 'through', 'times', 'today', 'together',
+  'toward', 'towards', 'turned', 'under', 'until', 'using', 'usually', 'walked', 'wanted',
+  'water', 'went', 'were', 'where', 'whereas', 'whether', 'which', 'while', 'whole',
+  'whose', 'with', 'within', 'without', 'women', 'would', 'wrote', 'years', 'young',
+  'yourself',
 ]);
 
 function extractContentTokens(text: string): string[] {
@@ -48,24 +82,47 @@ function extractContentTokens(text: string): string[] {
 }
 
 function extractAnchorWords(excerptText: string, count = 3): { term: string; definition: string }[] {
+  const properNouns = new Set<string>();
+  const tokenRegex = /([A-Za-z][A-Za-z'-]*)/g;
+  let match: RegExpExecArray | null;
+  while ((match = tokenRegex.exec(excerptText)) !== null) {
+    const word = match[1];
+    if (!/^[A-Z]/.test(word)) continue;
+    const before = excerptText.slice(0, match.index);
+    const atSentenceStart =
+      before.trim().length === 0 || /(?:[.!?]["'”’)]?\s*|\n\s*|["“‘])$/.test(before);
+    if (!atSentenceStart) {
+      properNouns.add(word.toLowerCase());
+    }
+  }
+
   const words = excerptText
     .replace(/[^a-zA-Z\s-]/g, ' ')
     .split(/\s+/)
     .map((w) => w.trim())
-    .filter((w) => w.length >= 5 && !STOP_WORDS.has(w.toLowerCase()));
+    .filter((w) => {
+      const lower = w.toLowerCase();
+      if (lower.length < 5) return false;
+      if (STOP_WORDS.has(lower)) return false;
+      if (properNouns.has(lower)) return false;
+      if (/^[A-Z]/.test(w) && /^[A-Z][a-z]+$/.test(w) && excerptText.indexOf(lower) === -1) {
+        return false;
+      }
+      return true;
+    });
 
   const unique: string[] = [];
   for (const w of words) {
     const lower = w.toLowerCase();
     if (!unique.some((u) => u.toLowerCase() === lower)) {
-      unique.push(w);
+      unique.push(lower);
     }
     if (unique.length >= count) break;
   }
 
   return unique.map((term) => ({
     term,
-    definition: `Key lexical cue from the listening passage ("${term.toLowerCase()}").`,
+    definition: 'Important content word from the passage; listen for its meaning in context.',
   }));
 }
 
@@ -218,6 +275,7 @@ export async function searchPublicDomainBooks(params: {
 }
 
 export async function collaboratePreListeningChat(params: {
+  passageId?: string;
   title: string;
   cefrLevel: CefrLevel;
   mode: ListeningMode;
@@ -229,6 +287,8 @@ export async function collaboratePreListeningChat(params: {
   agentReply: string;
   updatedPreListening: PreListeningScaffold;
   quickOptions: string[];
+  usedFallback?: boolean;
+  fallbackReason?: string;
 }> {
   const msg = params.teacherMessage.trim();
 
@@ -248,12 +308,12 @@ export async function collaboratePreListeningChat(params: {
       quickOptions: [
         'Re-enable a 2-step Perspective-Shift warm-up',
         'Add 3 key vocabulary cues before listening',
-        'Continue to Post-Listening tasks',
+        'Keep a short 2-sentence warm-up',
       ],
     };
   }
 
-  const aiResult = await postGeminiJson<{
+  const { data: aiResult, status } = await postGeminiJsonWithStatus<{
     agentReply: string;
     strategy: string;
     title: string;
@@ -261,6 +321,7 @@ export async function collaboratePreListeningChat(params: {
     keyVocabulary: { term: string; definition: string }[];
     quickOptions: string[];
   }>('/api/gemini/pre-listening', {
+    passageId: params.passageId || params.title,
     title: params.title,
     cefrLevel: params.cefrLevel,
     mode: params.mode,
@@ -270,6 +331,13 @@ export async function collaboratePreListeningChat(params: {
   });
 
   if (aiResult && aiResult.prompt) {
+    const cleanOptions = Array.isArray(aiResult.quickOptions)
+      ? aiResult.quickOptions.filter(
+          (opt) =>
+            typeof opt === 'string' &&
+            !/\b(post-listening|cloze|detail comprehension|gist summary|inference task)\b/i.test(opt)
+        )
+      : [];
     return {
       agentReply:
         aiResult.agentReply ||
@@ -278,7 +346,10 @@ export async function collaboratePreListeningChat(params: {
         enabled: true,
         strategy: aiResult.strategy || 'Teacher-Co-Designed Warm-Up',
         title: aiResult.title || `Pre-Listening: ${params.title}`,
-        prompt: aiResult.prompt,
+        prompt: aiResult.prompt
+          .replace(/\bTeacher\s+Focus\s*\([^)]*\)\s*:?\s*/gi, '')
+          .replace(/\band\s+follow\s+your\s+teacher['’]s\s+prompt\s*:.*$/gim, 'before you listen.')
+          .trim(),
         keyVocabulary:
           Array.isArray(aiResult.keyVocabulary) && aiResult.keyVocabulary.length > 0
             ? aiResult.keyVocabulary
@@ -287,13 +358,14 @@ export async function collaboratePreListeningChat(params: {
               : extractAnchorWords(params.excerptText, 3),
       },
       quickOptions:
-        Array.isArray(aiResult.quickOptions) && aiResult.quickOptions.length > 0
-          ? aiResult.quickOptions
+        cleanOptions.length > 0
+          ? cleanOptions.slice(0, 3)
           : [
               'Simplify instructions to two short sentences',
               'Add one more key vocabulary gloss from the passage',
               'Turn off pre-listening (students listen cold)',
             ],
+      usedFallback: false,
     };
   }
 
@@ -307,7 +379,7 @@ export async function collaboratePreListeningChat(params: {
 
   let strategy = 'Guided Schema Activation';
   let title = `Pre-Listening Warm-Up: ${params.title}`;
-  let prompt = `Before listening to "${params.title}", review the key terms below and follow your teacher's prompt: ${msg}`;
+  let prompt = `Before listening to "${params.title}", preview the key words below and predict two details you expect to hear in the opening scene.`;
 
   if (isPerspective) {
     strategy = 'Perspective-Shift & Tension Rating';
@@ -321,7 +393,7 @@ export async function collaboratePreListeningChat(params: {
   }
 
   return {
-    agentReply: `I’ve updated the pre-listening stage (${strategy}) and kept it active on the student preview. You can refine any wording below or continue to post-listening.`,
+    agentReply: `I’ve updated the pre-listening stage (${strategy}) using a local fallback scaffold. You can retry or refine any wording below.`,
     updatedPreListening: {
       enabled: true,
       strategy,
@@ -334,6 +406,11 @@ export async function collaboratePreListeningChat(params: {
       'Add one more vocabulary clue from the excerpt',
       'Turn off pre-listening (students listen cold)',
     ],
+    usedFallback: true,
+    fallbackReason:
+      status === 429
+        ? 'Pre-listening service hit a rate limit (HTTP 429). Showing fallback warm-up text.'
+        : 'Pre-listening service was unavailable. Showing fallback warm-up text.',
   };
 }
 
@@ -716,7 +793,7 @@ export async function collaborateFeedbackChat(params: {
   } else if (firmer) {
     revisedText = `${params.submission.studentName}, your submitted responses for "${params.assignment.title}" do not address the prompts or reference the audio passage. Please re-listen carefully, write complete answers supported by details from the recording, and resubmit.`;
   } else {
-    revisedText = `${params.currentDraft.draftFeedback} Note from teacher: ${msg}`;
+    revisedText = `${params.currentDraft.draftFeedback} On your next listen, focus on key transition cues and specific supporting details from the passage.`;
   }
 
   return {

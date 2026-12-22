@@ -66,6 +66,10 @@ export function TeacherAssignments({
   const [editorChatTurns, setEditorChatTurns] = useState<AgentChatTurn[]>([]);
   const [editorChatInput, setEditorChatInput] = useState('');
   const [loadingAgentEdit, setLoadingAgentEdit] = useState(false);
+  const [preFallbackNotice, setPreFallbackNotice] = useState<{
+    message: string;
+    retryText: string;
+  } | null>(null);
 
   const [newVocabTerm, setNewVocabTerm] = useState('');
   const [newVocabDef, setNewVocabDef] = useState('');
@@ -130,6 +134,7 @@ export function TeacherAssignments({
     try {
       if (editorChatStage === 'pre') {
         const res = await collaboratePreListeningChat({
+          passageId: editingDraft.id,
           title: editingDraft.title,
           cefrLevel: editingDraft.cefrLevel,
           mode: editingDraft.mode,
@@ -138,6 +143,16 @@ export function TeacherAssignments({
           chatHistory: nextHistory,
           teacherMessage: text,
         });
+        if (res.usedFallback) {
+          setPreFallbackNotice({
+            message:
+              res.fallbackReason ||
+              'Pre-listening AI was unavailable; showing local fallback text.',
+            retryText: text,
+          });
+        } else {
+          setPreFallbackNotice(null);
+        }
         setEditingDraft((prev) =>
           prev ? { ...prev, preListening: res.updatedPreListening } : null
         );
@@ -491,6 +506,29 @@ export function TeacherAssignments({
                 </button>
               </div>
             </div>
+
+            {preFallbackNotice && (
+              <div className="mx-4 mt-3 px-3 py-2 rounded-lg bg-amber-50 border border-amber-200 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900">
+                <span>{preFallbackNotice.message}</span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={loadingAgentEdit}
+                    onClick={() => void handleSendEditorAgentChat(preFallbackNotice.retryText)}
+                    className="px-2.5 py-1 rounded-md bg-amber-700 text-white font-medium hover:bg-amber-800 disabled:opacity-50 cursor-pointer"
+                  >
+                    Retry
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPreFallbackNotice(null)}
+                    className="text-amber-800 hover:text-amber-950 font-medium cursor-pointer"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              </div>
+            )}
 
             <div className="p-4 space-y-3 max-h-56 overflow-y-auto bg-white">
               {editorChatTurns.map((turn) => (
