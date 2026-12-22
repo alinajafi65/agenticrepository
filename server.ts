@@ -36,7 +36,7 @@ const PORT = Number(process.env.PORT) || 3000;
 const DATA_DIR = path.resolve(__dirname, 'data');
 const STATE_FILE = path.join(DATA_DIR, 'studio-state.json');
 
-const TEXT_MODEL = 'gemini-helium';
+const TEXT_MODEL = 'gemini-3.5-flash-lite';
 const TTS_MODEL = 'gemini-3.8-flash-lite-tts';
 
 const ai = new GoogleGenAI({
@@ -490,9 +490,8 @@ function parseServerVideoUrl(rawUrl: string): {
 
 type GeminiJsonResult<T> =
   | { ok: true; data: T }
-  | { ok: false; status: number; error: string };
+  | { ok: false; status: number; error: string; reason?: 'rate_limited' };
 
-const GEMINI_429_RETRY_DELAYS_MS = [1000, 2000];
 const GEMINI_CACHE_TTL_MS = 15 * 60 * 1000;
 const GEMINI_CACHE_MAX_ENTRIES = 200;
 
@@ -500,10 +499,6 @@ const geminiRouteCache = new Map<
   string,
   { expiresAt: number; payload: Record<string, unknown> }
 >();
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
 
 function hashCachePart(input: string): string {
   let hash = 2166136261;
@@ -547,6 +542,13 @@ function setCachedGeminiResponse(key: string, payload: Record<string, unknown>):
   });
 }
 
+function isRateLimitError(status: number, message: string): boolean {
+  return (
+    status === 429 ||
+    /RESOURCE_EXHAUSTED|rate[\s_-]*limit|too many requests|quota/i.test(message)
+  );
+}
+
 async function callGeminiJson<T>(
   prompt: string,
   systemInstruction?: string,
@@ -559,53 +561,48 @@ async function callGeminiJson<T>(
       error: 'Gemini API key is not configured on the server.',
     };
   }
-  const maxAttempts = GEMINI_429_RETRY_DELAYS_MS.length + 1;
-  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
-    try {
-      const interaction = await ai.interactions.create({
-        model: TEXT_MODEL,
-        input: prompt,
-        ...(maxOutputTokens ? { max_output_tokens: maxOutputTokens } : {}),
-        ...(systemInstruction ? { system_instruction: systemInstruction } : {}),
-        response_format: {
-          type: 'text',
-          mime_type: 'application/json',
-        },
-        store: false,
-      });
-      const rawText = interaction.output_text ?? '';
-      const cleaned = rawText
-        .replace(/^```json\s*/i, '')
-        .replace(/^```\s*/i, '')
-        .replace(/\s*```$/i, '')
-        .trim();
-      if (!cleaned) {
-        return {
-          ok: false,
-          status: 502,
-          error: 'Gemini returned an empty response.',
-        };
-      }
-      return { ok: true, data: JSON.parse(cleaned) as T };
-    } catch (err) {
-      const status =
-        typeof (err as { status?: unknown })?.status === 'number' &&
-        (err as { status: number }).status >= 400 &&
-        (err as { status: number }).status < 600
-          ? (err as { status: number }).status
-          : 502;
-      const message =
-        err instanceof Error && err.message
-          ? err.message
-          : 'Gemini API request failed.';
-      if (status === 429 && attempt < GEMINI_429_RETRY_DELAYS_MS.length) {
-        await sleep(GEMINI_429_RETRY_DELAYS_MS[attempt]);
-        continue;
-      }
-      return { ok: false, status, error: message };
+  try {
+    const interaction = await ai.interactions.create({
+      model: TEXT_MODEL,
+      input: prompt,
+      ...(maxOutputTokens ? { max_output_tokens: maxOutputTokens } : {}),
+      ...(systemInstruction ? { system_instruction: systemInstruction } : {}),
+      response_format: {
+        type: 'text',
+        mime_type: 'application/json',
+      },
+      store: false,
+    });
+    const rawText = interaction.output_text ?? '';
+    const cleaned = rawText
+      .replace(/^```json\s*/i, '')
+      .replace(/^```\s*/i, '')
+      .replace(/\s*```$/i, '')
+      .trim();
+    if (!cleaned) {
+      return {
+        ok: false,
+        status: 502,
+        error: 'Gemini returned an empty response.',
+      };
     }
+    return { ok: true, data: JSON.parse(cleaned) as T };
+  } catch (err) {
+    const status =
+      typeof (err as { status?: unknown })?.status === 'number' &&
+      (err as { status: number }).status >= 400 &&
+      (err as { status: number }).status < 600
+        ? (err as { status: number }).status
+        : 502;
+    const message =
+      err instanceof Error && err.message
+        ? err.message
+        : 'Gemini API request failed.';
+    if (isRateLimitError(status, message)) {
+      return { ok: false, status: 429, reason: 'rate_limited', error: message };
+    }
+    return { ok: false, status, error: message };
   }
-  return { ok: false, status: 429, error: 'Gemini rate limit exceeded.' };
 }
 
 // Wrap 24kHz 16-bit mono PCM bytes from Gemini TTS in a standard 44-byte RIFF WAV header
@@ -1340,6 +1337,15 @@ Return ONLY valid JSON with 3 distinct CEFR-${cefrLevel}-appropriate options (ea
 
     const result = await callGeminiJson<{ adaptedText?: string }>(prompt);
     if (!result.ok) {
+      if (result.reason === 'rate_limited') {
+        res.json({
+          fallback: true,
+          reason: 'rate_limited',
+          error: result.error,
+          adaptedText: null,
+        });
+        return;
+      }
       res.status(result.status).json({ error: result.error, adaptedText: null });
       return;
     }
@@ -1397,14 +1403,22 @@ Return ONLY valid JSON with 3 distinct CEFR-${cefrLevel}-appropriate options (ea
 
     const result = await callGeminiJson<Record<string, unknown>>(payload, systemInstruction);
     if (!result.ok) {
+      if (result.reason === 'rate_limited') {
+        res.json({
+          fallback: true,
+          reason: 'rate_limited',
+          error: result.error,
+        });
+        return;
+      }
       res.status(result.status).json({ error: result.error });
       return;
     }
     const sanitizeStudentFacingText = (value: unknown, teacherText = ''): string => {
       if (typeof value !== 'string') return '';
       let cleaned = value
-        .replace(/^\s*Teacher\s+Focus\s*\([^)]*\)\s*:?\s*/gim, '')
-        .replace(/\bTeacher\s+Focus\s*\([^)]*\)\s*:?\s*/gi, '')
+        .replace(/^\s*Teacher\s+Focus\s*\((?:[^()]|\([^)]*\))*\)\s*:?\s*/gim, '')
+        .replace(/\bTeacher\s+Focus\s*\((?:[^()]|\([^)]*\))*\)\s*:?\s*/gi, '')
         .replace(/^\s*Focus\s*:\s*[^.\n]*[.?!]\s*/gim, '')
         .replace(/\bFocus\s*:\s*Replace\s+the\s+current\b[^.\n]*[.?!]?/gi, '')
         .replace(/\bNote\s+from\s+teacher\s*:.*$/gim, '')
@@ -1417,7 +1431,10 @@ Return ONLY valid JSON with 3 distinct CEFR-${cefrLevel}-appropriate options (ea
           .replace(new RegExp(trimmedTeacher.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), '')
           .trim();
       }
-      return cleaned.replace(/[ \t]{2,}/g, ' ').trim();
+      return cleaned
+        .replace(/[ \t]{2,}/g, ' ')
+        .replace(/^[\s):.,;—–-]+/, '')
+        .trim();
     };
 
     const sanitizedData: Record<string, unknown> = {
@@ -1456,14 +1473,23 @@ Return ONLY valid JSON with 3 distinct CEFR-${cefrLevel}-appropriate options (ea
 
     const result = await callGeminiJson<Record<string, unknown>>(payload, systemInstruction);
     if (!result.ok) {
+      if (result.reason === 'rate_limited') {
+        res.json({
+          fallback: true,
+          reason: 'rate_limited',
+          error: result.error,
+          activities: [],
+        });
+        return;
+      }
       res.status(result.status).json({ error: result.error });
       return;
     }
     const sanitizeStudentFacingText = (value: unknown, teacherText = ''): string => {
       if (typeof value !== 'string') return '';
       let cleaned = value
-        .replace(/^\s*Teacher\s+Focus\s*\([^)]*\)\s*:?\s*/gim, '')
-        .replace(/\bTeacher\s+Focus\s*\([^)]*\)\s*:?\s*/gi, '')
+        .replace(/^\s*Teacher\s+Focus\s*\((?:[^()]|\([^)]*\))*\)\s*:?\s*/gim, '')
+        .replace(/\bTeacher\s+Focus\s*\((?:[^()]|\([^)]*\))*\)\s*:?\s*/gi, '')
         .replace(/^\s*Focus\s*:\s*[^.\n]*[.?!]\s*/gim, '')
         .replace(/\bFocus\s*:\s*Replace\s+the\s+current\b[^.\n]*[.?!]?/gi, '')
         .replace(/\bNote\s+from\s+teacher\s*:.*$/gim, '')
@@ -1474,7 +1500,10 @@ Return ONLY valid JSON with 3 distinct CEFR-${cefrLevel}-appropriate options (ea
           .replace(new RegExp(trimmedTeacher.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), '')
           .trim();
       }
-      return cleaned.replace(/[ \t]{2,}/g, ' ').trim();
+      return cleaned
+        .replace(/[ \t]{2,}/g, ' ')
+        .replace(/^[\s):.,;—–-]+/, '')
+        .trim();
     };
     const sanitizedActivities = Array.isArray(result.data.activities)
       ? result.data.activities.map((raw) => {
@@ -1578,14 +1607,22 @@ Return ONLY valid JSON with this exact shape:
 
     const result = await callGeminiJson<Record<string, unknown>>(prompt);
     if (!result.ok) {
+      if (result.reason === 'rate_limited') {
+        res.json({
+          fallback: true,
+          reason: 'rate_limited',
+          error: result.error,
+        });
+        return;
+      }
       res.status(result.status).json({ error: result.error });
       return;
     }
     const sanitizeStudentFacingText = (value: unknown, teacherText = ''): string => {
       if (typeof value !== 'string') return '';
       let cleaned = value
-        .replace(/^\s*Teacher\s+Focus\s*\([^)]*\)\s*:?\s*/gim, '')
-        .replace(/\bTeacher\s+Focus\s*\([^)]*\)\s*:?\s*/gi, '')
+        .replace(/^\s*Teacher\s+Focus\s*\((?:[^()]|\([^)]*\))*\)\s*:?\s*/gim, '')
+        .replace(/\bTeacher\s+Focus\s*\((?:[^()]|\([^)]*\))*\)\s*:?\s*/gi, '')
         .replace(/^\s*Focus\s*:\s*[^.\n]*[.?!]\s*/gim, '')
         .replace(/\bFocus\s*:\s*Replace\s+the\s+current\b[^.\n]*[.?!]?/gi, '')
         .replace(/\bNote\s+from\s+teacher\s*:.*$/gim, '')
@@ -1598,7 +1635,10 @@ Return ONLY valid JSON with this exact shape:
           .replace(new RegExp(trimmedTeacher.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), '')
           .trim();
       }
-      return cleaned.replace(/[ \t]{2,}/g, ' ').trim();
+      return cleaned
+        .replace(/[ \t]{2,}/g, ' ')
+        .replace(/^[\s):.,;—–-]+/, '')
+        .trim();
     };
     const teacherText = String(teacherPrompt ?? '');
     const rawPre = result.data.preListening;

@@ -196,6 +196,38 @@ export function TeacherAssignments({
           },
         ]);
       }
+    } catch (err) {
+      const reason =
+        err instanceof Error && err.message
+          ? err.message
+          : 'AI service was unavailable right now.';
+      if (editorChatStage === 'pre') {
+        setPreFallbackNotice({
+          message: `${reason} Click Retry to try again.`,
+          retryText: text,
+        });
+      }
+      setEditorChatTurns([
+        ...nextHistory,
+        {
+          id: `eda_err_${Date.now()}`,
+          role: 'agent',
+          text: `Could not update this stage (${reason}). Try again or click Retry.`,
+          options:
+            editorChatStage === 'pre'
+              ? [
+                  'Simplify instructions to two short sentences',
+                  'Add one more vocabulary clue from the excerpt',
+                  'Turn off pre-listening (students listen cold)',
+                ]
+              : [
+                  'Add a critical-thinking question about narrator reliability',
+                  'Add a close-listening gap-fill (cloze) item',
+                  'Include a 1-sentence gist summary check',
+                ],
+          timestamp: new Date().toISOString(),
+        },
+      ]);
     } finally {
       setLoadingAgentEdit(false);
     }

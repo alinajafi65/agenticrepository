@@ -101,6 +101,19 @@ test('stripLeakedTeacherPrompt removes internal teacher prompt markers', () => {
     'Preview the words before pressing play.'
   );
 
+  assert.equal(
+    stripLeakedTeacherPrompt('): Preview the key terms before listening.'),
+    'Preview the key terms before listening.'
+  );
+  assert.equal(
+    stripLeakedTeacherPrompt('. Answer based on the opening scene.'),
+    'Answer based on the opening scene.'
+  );
+  assert.equal(
+    stripLeakedTeacherPrompt('Teacher Focus (Vocabulary (CEFR B1)): Listen for key clues.'),
+    'Listen for key clues.'
+  );
+
   const preFallback =
     'Before listening to "Sample", review the key terms and follow your teacher\'s prompt: Make it easier.';
   const cleanedPre = stripLeakedTeacherPrompt(preFallback);

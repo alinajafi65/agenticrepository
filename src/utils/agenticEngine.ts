@@ -85,8 +85,8 @@ export function stripLeakedTeacherPrompt(text: string, teacherPrompt?: string): 
   if (!cleaned) return '';
 
   cleaned = cleaned
-    .replace(/^\s*Teacher\s+Focus\s*\([^)]*\)\s*:?\s*/gim, '')
-    .replace(/\bTeacher\s+Focus\s*\([^)]*\)\s*:?\s*/gi, '')
+    .replace(/^\s*Teacher\s+Focus\s*\((?:[^()]|\([^)]*\))*\)\s*:?\s*/gim, '')
+    .replace(/\bTeacher\s+Focus\s*\((?:[^()]|\([^)]*\))*\)\s*:?\s*/gi, '')
     .replace(/^\s*Focus\s*:\s*[^.\n]*[.?!]\s*/gim, '')
     .replace(/\bFocus\s*:\s*Replace\s+the\s+current\b[^.\n]*[.?!]?/gi, '')
     .replace(/\bNote\s+from\s+teacher\s*:.*$/gim, '')
@@ -105,6 +105,7 @@ export function stripLeakedTeacherPrompt(text: string, teacherPrompt?: string): 
   return cleaned
     .replace(/[ \t]{2,}/g, ' ')
     .replace(/\n{3,}/g, '\n\n')
+    .replace(/^[\s):.,;—–-]+/, '')
     .trim();
 }
 
@@ -594,7 +595,21 @@ async function adaptPassageWithStatus(params: {
     });
 
     if (res.ok) {
-      const data = (await res.json()) as { adaptedText?: string | null };
+      const data = (await res.json()) as {
+        adaptedText?: string | null;
+        fallback?: boolean;
+        reason?: string;
+      };
+      if (data?.fallback || data?.reason === 'rate_limited') {
+        return {
+          text: deterministicCefrCalibrate(text, cefrLevel, mode),
+          usedFallback: true,
+          fallbackReason:
+            data.reason === 'rate_limited'
+              ? 'Rate limit reached (HTTP 429). Showing local fallback adaptation.'
+              : 'Adaptation service unavailable. Showing local fallback adaptation.',
+        };
+      }
       const candidate =
         typeof data?.adaptedText === 'string' ? data.adaptedText.trim() : '';
       if (candidate) {
@@ -1970,6 +1985,16 @@ async function requestAgentEndpoint(
           };
         }
         const data: unknown = await result.json();
+        if (isRecord(data) && (data.fallback === true || data.reason === 'rate_limited')) {
+          return {
+            data: null,
+            status: data.reason === 'rate_limited' ? 429 : 503,
+            error:
+              data.reason === 'rate_limited'
+                ? 'Rate limit reached (HTTP 429).'
+                : 'AI service returned a fallback notice.',
+          };
+        }
         return isRecord(data)
           ? { data, status: result.status }
           : { data: null, status: 502, error: 'Malformed server response.' };

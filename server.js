@@ -216,7 +216,7 @@ if (fs.existsSync(envPath)) {
 var PORT = Number(process.env.PORT) || 3e3;
 var DATA_DIR = path.resolve(__dirname, "data");
 var STATE_FILE = path.join(DATA_DIR, "studio-state.json");
-var TEXT_MODEL = "gemini-helium";
+var TEXT_MODEL = "gemini-3.5-flash-lite";
 var TTS_MODEL = "gemini-3.8-flash-lite-tts";
 var ai = new GoogleGenAI({
   apiKey: process.env.GEMINI_API_KEY,
@@ -574,13 +574,9 @@ function parseServerVideoUrl(rawUrl) {
     return null;
   }
 }
-var GEMINI_429_RETRY_DELAYS_MS = [1e3, 2e3];
 var GEMINI_CACHE_TTL_MS = 15 * 60 * 1e3;
 var GEMINI_CACHE_MAX_ENTRIES = 200;
 var geminiRouteCache = /* @__PURE__ */ new Map();
-function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
 function hashCachePart(input) {
   let hash = 2166136261;
   for (let i = 0; i < input.length; i += 1) {
@@ -613,6 +609,9 @@ function setCachedGeminiResponse(key, payload) {
     payload
   });
 }
+function isRateLimitError(status, message) {
+  return status === 429 || /RESOURCE_EXHAUSTED|rate[\s_-]*limit|too many requests|quota/i.test(message);
+}
 async function callGeminiJson(prompt, systemInstruction, maxOutputTokens) {
   if (!hasGeminiApiKey()) {
     return {
@@ -621,41 +620,36 @@ async function callGeminiJson(prompt, systemInstruction, maxOutputTokens) {
       error: "Gemini API key is not configured on the server."
     };
   }
-  const maxAttempts = GEMINI_429_RETRY_DELAYS_MS.length + 1;
-  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
-    try {
-      const interaction = await ai.interactions.create({
-        model: TEXT_MODEL,
-        input: prompt,
-        ...maxOutputTokens ? { max_output_tokens: maxOutputTokens } : {},
-        ...systemInstruction ? { system_instruction: systemInstruction } : {},
-        response_format: {
-          type: "text",
-          mime_type: "application/json"
-        },
-        store: false
-      });
-      const rawText = interaction.output_text ?? "";
-      const cleaned = rawText.replace(/^```json\s*/i, "").replace(/^```\s*/i, "").replace(/\s*```$/i, "").trim();
-      if (!cleaned) {
-        return {
-          ok: false,
-          status: 502,
-          error: "Gemini returned an empty response."
-        };
-      }
-      return { ok: true, data: JSON.parse(cleaned) };
-    } catch (err) {
-      const status = typeof err?.status === "number" && err.status >= 400 && err.status < 600 ? err.status : 502;
-      const message = err instanceof Error && err.message ? err.message : "Gemini API request failed.";
-      if (status === 429 && attempt < GEMINI_429_RETRY_DELAYS_MS.length) {
-        await sleep(GEMINI_429_RETRY_DELAYS_MS[attempt]);
-        continue;
-      }
-      return { ok: false, status, error: message };
+  try {
+    const interaction = await ai.interactions.create({
+      model: TEXT_MODEL,
+      input: prompt,
+      ...maxOutputTokens ? { max_output_tokens: maxOutputTokens } : {},
+      ...systemInstruction ? { system_instruction: systemInstruction } : {},
+      response_format: {
+        type: "text",
+        mime_type: "application/json"
+      },
+      store: false
+    });
+    const rawText = interaction.output_text ?? "";
+    const cleaned = rawText.replace(/^```json\s*/i, "").replace(/^```\s*/i, "").replace(/\s*```$/i, "").trim();
+    if (!cleaned) {
+      return {
+        ok: false,
+        status: 502,
+        error: "Gemini returned an empty response."
+      };
     }
+    return { ok: true, data: JSON.parse(cleaned) };
+  } catch (err) {
+    const status = typeof err?.status === "number" && err.status >= 400 && err.status < 600 ? err.status : 502;
+    const message = err instanceof Error && err.message ? err.message : "Gemini API request failed.";
+    if (isRateLimitError(status, message)) {
+      return { ok: false, status: 429, reason: "rate_limited", error: message };
+    }
+    return { ok: false, status, error: message };
   }
-  return { ok: false, status: 429, error: "Gemini rate limit exceeded." };
 }
 function pcmBase64ToWavBase64(pcmBase64, sampleRate = 24e3) {
   const pcmBuffer = Buffer.from(pcmBase64, "base64");
@@ -1257,6 +1251,15 @@ Return ONLY valid JSON with 3 distinct CEFR-${cefrLevel}-appropriate options (ea
     ].filter(Boolean).join("\n");
     const result = await callGeminiJson(prompt);
     if (!result.ok) {
+      if (result.reason === "rate_limited") {
+        res.json({
+          fallback: true,
+          reason: "rate_limited",
+          error: result.error,
+          adaptedText: null
+        });
+        return;
+      }
       res.status(result.status).json({ error: result.error, adaptedText: null });
       return;
     }
@@ -1306,17 +1309,25 @@ Return ONLY valid JSON with 3 distinct CEFR-${cefrLevel}-appropriate options (ea
     });
     const result = await callGeminiJson(payload, systemInstruction);
     if (!result.ok) {
+      if (result.reason === "rate_limited") {
+        res.json({
+          fallback: true,
+          reason: "rate_limited",
+          error: result.error
+        });
+        return;
+      }
       res.status(result.status).json({ error: result.error });
       return;
     }
     const sanitizeStudentFacingText = (value, teacherText = "") => {
       if (typeof value !== "string") return "";
-      let cleaned = value.replace(/^\s*Teacher\s+Focus\s*\([^)]*\)\s*:?\s*/gim, "").replace(/\bTeacher\s+Focus\s*\([^)]*\)\s*:?\s*/gi, "").replace(/^\s*Focus\s*:\s*[^.\n]*[.?!]\s*/gim, "").replace(/\bFocus\s*:\s*Replace\s+the\s+current\b[^.\n]*[.?!]?/gi, "").replace(/\bNote\s+from\s+teacher\s*:.*$/gim, "").replace(/\band\s+follow\s+your\s+teacher['’]s\s+prompt\s*:.*$/gim, "before you listen.").replace(/\bfollow\s+your\s+teacher['’]s\s+prompt\s*:.*$/gim, "").trim();
+      let cleaned = value.replace(/^\s*Teacher\s+Focus\s*\((?:[^()]|\([^)]*\))*\)\s*:?\s*/gim, "").replace(/\bTeacher\s+Focus\s*\((?:[^()]|\([^)]*\))*\)\s*:?\s*/gi, "").replace(/^\s*Focus\s*:\s*[^.\n]*[.?!]\s*/gim, "").replace(/\bFocus\s*:\s*Replace\s+the\s+current\b[^.\n]*[.?!]?/gi, "").replace(/\bNote\s+from\s+teacher\s*:.*$/gim, "").replace(/\band\s+follow\s+your\s+teacher['’]s\s+prompt\s*:.*$/gim, "before you listen.").replace(/\bfollow\s+your\s+teacher['’]s\s+prompt\s*:.*$/gim, "").trim();
       const trimmedTeacher = teacherText.trim();
       if (trimmedTeacher.length >= 12 && cleaned.toLowerCase().includes(trimmedTeacher.toLowerCase())) {
         cleaned = cleaned.replace(new RegExp(trimmedTeacher.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"), "").trim();
       }
-      return cleaned.replace(/[ \t]{2,}/g, " ").trim();
+      return cleaned.replace(/[ \t]{2,}/g, " ").replace(/^[\s):.,;—–-]+/, "").trim();
     };
     const sanitizedData = {
       ...result.data,
@@ -1344,17 +1355,26 @@ Return ONLY valid JSON with 3 distinct CEFR-${cefrLevel}-appropriate options (ea
     });
     const result = await callGeminiJson(payload, systemInstruction);
     if (!result.ok) {
+      if (result.reason === "rate_limited") {
+        res.json({
+          fallback: true,
+          reason: "rate_limited",
+          error: result.error,
+          activities: []
+        });
+        return;
+      }
       res.status(result.status).json({ error: result.error });
       return;
     }
     const sanitizeStudentFacingText = (value, teacherText = "") => {
       if (typeof value !== "string") return "";
-      let cleaned = value.replace(/^\s*Teacher\s+Focus\s*\([^)]*\)\s*:?\s*/gim, "").replace(/\bTeacher\s+Focus\s*\([^)]*\)\s*:?\s*/gi, "").replace(/^\s*Focus\s*:\s*[^.\n]*[.?!]\s*/gim, "").replace(/\bFocus\s*:\s*Replace\s+the\s+current\b[^.\n]*[.?!]?/gi, "").replace(/\bNote\s+from\s+teacher\s*:.*$/gim, "").trim();
+      let cleaned = value.replace(/^\s*Teacher\s+Focus\s*\((?:[^()]|\([^)]*\))*\)\s*:?\s*/gim, "").replace(/\bTeacher\s+Focus\s*\((?:[^()]|\([^)]*\))*\)\s*:?\s*/gi, "").replace(/^\s*Focus\s*:\s*[^.\n]*[.?!]\s*/gim, "").replace(/\bFocus\s*:\s*Replace\s+the\s+current\b[^.\n]*[.?!]?/gi, "").replace(/\bNote\s+from\s+teacher\s*:.*$/gim, "").trim();
       const trimmedTeacher = teacherText.trim();
       if (trimmedTeacher.length >= 12 && cleaned.toLowerCase().includes(trimmedTeacher.toLowerCase())) {
         cleaned = cleaned.replace(new RegExp(trimmedTeacher.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"), "").trim();
       }
-      return cleaned.replace(/[ \t]{2,}/g, " ").trim();
+      return cleaned.replace(/[ \t]{2,}/g, " ").replace(/^[\s):.,;—–-]+/, "").trim();
     };
     const sanitizedActivities = Array.isArray(result.data.activities) ? result.data.activities.map((raw) => {
       if (!raw || typeof raw !== "object") return raw;
@@ -1438,17 +1458,25 @@ Return ONLY valid JSON with this exact shape:
 }`;
     const result = await callGeminiJson(prompt);
     if (!result.ok) {
+      if (result.reason === "rate_limited") {
+        res.json({
+          fallback: true,
+          reason: "rate_limited",
+          error: result.error
+        });
+        return;
+      }
       res.status(result.status).json({ error: result.error });
       return;
     }
     const sanitizeStudentFacingText = (value, teacherText2 = "") => {
       if (typeof value !== "string") return "";
-      let cleaned = value.replace(/^\s*Teacher\s+Focus\s*\([^)]*\)\s*:?\s*/gim, "").replace(/\bTeacher\s+Focus\s*\([^)]*\)\s*:?\s*/gi, "").replace(/^\s*Focus\s*:\s*[^.\n]*[.?!]\s*/gim, "").replace(/\bFocus\s*:\s*Replace\s+the\s+current\b[^.\n]*[.?!]?/gi, "").replace(/\bNote\s+from\s+teacher\s*:.*$/gim, "").replace(/\band\s+follow\s+your\s+teacher['’]s\s+prompt\s*:.*$/gim, "before you listen.").replace(/\bfollow\s+your\s+teacher['’]s\s+prompt\s*:.*$/gim, "").trim();
+      let cleaned = value.replace(/^\s*Teacher\s+Focus\s*\((?:[^()]|\([^)]*\))*\)\s*:?\s*/gim, "").replace(/\bTeacher\s+Focus\s*\((?:[^()]|\([^)]*\))*\)\s*:?\s*/gi, "").replace(/^\s*Focus\s*:\s*[^.\n]*[.?!]\s*/gim, "").replace(/\bFocus\s*:\s*Replace\s+the\s+current\b[^.\n]*[.?!]?/gi, "").replace(/\bNote\s+from\s+teacher\s*:.*$/gim, "").replace(/\band\s+follow\s+your\s+teacher['’]s\s+prompt\s*:.*$/gim, "before you listen.").replace(/\bfollow\s+your\s+teacher['’]s\s+prompt\s*:.*$/gim, "").trim();
       const trimmedTeacher = teacherText2.trim();
       if (trimmedTeacher.length >= 12 && cleaned.toLowerCase().includes(trimmedTeacher.toLowerCase())) {
         cleaned = cleaned.replace(new RegExp(trimmedTeacher.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"), "").trim();
       }
-      return cleaned.replace(/[ \t]{2,}/g, " ").trim();
+      return cleaned.replace(/[ \t]{2,}/g, " ").replace(/^[\s):.,;—–-]+/, "").trim();
     };
     const teacherText = String(teacherPrompt ?? "");
     const rawPre = result.data.preListening;

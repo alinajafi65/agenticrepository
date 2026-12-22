@@ -42,6 +42,7 @@ import {
   fetchGutenbergExcerptWithTrace,
   fetchPublicArchiveCatalog,
   getOrCreateNeuralAudioUrl,
+  POST_LISTENING_QUICK_OPTIONS,
   PRE_LISTENING_QUICK_OPTIONS,
   runAgenticPedagogyPipeline,
   type AgentTraceStep,
@@ -1275,6 +1276,26 @@ export function TeacherCoDesign({
           timestamp: new Date().toISOString(),
         },
       ]);
+    } catch (err) {
+      const reason =
+        err instanceof Error && err.message
+          ? err.message
+          : 'Pre-listening AI was unavailable right now.';
+      setFallbackNotice({
+        message: `${reason} Click Retry to try again.`,
+        stage: 'pre',
+        retryMessage: msg,
+      });
+      setPreChatTurns([
+        ...nextHistory,
+        {
+          id: `prea_err_${Date.now()}`,
+          role: 'agent',
+          text: `Could not update the pre-listening stage (${reason}). Try one of the options below or click Retry.`,
+          options: [...PRE_LISTENING_QUICK_OPTIONS],
+          timestamp: new Date().toISOString(),
+        },
+      ]);
     } finally {
       setPreCoDesigning(false);
     }
@@ -1316,6 +1337,15 @@ export function TeacherCoDesign({
       setAgentTrace(pipeline.trace);
       setWhileListeningChecks(pipeline.whileListeningChecks);
       setActivities(pipeline.lesson.activities);
+    } catch (err) {
+      const reason =
+        err instanceof Error && err.message
+          ? err.message
+          : 'Post-listening AI was unavailable right now.';
+      setFallbackNotice({
+        message: `${reason} Click Retry to try again.`,
+        stage: 'post-ticks',
+      });
     } finally {
       setPostCoDesigning(false);
     }
@@ -1376,6 +1406,26 @@ export function TeacherCoDesign({
           role: 'agent',
           text: res.agentReply,
           options: res.quickOptions,
+          timestamp: new Date().toISOString(),
+        },
+      ]);
+    } catch (err) {
+      const reason =
+        err instanceof Error && err.message
+          ? err.message
+          : 'Post-listening AI was unavailable right now.';
+      setFallbackNotice({
+        message: `${reason} Click Retry to try again.`,
+        stage: 'post',
+        retryMessage: msg,
+      });
+      setPostChatTurns([
+        ...nextHistory,
+        {
+          id: `posta_err_${Date.now()}`,
+          role: 'agent',
+          text: `Could not update the post-listening tasks (${reason}). Try one of the options below or click Retry.`,
+          options: [...POST_LISTENING_QUICK_OPTIONS],
           timestamp: new Date().toISOString(),
         },
       ]);

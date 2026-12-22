@@ -335,6 +335,8 @@ export async function collaboratePreListeningChat(params: {
     prompt: string;
     keyVocabulary: { term: string; definition: string }[];
     quickOptions: string[];
+    fallback?: boolean;
+    reason?: string;
   }>('/api/gemini/pre-listening', {
     passageId: params.passageId || params.title,
     title: params.title,
@@ -345,7 +347,10 @@ export async function collaboratePreListeningChat(params: {
     teacherMessage: msg,
   });
 
-  if (aiResult && aiResult.prompt) {
+  const isRateLimited =
+    status === 429 || aiResult?.reason === 'rate_limited';
+
+  if (aiResult && !aiResult.fallback && !isRateLimited && aiResult.prompt) {
     const cleanOptions = Array.isArray(aiResult.quickOptions)
       ? aiResult.quickOptions.filter(
           (opt) =>
@@ -361,14 +366,16 @@ export async function collaboratePreListeningChat(params: {
         enabled: true,
         strategy: aiResult.strategy || 'Teacher-Co-Designed Warm-Up',
         title: (aiResult.title || `Pre-Listening: ${params.title}`)
-          .replace(/^\s*Teacher\s+Focus\s*\([^)]*\)\s*:?\s*/gim, '')
+          .replace(/^\s*Teacher\s+Focus\s*\((?:[^()]|\([^)]*\))*\)\s*:?\s*/gim, '')
           .replace(/^\s*Focus\s*:\s*[^.\n]*[.?!]\s*/gim, '')
+          .replace(/^[\s):.,;—–-]+/, '')
           .trim(),
         prompt: aiResult.prompt
-          .replace(/^\s*Teacher\s+Focus\s*\([^)]*\)\s*:?\s*/gim, '')
-          .replace(/\bTeacher\s+Focus\s*\([^)]*\)\s*:?\s*/gi, '')
+          .replace(/^\s*Teacher\s+Focus\s*\((?:[^()]|\([^)]*\))*\)\s*:?\s*/gim, '')
+          .replace(/\bTeacher\s+Focus\s*\((?:[^()]|\([^)]*\))*\)\s*:?\s*/gi, '')
           .replace(/^\s*Focus\s*:\s*[^.\n]*[.?!]\s*/gim, '')
           .replace(/\band\s+follow\s+your\s+teacher['’]s\s+prompt\s*:.*$/gim, 'before you listen.')
+          .replace(/^[\s):.,;—–-]+/, '')
           .trim(),
         keyVocabulary:
           Array.isArray(aiResult.keyVocabulary) && aiResult.keyVocabulary.length > 0
@@ -428,7 +435,7 @@ export async function collaboratePreListeningChat(params: {
     ],
     usedFallback: true,
     fallbackReason:
-      status === 429
+      isRateLimited
         ? 'Pre-listening service hit a rate limit (HTTP 429). Showing fallback warm-up text.'
         : 'Pre-listening service was unavailable. Showing fallback warm-up text.',
   };
@@ -465,10 +472,11 @@ export async function collaboratePostListeningChat(params: {
   if (aiResult && Array.isArray(aiResult.activities) && aiResult.activities.length > 0) {
     const cleanPromptField = (val: string) =>
       val
-        .replace(/^\s*Teacher\s+Focus\s*\([^)]*\)\s*:?\s*/gim, '')
-        .replace(/\bTeacher\s+Focus\s*\([^)]*\)\s*:?\s*/gi, '')
+        .replace(/^\s*Teacher\s+Focus\s*\((?:[^()]|\([^)]*\))*\)\s*:?\s*/gim, '')
+        .replace(/\bTeacher\s+Focus\s*\((?:[^()]|\([^)]*\))*\)\s*:?\s*/gi, '')
         .replace(/^\s*Focus\s*:\s*[^.\n]*[.?!]\s*/gim, '')
         .replace(/\bFocus\s*:\s*Replace\s+the\s+current\b[^.\n]*[.?!]?/gi, '')
+        .replace(/^[\s):.,;—–-]+/, '')
         .trim();
     return {
       agentReply:
