@@ -318,5 +318,26 @@ service cloud.firestore {
         ]);
       allow delete: if isValidId(submissionId) && isTeacher();
     }
+
+    function isValidLearnerProfile(data, studentId) {
+      return data.keys().hasAll(['studentId', 'tagCounts', 'updatedAt']) &&
+        data.keys().hasOnly(['studentId', 'tagCounts', 'updatedAt']) &&
+        data.studentId == studentId &&
+        data.tagCounts is map &&
+        data.tagCounts.size() <= 4 &&
+        data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    // Longitudinal learner breakdown tags: owner reads/updates own, verified teacher reads/lists/updates all.
+    match /learnerProfiles/{studentId} {
+      allow get: if isValidId(studentId) && isSignedIn() && (
+        request.auth.uid == studentId || isTeacher()
+      );
+      allow list: if isTeacher();
+      allow create, update: if isValidId(studentId) && isSignedIn() &&
+        (request.auth.uid == studentId || isTeacher()) &&
+        isValidLearnerProfile(incoming(), studentId);
+      allow delete: if false;
+    }
   }
 }

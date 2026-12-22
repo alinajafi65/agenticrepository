@@ -1572,8 +1572,7 @@ export function ListeningWorkspace({
                       {triggeredByReplay
                         ? `You replayed sentence ${targetIdx + 1} ${maxCount} times.`
                         : `You switched to 0.75x speed ${slowSpeedSelections} times.`}{' '}
-                      Try listening for how the stressed words connect before catching every small
-                      function word.
+                      Want a quick breakdown of this sentence&apos;s key words or linked sounds?
                     </p>
                   </div>
                   <button

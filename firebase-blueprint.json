@@ -96,6 +96,17 @@
         "approvedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["submissionId", "assignmentId", "assignmentTitle", "teacherId", "studentId", "feedbackText", "approvedByName", "approvedAt"]
+    },
+    "LearnerProfileMemory": {
+      "title": "LearnerProfileMemory",
+      "description": "Longitudinal recurring listening breakdown tags per learner across submissions.",
+      "type": "object",
+      "properties": {
+        "studentId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tagCounts": { "type": "object" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["studentId", "tagCounts", "updatedAt"]
     }
   },
   "firestore": {
@@ -118,6 +129,10 @@
     "/approvedFeedback/{submissionId}": {
       "schema": { "$ref": "#/entities/ApprovedFeedback" },
       "description": "Teacher-approved feedback visible only to the owning teacher and target student."
+    },
+    "/learnerProfiles/{studentId}": {
+      "schema": { "$ref": "#/entities/LearnerProfileMemory" },
+      "description": "Longitudinal recurring breakdown tags per student across listening submissions."
     }
   }
 }

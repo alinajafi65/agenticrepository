@@ -1816,7 +1816,8 @@ export function TeacherCoDesign({
                 {entry.role}
               </span>
               <span className="text-[10px] font-mono text-[#525B6B]">
-                {entry.verificationStatus} · {entry.durationMs} ms
+                {entry.repairTrace ? 'Self-Repair Trace' : entry.verificationStatus} ·{' '}
+                {entry.durationMs} ms
               </span>
             </div>
             <p className="text-xs font-medium text-[#141923]">{entry.goal}</p>
@@ -1830,30 +1831,35 @@ export function TeacherCoDesign({
               <div className="mt-2 p-2.5 rounded-lg bg-white border border-[#C8D6EC] space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-[10px] font-semibold uppercase tracking-wide text-[#244372]">
-                    Generate → Critique → Revise Diff
+                    Generate → Critique → Revise
                   </span>
                   <span className="text-[11px] font-medium text-[#0F766E]">
                     {entry.repairTrace.summary}
                   </span>
                 </div>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-[11px]">
-                  <div className="p-2 rounded bg-[#FDF0EE]/70 border border-[#F5C6C2] space-y-1">
-                    <p className="font-semibold text-[#B42318] text-[10px] uppercase">
-                      Before (Draft)
-                    </p>
-                    <p className="text-[#141923] whitespace-pre-wrap break-words max-h-32 overflow-y-auto">
-                      {entry.repairTrace.beforeText}
-                    </p>
+                <details className="group">
+                  <summary className="text-[11px] font-medium text-[#244372] cursor-pointer select-none hover:underline">
+                    View before / after diff
+                  </summary>
+                  <div className="mt-2 grid grid-cols-1 md:grid-cols-2 gap-2 text-[11px]">
+                    <div className="p-2 rounded bg-[#FDF0EE]/70 border border-[#F5C6C2] space-y-1">
+                      <p className="font-semibold text-[#B42318] text-[10px] uppercase">
+                        Before (Draft)
+                      </p>
+                      <p className="text-[#141923] whitespace-pre-wrap break-words max-h-32 overflow-y-auto">
+                        {entry.repairTrace.beforeText}
+                      </p>
+                    </div>
+                    <div className="p-2 rounded bg-[#EAF5F3]/70 border border-[#B7E1DA] space-y-1">
+                      <p className="font-semibold text-[#0F766E] text-[10px] uppercase">
+                        After (Critic-Revised)
+                      </p>
+                      <p className="text-[#141923] whitespace-pre-wrap break-words max-h-32 overflow-y-auto">
+                        {entry.repairTrace.afterText}
+                      </p>
+                    </div>
                   </div>
-                  <div className="p-2 rounded bg-[#EAF5F3]/70 border border-[#B7E1DA] space-y-1">
-                    <p className="font-semibold text-[#0F766E] text-[10px] uppercase">
-                      After (Critic-Revised)
-                    </p>
-                    <p className="text-[#141923] whitespace-pre-wrap break-words max-h-32 overflow-y-auto">
-                      {entry.repairTrace.afterText}
-                    </p>
-                  </div>
-                </div>
+                </details>
               </div>
             )}
           </div>
