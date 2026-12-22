@@ -26,6 +26,7 @@ import {
   collaborateFeedbackDraft,
   generateSlaDiagnosticDraft,
 } from '../utils/agenticEngine';
+import { getEnrolledStudents } from '../utils/cohort';
 
 interface TeacherAnalyticsProps {
   teacherName: string;
@@ -75,7 +76,7 @@ export function TeacherAnalytics({
   }, [initialAssignmentFilter]);
 
   const rosterStudents = useMemo(
-    () => students.filter((s) => s.role === 'student'),
+    () => getEnrolledStudents(students),
     [students]
   );
 

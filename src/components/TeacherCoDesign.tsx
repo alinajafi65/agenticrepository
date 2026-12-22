@@ -38,6 +38,7 @@ import {
   type TranscriptPolicy,
   type UserProfile,
 } from '../types';
+import { getEnrolledStudents } from '../utils/cohort';
 import {
   fetchGutenbergExcerptWithTrace,
   fetchPublicArchiveCatalog,
@@ -584,7 +585,9 @@ export function TeacherCoDesign({
   const [curatingCardId, setCuratingCardId] = useState<string | null>(null);
 
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
+  const previewReqIdRef = useRef<number>(0);
   const [previewingId, setPreviewingId] = useState<string | null>(null);
+  const [previewLoadingId, setPreviewLoadingId] = useState<string | null>(null);
 
   const [showCustomForm, setShowCustomForm] = useState<boolean>(false);
   const [customTitle, setCustomTitle] = useState<string>('');
@@ -633,7 +636,7 @@ export function TeacherCoDesign({
   const [publishedBanner, setPublishedBanner] = useState<string | null>(null);
 
   const rosterStudents = useMemo(
-    () => students.filter((s) => s.role === 'student'),
+    () => getEnrolledStudents(students),
     [students]
   );
 
@@ -650,6 +653,7 @@ export function TeacherCoDesign({
   }, [mode]);
 
   function stopPreviewAudio() {
+    previewReqIdRef.current += 1;
     if (previewAudioRef.current) {
       previewAudioRef.current.pause();
       previewAudioRef.current.src = '';
@@ -658,6 +662,7 @@ export function TeacherCoDesign({
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel();
     }
+    setPreviewLoadingId(null);
     setPreviewingId(null);
   }
 
@@ -744,32 +749,57 @@ export function TeacherCoDesign({
   }
 
   async function handleToggleCardPreview(item: AudiobookOption) {
-    if (previewingId === item.id) {
+    if (previewingId === item.id || previewLoadingId === item.id) {
       stopPreviewAudio();
       return;
     }
     stopPreviewAudio();
-    setPreviewingId(item.id);
+    const reqId = previewReqIdRef.current;
 
     const override = curatedOverrides[item.id];
     const isCuratedForCurrentLevel = hasCleanCuratedOverride(override, cefrLevel, mode);
-    if (
-      item.sourceType === 'ted' &&
-      !isCuratedForCurrentLevel &&
-      (item.videoId || item.audioUrl.includes('ted.com/talks/'))
-    ) {
+    const parsedTedUrl = item.audioUrl ? parseCustomVideoLink(item.audioUrl) : null;
+    if (item.sourceType === 'ted' && (Boolean(item.videoId) || Boolean(parsedTedUrl))) {
+      setPreviewingId(item.id);
       return;
     }
 
+    setPreviewLoadingId(item.id);
     const activeText = isCuratedForCurrentLevel ? override.excerptText : item.excerptText;
 
     const tryAudio = (url: string): Promise<boolean> =>
       new Promise((resolve) => {
+        if (previewReqIdRef.current !== reqId) {
+          resolve(false);
+          return;
+        }
         const audio = new Audio(url);
         previewAudioRef.current = audio;
-        audio.onended = () => setPreviewingId(null);
+        audio.onplaying = () => {
+          if (previewReqIdRef.current !== reqId) {
+            audio.pause();
+            return;
+          }
+          setPreviewLoadingId(null);
+          setPreviewingId(item.id);
+        };
+        audio.onended = () => {
+          if (previewReqIdRef.current === reqId) {
+            setPreviewLoadingId(null);
+            setPreviewingId(null);
+          }
+        };
         audio.onerror = () => resolve(false);
-        audio.play().then(() => resolve(true)).catch(() => resolve(false));
+        audio
+          .play()
+          .then(() => {
+            if (previewReqIdRef.current === reqId) {
+              setPreviewLoadingId(null);
+              setPreviewingId(item.id);
+            }
+            resolve(true);
+          })
+          .catch(() => resolve(false));
       });
 
     if (
@@ -781,23 +811,43 @@ export function TeacherCoDesign({
       !item.audioUrl.includes('ted.com')
     ) {
       const ok = await tryAudio(item.audioUrl);
-      if (ok) return;
+      if (ok || previewReqIdRef.current !== reqId) return;
     }
 
     const neuralUrl = await getOrCreateNeuralAudioUrl(activeText, narratorVoice, cefrLevel);
+    if (previewReqIdRef.current !== reqId) return;
     if (neuralUrl) {
       const ok = await tryAudio(neuralUrl);
-      if (ok) return;
+      if (ok || previewReqIdRef.current !== reqId) return;
     }
 
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       const utter = new SpeechSynthesisUtterance(activeText);
       utter.lang = 'en-US';
       utter.rate = cefrLevel === 'A1' || cefrLevel === 'A2' ? 0.88 : 0.96;
-      utter.onend = () => setPreviewingId(null);
-      utter.onerror = () => setPreviewingId(null);
+      utter.onstart = () => {
+        if (previewReqIdRef.current === reqId) {
+          setPreviewLoadingId(null);
+          setPreviewingId(item.id);
+        }
+      };
+      utter.onend = () => {
+        if (previewReqIdRef.current === reqId) {
+          setPreviewLoadingId(null);
+          setPreviewingId(null);
+        }
+      };
+      utter.onerror = () => {
+        if (previewReqIdRef.current === reqId) {
+          setPreviewLoadingId(null);
+          setPreviewingId(null);
+        }
+      };
+      setPreviewLoadingId(null);
+      setPreviewingId(item.id);
       window.speechSynthesis.speak(utter);
-    } else {
+    } else if (previewReqIdRef.current === reqId) {
+      setPreviewLoadingId(null);
       setPreviewingId(null);
     }
   }
@@ -976,6 +1026,11 @@ export function TeacherCoDesign({
 
       const enrichedOption: AudiobookOption = {
         ...option,
+        sourceType: option.sourceType,
+        videoId: option.videoId,
+        audioUrl: option.audioUrl,
+        startSeconds: option.startSeconds,
+        endSeconds: option.endSeconds,
         cefrLevel,
         mode,
         excerptText: activeExcerpt,
@@ -1000,7 +1055,12 @@ export function TeacherCoDesign({
       });
       setActivities(initial.lesson.activities);
       setSelectedPassage({ ...enrichedOption, excerptText: initial.calibratedText });
-      if (initial.lesson.recommendedActivityTypes?.length) {
+      const returnedTypes = Array.from(
+        new Set(initial.lesson.activities.map((a) => a.type))
+      );
+      if (returnedTypes.length > 0) {
+        setSelectedActivityTypes(returnedTypes);
+      } else if (initial.lesson.recommendedActivityTypes?.length) {
         setSelectedActivityTypes(initial.lesson.recommendedActivityTypes);
       }
 
@@ -1151,7 +1211,14 @@ export function TeacherCoDesign({
       setSelectedPassage({ ...selectedPassage, excerptText: result.calibratedText });
       setPreListening(result.lesson.preListening);
       setActivities(result.lesson.activities);
-      setSelectedActivityTypes(result.lesson.recommendedActivityTypes);
+      const rerunTypes = Array.from(
+        new Set(result.lesson.activities.map((a) => a.type))
+      );
+      if (rerunTypes.length > 0) {
+        setSelectedActivityTypes(rerunTypes);
+      } else if (result.lesson.recommendedActivityTypes?.length) {
+        setSelectedActivityTypes(result.lesson.recommendedActivityTypes);
+      }
       setPreChatTurns((turns) => [
         ...turns,
         {
@@ -1337,6 +1404,12 @@ export function TeacherCoDesign({
       setAgentTrace(pipeline.trace);
       setWhileListeningChecks(pipeline.whileListeningChecks);
       setActivities(pipeline.lesson.activities);
+      const tickTypes = Array.from(
+        new Set(pipeline.lesson.activities.map((a) => a.type))
+      );
+      if (tickTypes.length > 0) {
+        setSelectedActivityTypes(tickTypes);
+      }
     } catch (err) {
       const reason =
         err instanceof Error && err.message
@@ -1395,7 +1468,12 @@ export function TeacherCoDesign({
       setWhileListeningChecks(pipeline.whileListeningChecks);
       const res = pipeline.lesson;
 
-      if (Array.isArray(res.recommendedActivityTypes) && res.recommendedActivityTypes.length > 0) {
+      const returnedTaskTypes = Array.from(
+        new Set(res.activities.map((a) => a.type))
+      );
+      if (returnedTaskTypes.length > 0) {
+        setSelectedActivityTypes(returnedTaskTypes);
+      } else if (Array.isArray(res.recommendedActivityTypes) && res.recommendedActivityTypes.length > 0) {
         setSelectedActivityTypes(res.recommendedActivityTypes);
       }
       setActivities(res.activities);
@@ -1793,18 +1871,21 @@ export function TeacherCoDesign({
                   type="button"
                   onClick={() => {
                     stopPreviewAudio();
+                    setArchiveError(null);
                     setSourceTab('all');
                   }}
                   className={`px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer ${
                     sourceTab === 'all' ? 'bg-[#244372] text-white' : 'text-[#525B6B]'
                   }`}
                 >
-                  All {mode === 'extensive' ? 'Extensive' : 'Intensive'} ({tedModeCount + origModeCount})
+                  All {mode === 'extensive' ? 'Extensive' : 'Intensive'} (
+                  {loadingArchive ? '…' : tedModeCount + origModeCount + archiveItems.length})
                 </button>
                 <button
                   type="button"
                   onClick={() => {
                     stopPreviewAudio();
+                    setArchiveError(null);
                     setSourceTab('ted');
                   }}
                   className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer ${
@@ -1818,6 +1899,7 @@ export function TeacherCoDesign({
                   type="button"
                   onClick={() => {
                     stopPreviewAudio();
+                    setArchiveError(null);
                     setSourceTab('originals');
                   }}
                   className={`px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer ${
@@ -1840,7 +1922,8 @@ export function TeacherCoDesign({
                   }`}
                 >
                   <BookOpen aria-hidden="true" className="w-3.5 h-3.5" />
-                  Public Archive · Gutenberg + LibriVox ({totalArchiveCount.toLocaleString()}+)
+                  Public Archive · Gutenberg + LibriVox (
+                  {loadingArchive ? 'Loading…' : `${totalArchiveCount.toLocaleString()}+`})
                 </button>
               </div>
 
@@ -1868,13 +1951,12 @@ export function TeacherCoDesign({
               <button
                 type="button"
                 onClick={() => {
-                  setMode('intensive');
                   setSourceTab('all');
                   setArchiveError(null);
                 }}
                 className="px-2.5 py-1 rounded-md bg-white border border-[#F5D0A9] font-medium text-[#244372] cursor-pointer"
               >
-                All Intensive
+                All {mode === 'extensive' ? 'Extensive' : 'Intensive'}
               </button>
               <button
                 type="button"
@@ -2000,6 +2082,7 @@ export function TeacherCoDesign({
                 const isSelecting = selectingPassageId === item.id;
                 const isCuratingThis = curatingCardId === item.id;
                 const isPreviewing = previewingId === item.id;
+                const isLoadingPreview = previewLoadingId === item.id;
                 const isSelected = selectedPassage?.id === item.id;
                 const curatedRecord = curatedOverrides[item.id];
                 const isCuratedForCurrentLevel = hasCleanCuratedOverride(
@@ -2066,7 +2149,7 @@ export function TeacherCoDesign({
                           </span>
                         </div>
                         <span className="text-[#244372] font-medium">
-                          {isTed && !isCuratedForCurrentLevel
+                          {isTed
                             ? 'Embedded TED Video'
                             : item.audioUrl
                               ? 'Public Archive Audio'
@@ -2117,7 +2200,7 @@ export function TeacherCoDesign({
                             : '')}
                       </div>
 
-                      {isTed && isPreviewing && previewEmbedSrc && !isCuratedForCurrentLevel ? (
+                      {isTed && isPreviewing && previewEmbedSrc ? (
                         <div className="w-full aspect-video rounded-lg overflow-hidden border border-[#CBD1DC] bg-black">
                           <iframe
                             title={`Preview: ${item.title}`}
@@ -2141,18 +2224,30 @@ export function TeacherCoDesign({
                         <button
                           type="button"
                           disabled={isCuratingThis}
+                          aria-pressed={isPreviewing}
                           onClick={() => handleToggleCardPreview(item)}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#141923] bg-white border border-[#CBD1DC] rounded-lg hover:bg-[#F6F7F9] disabled:opacity-60 cursor-pointer"
+                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border disabled:opacity-60 cursor-pointer transition-colors ${
+                            isPreviewing
+                              ? 'bg-[#EDF2F8] text-[#244372] border-[#244372]'
+                              : isLoadingPreview
+                                ? 'bg-[#F6F7F9] text-[#244372] border-[#C8D6EC]'
+                                : 'text-[#141923] bg-white border-[#CBD1DC] hover:bg-[#F6F7F9]'
+                          }`}
                         >
-                          {isPreviewing ? (
+                          {isLoadingPreview ? (
+                            <>
+                              <Loader2 aria-hidden="true" className="w-3.5 h-3.5 animate-spin text-[#244372]" />
+                              Loading…
+                            </>
+                          ) : isPreviewing ? (
                             <>
                               <Pause aria-hidden="true" className="w-3.5 h-3.5 text-[#244372]" />
-                              {isTed && !isCuratedForCurrentLevel ? 'Close Video' : 'Stop'}
+                              {isTed ? 'Close Video' : 'Stop'}
                             </>
                           ) : (
                             <>
                               <Play aria-hidden="true" className="w-3.5 h-3.5 text-[#244372]" />
-                              {isTed && !isCuratedForCurrentLevel ? 'Watch Clip' : 'Listen'}
+                              {isTed ? 'Watch Clip' : 'Listen'}
                             </>
                           )}
                         </button>
@@ -2228,7 +2323,10 @@ export function TeacherCoDesign({
 
               <button
                 type="button"
-                onClick={() => setSourceTab('ted')}
+                onClick={() => {
+                  setArchiveError(null);
+                  setSourceTab('ted');
+                }}
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#B91C1C] bg-[#FEF2F2] border border-[#FECACA] rounded-lg hover:bg-[#FEE2E2] cursor-pointer"
               >
                 <Video aria-hidden="true" className="w-3.5 h-3.5" />
@@ -2237,8 +2335,9 @@ export function TeacherCoDesign({
             </div>
 
             <span className="text-xs font-mono text-[#525B6B]">
-              Page {archivePage} · CEFR {cefrLevel} · {mode} · Showing {displayedPassages.length}{' '}
-              sources
+              {loadingArchive
+                ? `Loading page ${archivePage} sources (CEFR ${cefrLevel} · ${mode})…`
+                : `Page ${archivePage} · CEFR ${cefrLevel} · ${mode} · Showing ${displayedPassages.length} sources`}
             </span>
           </div>
           {fallbackBanner}

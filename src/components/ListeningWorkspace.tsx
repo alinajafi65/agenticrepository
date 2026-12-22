@@ -34,6 +34,7 @@ import {
   type AdaptiveMicroDrill,
   type NarratorVoiceName,
 } from '../utils/agenticEngine';
+import { evaluateRemediationFallback } from '../utils/cohort';
 import { resolveStoryIllustration } from '../utils/storyMedia';
 
 interface ListeningWorkspaceProps {
@@ -298,6 +299,8 @@ export function ListeningWorkspace({
   const [microDrill, setMicroDrill] = useState<AdaptiveMicroDrill | null>(null);
   const [quickCheckAnswer, setQuickCheckAnswer] = useState('');
   const [quickCheckPassed, setQuickCheckPassed] = useState<boolean | null>(null);
+  const [quickCheckFeedback, setQuickCheckFeedback] = useState<string>('');
+  const [checkingQuickCheck, setCheckingQuickCheck] = useState(false);
   const microDrillRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -824,16 +827,61 @@ export function ListeningWorkspace({
     }
   }
 
-  function checkMicroDrillAnswer() {
+  async function checkMicroDrillAnswer() {
     if (!microDrill) return;
-    const stopWords = new Set(['the', 'and', 'for', 'with', 'that', 'this', 'first', 'then', 'from', 'your', 'will', 'words']);
-    const keywords = microDrill.scaffoldingHint
-      .toLowerCase()
-      .match(/[a-z]+/g)
-      ?.filter((word) => word.length > 3 && !stopWords.has(word)) ?? [];
-    const responseWords = new Set(quickCheckAnswer.toLowerCase().match(/[a-z]+/g) ?? []);
-    const matches = keywords.filter((word) => responseWords.has(word)).length;
-    setQuickCheckPassed(quickCheckAnswer.trim().length > 0 && matches >= Math.min(2, keywords.length));
+    const answer = quickCheckAnswer.trim();
+    if (!answer) {
+      setQuickCheckPassed(false);
+      setQuickCheckFeedback('Write a short listening cue you will use before checking.');
+      return;
+    }
+    setCheckingQuickCheck(true);
+    try {
+      const resp = await fetch('/api/gemini/check-remediation', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          prompt: microDrill.quickCheck.prompt,
+          expectedAnswer: microDrill.quickCheck.expectedAnswer,
+          scaffoldingHint: microDrill.scaffoldingHint,
+          studentAnswer: answer,
+        }),
+      });
+      if (resp.ok) {
+        const data = (await resp.json()) as {
+          fallback?: boolean;
+          passed?: boolean;
+          feedback?: string;
+        };
+        if (!data.fallback && typeof data.passed === 'boolean') {
+          setQuickCheckPassed(data.passed);
+          setQuickCheckFeedback(
+            data.feedback?.trim() ||
+              (data.passed
+                ? 'Good work — you identified a useful listening cue.'
+                : `Try again. Hint: ${microDrill.scaffoldingHint}`)
+          );
+          return;
+        }
+      }
+      const fallback = evaluateRemediationFallback(
+        answer,
+        microDrill.scaffoldingHint,
+        microDrill.quickCheck.expectedAnswer
+      );
+      setQuickCheckPassed(fallback.passed);
+      setQuickCheckFeedback(fallback.feedback);
+    } catch {
+      const fallback = evaluateRemediationFallback(
+        answer,
+        microDrill.scaffoldingHint,
+        microDrill.quickCheck.expectedAnswer
+      );
+      setQuickCheckPassed(fallback.passed);
+      setQuickCheckFeedback(fallback.feedback);
+    } finally {
+      setCheckingQuickCheck(false);
+    }
   }
 
   async function handleFinishAndSubmit() {
@@ -1707,23 +1755,33 @@ export function ListeningWorkspace({
                     onChange={(event) => {
                       setQuickCheckAnswer(event.target.value);
                       setQuickCheckPassed(null);
+                      setQuickCheckFeedback('');
                     }}
                     className="flex-1 h-9 px-3 rounded-lg border border-[#CBD1DC] text-xs"
                     placeholder="Write the listening cue you will use..."
                   />
                   <button
                     type="button"
-                    onClick={checkMicroDrillAnswer}
-                    className="px-3 h-9 rounded-lg border border-[#B7E1DA] text-xs font-medium text-[#0F766E] bg-white cursor-pointer"
+                    disabled={checkingQuickCheck}
+                    onClick={() => void checkMicroDrillAnswer()}
+                    className="inline-flex items-center justify-center gap-1.5 px-3 h-9 rounded-lg border border-[#B7E1DA] text-xs font-medium text-[#0F766E] bg-white disabled:opacity-60 cursor-pointer"
                   >
-                    Check
+                    {checkingQuickCheck ? (
+                      <>
+                        <Loader2 aria-hidden="true" className="w-3.5 h-3.5 animate-spin" />
+                        Checking…
+                      </>
+                    ) : (
+                      'Check'
+                    )}
                   </button>
                 </div>
                 {quickCheckPassed !== null && (
                   <p className={`text-xs font-medium ${quickCheckPassed ? 'text-[#0F766E]' : 'text-[#92400E]'}`}>
-                    {quickCheckPassed
-                      ? 'Good work — you identified a useful cue.'
-                      : `Try again. Hint: ${microDrill.scaffoldingHint}`}
+                    {quickCheckFeedback ||
+                      (quickCheckPassed
+                        ? 'Good work — you identified a useful cue.'
+                        : `Try again. Hint: ${microDrill.scaffoldingHint}`)}
                   </p>
                 )}
               </div>

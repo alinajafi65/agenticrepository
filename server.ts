@@ -1681,6 +1681,59 @@ Return ONLY valid JSON with this exact shape:
     res.json({ ...sanitizedData, cached: false });
   });
 
+  // 6b. Quick Remediation Semantic Check (Student Step 3)
+  app.post('/api/gemini/check-remediation', async (req, res) => {
+    const {
+      prompt = '',
+      expectedAnswer = '',
+      scaffoldingHint = '',
+      studentAnswer = '',
+    } = req.body ?? {};
+
+    const cleanStudent = String(studentAnswer ?? '').trim().slice(0, 600);
+    if (!cleanStudent) {
+      return res.json({
+        passed: false,
+        feedback: 'Write a brief listening cue you will use before checking.',
+      });
+    }
+
+    const evalPrompt = `You are a supportive TESOL listening coach grading a student's short strategy response for a quick remediation check.
+Accept any semantically equivalent, valid answer — do NOT require exact keyword wording (for example, "surrounding context clues" is equivalent to "context clues" or "listen to the words around it").
+Only mark passed=false if the response is off-topic, empty, nonsensical, or contradicts the helpful listening strategy.
+
+Question: ${String(prompt).slice(0, 400)}
+Expected concept / cue: ${String(expectedAnswer).slice(0, 400)}
+Scaffolding hint: ${String(scaffoldingHint).slice(0, 500)}
+Student's answer: "${cleanStudent}"
+
+Return ONLY valid JSON:
+{
+  "passed": true,
+  "feedback": "One short encouraging sentence explaining why it works or what to refine."
+}`;
+
+    const result = await callGeminiJson<{ passed: boolean; feedback: string }>(
+      evalPrompt,
+      'You evaluate short L2 listening strategy answers by meaning, not exact string matching.'
+    );
+    if (!result.ok) {
+      if (isRateLimitError(result.status, result.error)) {
+        return res.json({ fallback: true, reason: 'rate_limited', error: result.error });
+      }
+      return res.json({ fallback: true, reason: 'unavailable', error: result.error });
+    }
+    return res.json({
+      passed: Boolean(result.data?.passed),
+      feedback:
+        typeof result.data?.feedback === 'string' && result.data.feedback.trim()
+          ? result.data.feedback.trim()
+          : result.data?.passed
+            ? 'Good work — you identified a useful listening cue.'
+            : `Try again. Hint: ${String(scaffoldingHint).slice(0, 240)}`,
+    });
+  });
+
   // 7. SLA Diagnostic Feedback & Conversational Refinement
   app.post('/api/gemini/draft-feedback', async (req, res) => {
     const {

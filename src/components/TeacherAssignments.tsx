@@ -31,6 +31,7 @@ import {
   type TranscriptPolicy,
   type UserProfile,
 } from '../types';
+import { getAssignmentCohortCount, getEnrolledStudents } from '../utils/cohort';
 import { resolveStoryIllustration } from '../utils/storyMedia';
 import BookJacketCover from './BookJacketCover';
 
@@ -78,7 +79,7 @@ export function TeacherAssignments({
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
 
-  const rosterStudents = students.filter((s) => s.role === 'student');
+  const rosterStudents = getEnrolledStudents(students);
 
   const filteredAssignments = assignments.filter((asg) => {
     if (levelFilter !== 'all' && asg.cefrLevel !== levelFilter) return false;
@@ -283,6 +284,26 @@ export function TeacherAssignments({
           ...act,
           questions: act.questions.map((q, qi) =>
             qi === qIdx ? { ...q, question: questionText } : q
+          ),
+        };
+      }),
+    });
+  }
+
+  function updateDraftClozeItem(
+    blockIdx: number,
+    cIdx: number,
+    patch: { sentenceWithBlank?: string; answer?: string; hint?: string }
+  ) {
+    if (!editingDraft) return;
+    setEditingDraft({
+      ...editingDraft,
+      activities: editingDraft.activities.map((act, i) => {
+        if (i !== blockIdx || !act.clozeItems) return act;
+        return {
+          ...act,
+          clozeItems: act.clozeItems.map((item, ci) =>
+            ci === cIdx ? { ...item, ...patch } : item
           ),
         };
       }),
@@ -968,6 +989,51 @@ export function TeacherAssignments({
                       className="w-full p-2.5 rounded-lg border border-[#CBD1DC] bg-white text-sm"
                     />
                   ))}
+                  {block.clozeItems?.map((item, cIdx) => (
+                    <div
+                      key={item.id}
+                      className="p-3 rounded-lg bg-white border border-[#CBD1DC] space-y-2"
+                    >
+                      <label className="block text-[11px] font-medium text-[#525B6B]">
+                        Cloze Sentence #{cIdx + 1} (use ____ for blank)
+                        <textarea
+                          rows={2}
+                          value={item.sentenceWithBlank}
+                          onChange={(e) =>
+                            updateDraftClozeItem(bIdx, cIdx, {
+                              sentenceWithBlank: e.target.value,
+                            })
+                          }
+                          className="mt-1 w-full p-2 rounded-md border border-[#CBD1DC] bg-white text-sm text-[#141923] font-normal"
+                        />
+                      </label>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <label className="block text-[11px] font-medium text-[#525B6B]">
+                          Answer
+                          <input
+                            type="text"
+                            value={item.answer}
+                            onChange={(e) =>
+                              updateDraftClozeItem(bIdx, cIdx, { answer: e.target.value })
+                            }
+                            className="mt-1 w-full h-9 px-2.5 rounded-md border border-[#CBD1DC] bg-white text-sm text-[#141923] font-normal"
+                          />
+                        </label>
+                        <label className="block text-[11px] font-medium text-[#525B6B]">
+                          Hint (optional)
+                          <input
+                            type="text"
+                            value={item.hint ?? ''}
+                            onChange={(e) =>
+                              updateDraftClozeItem(bIdx, cIdx, { hint: e.target.value })
+                            }
+                            placeholder="Optional clue for learners"
+                            className="mt-1 w-full h-9 px-2.5 rounded-md border border-[#CBD1DC] bg-white text-sm text-[#141923] font-normal"
+                          />
+                        </label>
+                      </div>
+                    </div>
+                  ))}
                   {block.prompt && !block.questions?.length && !block.clozeItems?.length && (
                     <textarea
                       rows={2}
@@ -1075,11 +1141,8 @@ export function TeacherAssignments({
                     <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#EDF2F8] text-[#244372] font-medium">
                       <Users aria-hidden="true" className="w-3 h-3" />
                       {asg.assignedScope === 'all'
-                        ? 'Whole Class'
-                        : `${
-                            asg.assignedStudentIds.length +
-                            (asg.assignedStudentEmails?.length ?? 0)
-                          } student(s)`}
+                        ? `Whole Class (${rosterStudents.length})`
+                        : `${getAssignmentCohortCount(asg, students)} student(s)`}
                     </span>
                   </div>
 

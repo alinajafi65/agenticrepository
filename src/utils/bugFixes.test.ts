@@ -9,6 +9,11 @@ import {
   PRE_LISTENING_QUICK_OPTIONS,
   stripLeakedTeacherPrompt,
 } from './agenticEngine';
+import {
+  evaluateRemediationFallback,
+  getAssignmentCohortCount,
+  getEnrolledStudents,
+} from './cohort';
 
 test('collaborateFeedbackDraft handles FeedbackDraft objects without throwing .trim error', async () => {
   const draftObj: FeedbackDraft = {
@@ -163,3 +168,77 @@ test('coDesignLessonWithAgent scopes quickOptions strictly by targetStage', asyn
   });
   assert.deepEqual(postResult.quickOptions, POST_LISTENING_QUICK_OPTIONS);
 });
+
+test('cohort selectors deduplicate enrolled students and never double-count ID + email', () => {
+  const students = [
+    { uid: 'stu_1', email: 'ava@example.com', displayName: 'Ava', role: 'student' as const, cefrLevel: 'B1' as const, createdAt: '' },
+    { uid: 'stu_1', email: 'ava@example.com', displayName: 'Ava Dup', role: 'student' as const, cefrLevel: 'B1' as const, createdAt: '' },
+    { uid: 'tch_1', email: 'teacher@example.com', displayName: 'Teacher', role: 'teacher' as const, cefrLevel: 'C1' as const, createdAt: '' },
+  ];
+
+  const enrolled = getEnrolledStudents(students);
+  assert.equal(enrolled.length, 1);
+
+  assert.equal(
+    getAssignmentCohortCount(
+      {
+        assignedScope: 'individual',
+        assignedStudentIds: ['stu_1'],
+        assignedStudentEmails: ['AVA@example.com'],
+      },
+      students
+    ),
+    1
+  );
+
+  assert.equal(
+    getAssignmentCohortCount(
+      {
+        assignedScope: 'individual',
+        assignedStudentIds: ['stu_1'],
+        assignedStudentEmails: ['ava@example.com', 'new-invite@example.com'],
+      },
+      students
+    ),
+    2
+  );
+
+  assert.equal(
+    getAssignmentCohortCount(
+      {
+        assignedScope: 'all',
+        assignedStudentIds: ['stu_1'],
+        assignedStudentEmails: ['extra@example.com'],
+      },
+      students
+    ),
+    1
+  );
+});
+
+test('evaluateRemediationFallback accepts valid semantic cues like surrounding context clues', () => {
+  const res = evaluateRemediationFallback(
+    'surrounding context clues',
+    'Replay slowly and listen for the words around an unfamiliar term to infer meaning.',
+    'context clues'
+  );
+  assert.equal(res.passed, true);
+
+  const strategyEq = evaluateRemediationFallback(
+    'listen to the stressed syllable and tone',
+    'Pay attention to pitch emphasis on key words.',
+    'word stress'
+  );
+  assert.equal(strategyEq.passed, true);
+
+  const empty = evaluateRemediationFallback('', 'Use context clues.', 'context clues');
+  assert.equal(empty.passed, false);
+
+  const unrelated = evaluateRemediationFallback(
+    'pizza',
+    'Pay attention to pitch emphasis on key words.',
+    'word stress'
+  );
+  assert.equal(unrelated.passed, false);
+});
+
