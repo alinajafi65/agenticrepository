@@ -1,0 +1,170 @@
+{
+  "accounts": [
+    {
+      "uid": "t1",
+      "displayName": "Ali Najafi",
+      "email": "ali@school.edu",
+      "role": "teacher",
+      "cefrLevel": "C1"
+    },
+    {
+      "uid": "t2",
+      "displayName": "Ali Najafi",
+      "email": "ALI@school.edu",
+      "role": "teacher",
+      "cefrLevel": "C1"
+    },
+    {
+      "uid": "s1",
+      "displayName": "Sara Lee",
+      "email": "sara@school.edu",
+      "role": "student",
+      "cefrLevel": "B1"
+    }
+  ],
+  "assignments": [
+    {
+      "id": "asg_1797970363139",
+      "teacherId": "t1",
+      "title": "How Foley Artists Create Everyday Movie Sounds",
+      "author": "TESOL Studio Originals",
+      "cefrLevel": "B1",
+      "topic": "Arts, Media & Storytelling",
+      "mode": "extensive",
+      "durationMinutes": 5,
+      "audioUrl": "",
+      "illustrationUrl": "data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20800%20450%22%3E%0A%20%20%20%20%3Cdefs%3E%0A%20%20%20%20%20%20%3ClinearGradient%20id%3D%22sky%22%20x1%3D%220%22%20y1%3D%220%22%20x2%3D%221%22%20y2%3D%221%22%3E%0A%20%20%20%20%20%20%20%20%3Cstop%20offset%3D%220%25%22%20stop-color%3D%22%23EEF0F6%22%2F%3E%0A%20%20%20%20%20%20%20%20%3Cstop%20offset%3D%22100%25%22%20stop-color%3D%22%23D5DAE8%22%2F%3E%0A%20%20%20%20%20%20%3C%2FlinearGradient%3E%0A%20%20%20%20%3C%2Fdefs%3E%0A%20%20%20%20%3Crect%20width%3D%22800%22%20height%3D%22450%22%20fill%3D%22url(%23sky)%22%2F%3E%0A%20%20%20%20%3Ccircle%20cx%3D%22220%22%20cy%3D%22115%22%20r%3D%2252%22%20fill%3D%22%23334155%22%20opacity%3D%220.16%22%2F%3E%0A%20%20%20%20%3Cpath%20d%3D%22M0%20315%20Q210%20255%20420%20315%20T800%20295%20L800%20450%20L0%20450%20Z%22%20fill%3D%22%23334155%22%20opacity%3D%220.18%22%2F%3E%0A%20%20%20%20%3Cpath%20d%3D%22M0%20360%20Q260%20315%20530%20360%20T800%20345%20L800%20450%20L0%20450%20Z%22%20fill%3D%22%230F766E%22%20opacity%3D%220.22%22%2F%3E%0A%20%20%3C%2Fsvg%3E",
+      "sourceLabel": "Studio Original · B1 Extensive",
+      "sourceType": "custom",
+      "narratorVoice": "Aoede",
+      "excerptText": "When you watch an actor walk across crisp winter snow on screen, you are rarely hearing real snow. On a busy film set, microphones focus almost entirely on capturing clean and clear dialogue from the performers. Because the production crew wants to avoid wind, distant traffic. Buzzing lights, the sound team lays soft carpets across floors and records scenes inside quiet soundstages. As a result, everyday noises like footsteps, rustling jackets. Clinking coffee cups are often far too quiet or completely missing when the camera stops rolling. That is where specialized sound performers called Foley artists step in to help the movie. Working inside a dark and padded recording studio known as a Foley stage, they recreate ordinary sounds from scratch after the movie has already been filmed and edited. Around the room stand shallow wooden pits filled with gravel, dry autumn leaves, wet sand, broken tile, and plain cornstarch. Each surface produces a distinct texture when stepped on, allowing the artist to match a character walking through a marble lobby, hurrying along a rainy sidewalk, or hiking across a muddy forest trail. Surprisingly, the best tools for movie sound are rarely expensive machines or computers. Foley artists collect racks of old shoes, rusty hinges, leather gloves, heavy winter coats. Shelves full of kitchen jars. For example, squeezing a box of cornstarch inside a leather pouch mimics the squeak of fresh snow underfoot, while flapping thick canvas gloves creates the soft whoosh of large bird wings. Even the sharp crunch of breaking celery stalks can stand in for snapping branches during a dramatic chase scene. Watching the silent movie clip on a large wall monitor, the artist performs each movement in real time with the actors on screen. Timing matters enormously because if a door latch clicks a fraction of a second too late, the illusion disappears and the viewer notices the trick. When a single scene involves a busy café, the team builds the soundscape in layers, recording footsteps first, then cloth movement. Finally the subtle tap of spoons against ceramic cups. Even animated movies rely heavily on Foley stages for their success. Because drawings and computer models make no natural noise of their own, sound teams spend weeks inventing believable textures for imaginary creatures, flying vehicles, and magical forests. Every tiny brush of fabric or splash of water helps give digital characters physical weight so audiences forget they are watching pixels move across a screen. Most audiences never notice a Foley artist’s hard work. Professionals consider that complete invisibility the highest compliment they can receive. Their careful craftsmanship also makes international releases possible, because replacing dialogue in another language never erases the realistic footsteps, breathing. Background motion that make a fictional world feel alive.",
+      "preListening": {
+        "enabled": true,
+        "strategy": "Vocabulary Preview",
+        "title": "Unlocking Movie Sounds",
+        "prompt": "Before listening to how movies get their everyday sounds, let's review a few key terms that will help you understand the process.",
+        "keyVocabulary": [
+          {
+            "term": "dialogue",
+            "definition": "The conversation between characters in a film or play."
+          },
+          {
+            "term": "texture",
+            "definition": "The feel, appearance, or consistency of a surface or substance."
+          },
+          {
+            "term": "mimics",
+            "definition": "Copies or imitates the appearance or sound of something."
+          }
+        ]
+      },
+      "whileListeningChecks": [
+        "Gist check: What is the central message of “How Foley Artists Create Everyday Movie Sounds”? Listen for repeated ideas and the speaker’s final point.",
+        "Detail check: What key event or supporting fact does the opening establish? Listen for details connected to “When you watch an actor walk across crisp winter snow on screen, you are rarely hearing real snow.”."
+      ],
+      "transcriptPolicy": "realtime",
+      "activityTypes": [
+        "gist",
+        "mainIdea",
+        "comprehension",
+        "reflection"
+      ],
+      "activities": [
+        {
+          "id": "act_1",
+          "type": "gist",
+          "title": "Listening for Gist",
+          "instructions": "Listen to the passage and choose the best summary of what the text is mainly about.",
+          "questions": [
+            {
+              "id": "q_1",
+              "question": "What is the main topic of the passage?",
+              "format": "multiple_choice",
+              "correctAnswer": "How sound performers recreate everyday noises for movies",
+              "options": [
+                "How actors memorize their lines for loud action scenes",
+                "How sound performers recreate everyday noises for movies",
+                "Why modern computers are replacing traditional movie cameras"
+              ]
+            }
+          ],
+          "clozeItems": []
+        },
+        {
+          "id": "act_2",
+          "type": "mainIdea",
+          "title": "Main Idea Focus",
+          "instructions": "Identify the primary reason why real-world sounds are often missing during filming.",
+          "questions": [
+            {
+              "id": "q_2",
+              "question": "Why are everyday noises like footsteps often missing when a movie is filmed?",
+              "format": "multiple_choice",
+              "correctAnswer": "Microphones on set are focused only on capturing clean dialogue and avoiding background noise.",
+              "options": [
+                "Microphones on set are focused only on capturing clean dialogue and avoiding background noise.",
+                "Directors prefer to record all sound tracks in a foreign country.",
+                "Actors are instructed never to wear shoes while filming."
+              ]
+            }
+          ],
+          "clozeItems": []
+        },
+        {
+          "id": "act_3",
+          "type": "comprehension",
+          "title": "Detailed Comprehension",
+          "instructions": "Answer the following questions based on specific details mentioned in the passage.",
+          "questions": [
+            {
+              "id": "q_3",
+              "question": "What common kitchen item is used to mimic the squeak of fresh snow?",
+              "format": "multiple_choice",
+              "correctAnswer": "Cornstarch",
+              "options": [
+                "Cornstarch",
+                "Broken tile",
+                "Celery stalks"
+              ]
+            }
+          ],
+          "clozeItems": []
+        },
+        {
+          "id": "act_4",
+          "type": "reflection",
+          "title": "Critical Reflection",
+          "instructions": "Think about your own viewing experience and respond to the prompt below.",
+          "prompt": "How does realizing that everyday movie sounds are added later change the way you watch films? Share your thoughts on why sound effects are just as important as visual effects.",
+          "questions": [],
+          "clozeItems": []
+        }
+      ],
+      "assignedScope": "all",
+      "assignedStudentIds": [
+        "s1"
+      ],
+      "assignedStudentEmails": [
+        "sara@school.edu"
+      ],
+      "agentSteeringRuns": 0,
+      "editsBeforePublish": 0,
+      "createdAt": "2026-12-22T20:12:43.139Z",
+      "updatedAt": "2026-12-22T20:12:43.139Z"
+    }
+  ],
+  "submissions": [],
+  "feedbackDrafts": {},
+  "approvedFeedback": {},
+  "learnerProfiles": {
+    "s1": {
+      "studentId": "s1",
+      "tagCounts": {
+        "connected_speech": 1
+      },
+      "updatedAt": "2026-12-22T20:13:41.582Z"
+    }
+  },
+  "deletedAssignmentIds": [],
+  "updatedAt": "2026-12-22T20:13:41.587Z"
+}

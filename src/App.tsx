@@ -24,6 +24,7 @@ import {
   CEFR_LEVELS,
   type ApprovedFeedback,
   type Assignment,
+  type BreakdownTag,
   type CefrLevel,
   type FeedbackDraft,
   type LearnerProfileMemory,
@@ -559,6 +560,35 @@ function AppContent() {
     setActiveAssignmentId(null);
   }
 
+  function handleLogBreakdownTag(studentId: string, tag: BreakdownTag) {
+    if (!studentId) return;
+    const now = new Date().toISOString();
+    setStudioState((prev) => {
+      const existing = prev.learnerProfiles[studentId] ?? {
+        studentId,
+        tagCounts: {},
+        updatedAt: now,
+      };
+      const updatedProfile: LearnerProfileMemory = {
+        studentId,
+        tagCounts: {
+          ...existing.tagCounts,
+          [tag]: (existing.tagCounts?.[tag] ?? 0) + 1,
+        },
+        updatedAt: now,
+      };
+      void persistLearnerProfileToFirestore(updatedProfile);
+      const next = {
+        ...prev,
+        learnerProfiles: mergeProfileMaps(prev.learnerProfiles, {
+          [studentId]: updatedProfile,
+        }),
+      };
+      pushSharedState(accounts, next, deletedAssignmentIdsRef.current);
+      return next;
+    });
+  }
+
   function handleSaveFeedbackDraft(draft: FeedbackDraft) {
     setStudioState((prev) => {
       const next = {
@@ -950,7 +980,18 @@ function AppContent() {
                   Registered accounts (click to sign in):
                 </p>
                 <div className="space-y-1.5">
-                  {accounts.map((acc) => (
+                  {Array.from(
+                    accounts
+                      .reduce((map, acc) => {
+                        const key = (acc.email ?? '').trim().toLowerCase() || acc.uid;
+                        const existing = map.get(key);
+                        if (!existing || acc.uid === currentUserId) {
+                          map.set(key, acc);
+                        }
+                        return map;
+                      }, new Map<string, UserProfile>())
+                      .values()
+                  ).map((acc) => (
                     <button
                       key={acc.uid}
                       type="button"
@@ -1153,6 +1194,7 @@ function AppContent() {
             onBack={() => setActiveAssignmentId(null)}
             onSubmitAnswers={handleStudentSubmit}
             onSaveFeedbackDraft={handleSaveFeedbackDraft}
+            onLogBreakdownTag={handleLogBreakdownTag}
           />
         ) : (
           /* Student Dashboard */

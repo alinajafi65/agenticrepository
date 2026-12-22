@@ -514,9 +514,10 @@ function setArchiveCache(key, value) {
   }
   archiveSearchCache.set(key, { expiresAt: Date.now() + ARCHIVE_CACHE_TTL_MS, value });
 }
-function cleanGutenbergExcerpt(rawText) {
+function cleanGutenbergExcerpt(rawText, mode = "intensive") {
   const paragraphs = sanitizeSourceText(rawText).split(/\n{2,}/).map((p) => p.replace(/\s+/g, " ").trim()).filter((p) => p.length >= 120);
-  const targetWords = 130;
+  const targetWords = mode === "extensive" ? 520 : 135;
+  const maxChars = mode === "extensive" ? 4500 : 1200;
   const selected = [];
   let wordCount = 0;
   for (const paragraph of paragraphs) {
@@ -524,7 +525,7 @@ function cleanGutenbergExcerpt(rawText) {
     wordCount += paragraph.split(/\s+/).filter(Boolean).length;
     if (wordCount >= targetWords) break;
   }
-  const excerpt = truncateAtSentenceBoundary(selected.join(" "), 1e3);
+  const excerpt = truncateAtSentenceBoundary(selected.join("\n\n"), maxChars);
   return excerpt.length >= 80 && findUncleanSourceIssues(excerpt).length === 0 ? excerpt : "";
 }
 function isAllowedGutenbergHost(rawUrl) {
@@ -969,6 +970,8 @@ async function startServer() {
   app.post("/api/gutenberg/excerpt", async (req, res) => {
     const textUrl = String(req.body?.textUrl ?? "").trim();
     const title = String(req.body?.title ?? "").trim();
+    const mode = String(req.body?.mode ?? "").toLowerCase() === "extensive" ? "extensive" : "intensive";
+    const chunkBytes = mode === "extensive" ? 64e3 : 32e3;
     if (!textUrl || !isAllowedGutenbergHost(textUrl)) {
       res.status(400).json({ error: "Only Project Gutenberg URLs are supported.", excerpt: null });
       return;
@@ -986,14 +989,14 @@ async function startServer() {
       const alternateUrl = getAlternateGutenbergTextUrl(sourceUrl);
       const attempts = [
         { url: sourceUrl, start: 0 },
-        { url: sourceUrl, start: 32e3 },
-        { url: sourceUrl, start: 64e3 },
+        { url: sourceUrl, start: chunkBytes },
+        { url: sourceUrl, start: chunkBytes * 2 },
         ...alternateUrl ? [{ url: alternateUrl, start: 0 }] : []
       ];
       let traceNote = "The opening archive slice was not clean; a later text slice or alternate Gutenberg text file was checked.";
       for (let index = 0; index < attempts.length; index += 1) {
         const attempt = attempts[index];
-        const end = attempt.start + 31999;
+        const end = attempt.start + chunkBytes - 1;
         try {
           const resp = await fetchWithTimeout(
             attempt.url,
@@ -1008,7 +1011,10 @@ async function startServer() {
           if (!resp.ok) continue;
           const rawText = await resp.text();
           const chunkStart = resp.status === 200 ? attempt.start : 0;
-          const excerpt = cleanGutenbergExcerpt(rawText.slice(chunkStart, chunkStart + 32e3));
+          const excerpt = cleanGutenbergExcerpt(
+            rawText.slice(chunkStart, chunkStart + chunkBytes),
+            mode
+          );
           if (!excerpt) continue;
           res.json({
             excerpt,
@@ -1223,7 +1229,7 @@ Return ONLY valid JSON with 3 distinct CEFR-${cefrLevel}-appropriate options (ea
     const body = req.body ?? {};
     const sourceText = truncateAtSentenceBoundary(
       sanitizeSourceText(String(body.text ?? body.excerptText ?? "")),
-      4e3
+      6e3
     );
     if (!sourceText) {
       res.status(400).json({ error: "Passage text is required.", adaptedText: null });
@@ -1235,7 +1241,7 @@ Return ONLY valid JSON with 3 distinct CEFR-${cefrLevel}-appropriate options (ea
     const cefrLevel = ["A1", "A2", "B1", "B2", "C1", "C2"].find(
       (level) => level === requestedCefrLevel
     ) ?? "B1";
-    const mode = String(body.mode ?? "intensive");
+    const mode = String(body.mode ?? "intensive").toLowerCase() === "extensive" ? "extensive" : "intensive";
     const passageId = String(
       body.passageId ?? body.id ?? title ?? hashCachePart(sourceText)
     ).slice(0, 200);
@@ -1245,7 +1251,7 @@ Return ONLY valid JSON with 3 distinct CEFR-${cefrLevel}-appropriate options (ea
       res.json({ ...cached, cached: true });
       return;
     }
-    const targetWords = mode === "extensive" ? "200 to 250 words" : "100 to 135 words";
+    const targetWords = mode === "extensive" ? "420 to 650 words across 3 to 5 continuous paragraphs" : "90 to 160 words";
     const levelConstraints = {
       A1: "Rewrite in clean 5\u20139 word Subject-Verb-Object sentences using ONLY the top 500 everyday concrete words. Never split a phrase or sentence at an arbitrary word boundary. Replace academic terms with these everyday phrases: \u201Cutterances\u201D \u2192 \u201Cspoken words\u201D; \u201Cseldom\u201D \u2192 \u201Calmost never\u201D; \u201Cdecode\u201D \u2192 \u201Cunderstand\u201D; \u201Csolely\u201D \u2192 \u201Conly\u201D; \u201Crely heavily on\u201D \u2192 \u201Cuse\u201D; \u201Cdeclarative sentence\u201D \u2192 \u201Csimple statement\u201D; \u201Csignal\u201D \u2192 \u201Cshow\u201D; \u201Cgenuine enthusiasm\u201D \u2192 \u201Creal excitement\u201D; \u201Cironic skepticism\u201D \u2192 \u201Cjoking doubt\u201D; \u201Cnuclear stress\u201D \u2192 \u201Cthe main strong word\u201D; \u201Cboundary tone\u201D \u2192 \u201Cvoice ending\u201D; \u201Cspontaneous conversation\u201D \u2192 \u201Ceveryday talk\u201D; \u201Clexical semantics\u201D \u2192 \u201Cword meanings\u201D; \u201Cprosodic cues\u201D \u2192 \u201Chow a voice goes up and down\u201D; \u201Ctonic prominence\u201D \u2192 \u201Cstressing a key word\u201D; \u201Chedged reluctance\u201D \u2192 \u201Csounding unsure\u201D. Never start multiple sentences with \u201CFirst,\u201D or \u201CThen,\u201D.",
       A2: "Write 9\u201313 word sentences with familiar everyday vocabulary and basic connectors such as \u201Cand,\u201D \u201Cbut,\u201D \u201Cbecause,\u201D and \u201Cwhen.\u201D Unpack technical terms into plain words.",
@@ -1259,7 +1265,8 @@ Return ONLY valid JSON with 3 distinct CEFR-${cefrLevel}-appropriate options (ea
       title ? `Title: "${title}"${author ? ` by ${author}` : ""}.` : "",
       `CRITICAL RULES:`,
       `1. Preserve EVERY event, detail, and narrative arc from the passage\u2014do NOT summarize a paragraph into one sentence.`,
-      `2. Target length: ${targetWords}. Preserve the source's paragraph breaks and all narrative events.`,
+      `2. Target length: ${targetWords}. Preserve paragraph breaks and all narrative events.`,
+      mode === "extensive" ? `2b. Because this is EXTENSIVE listening for global gist and fluency, if the source passage is shorter than 420 words, naturally expand it with cohesive, level-appropriate supporting detail and context into a rich 3\u20135 paragraph continuous text while remaining faithful to the original events and topic.` : `2b. Because this is INTENSIVE listening for focused decoding, keep the passage concise and tight (90\u2013160 words) with clear sentence boundaries.`,
       `3. CEFR ${cefrLevel} syntax and vocabulary requirements: ${levelConstraints[cefrLevel]}`,
       `4. Adapt BOTH sentence structure and vocabulary to the requested level; do not merely shorten, summarize, or add transitions.`,
       `5. Return ONLY valid JSON: { "adaptedText": "..." } with paragraph breaks preserved as \\n\\n and no commentary or headings.`,

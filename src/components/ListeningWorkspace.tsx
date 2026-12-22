@@ -22,6 +22,7 @@ import {
 import {
   ACTIVITY_TYPE_META,
   type Assignment,
+  type BreakdownTag,
   type FeedbackDraft,
   type RubricGrade,
   type Submission,
@@ -57,6 +58,7 @@ interface ListeningWorkspaceProps {
   onBack: () => void;
   onSubmitAnswers: (submission: Submission) => Promise<void> | void;
   onSaveFeedbackDraft?: (draft: FeedbackDraft) => Promise<void> | void;
+  onLogBreakdownTag?: (studentId: string, tag: BreakdownTag) => void;
 }
 
 interface YTPlayerInstance {
@@ -215,6 +217,7 @@ export function ListeningWorkspace({
   onBack,
   onSubmitAnswers,
   onSaveFeedbackDraft,
+  onLogBreakdownTag,
 }: ListeningWorkspaceProps) {
   const [assignmentOverride, setAssignmentOverride] = useState<Assignment | null>(null);
   const assignment = assignmentOverride ?? initialAssignment;
@@ -324,6 +327,9 @@ export function ListeningWorkspace({
   const [quickCheckFeedback, setQuickCheckFeedback] = useState<string>('');
   const [quickCheckRubric, setQuickCheckRubric] = useState<RubricGrade | null>(null);
   const [checkingQuickCheck, setCheckingQuickCheck] = useState(false);
+  const [diagnosedTag, setDiagnosedTag] = useState<BreakdownTag | null>(null);
+  const [scaffoldingOpen, setScaffoldingOpen] = useState(false);
+  const [scaffoldingStep, setScaffoldingStep] = useState<1 | 2 | 3>(1);
   const microDrillRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -796,6 +802,16 @@ export function ListeningWorkspace({
         }),
       ]);
       const diagnostic = result?.diagnostic ?? buildLocalFallback();
+      const cat = diagnostic.category.toLowerCase();
+      const tag: BreakdownTag = cat.includes('lexical')
+        ? 'lexical_gap'
+        : cat.includes('phonological') || cat.includes('connected')
+          ? slowSpeedSelections >= 2
+            ? 'weak_forms'
+            : 'connected_speech'
+          : 'inference';
+      setDiagnosedTag(tag);
+      onLogBreakdownTag?.(studentId, tag);
       setMicroDrill(diagnostic);
       setSubmittedNotice(
         result
@@ -804,6 +820,16 @@ export function ListeningWorkspace({
       );
     } catch {
       const fallback = buildLocalFallback();
+      const cat = fallback.category.toLowerCase();
+      const tag: BreakdownTag = cat.includes('lexical')
+        ? 'lexical_gap'
+        : cat.includes('phonological') || cat.includes('connected')
+          ? slowSpeedSelections >= 2
+            ? 'weak_forms'
+            : 'connected_speech'
+          : 'inference';
+      setDiagnosedTag(tag);
+      onLogBreakdownTag?.(studentId, tag);
       setMicroDrill(fallback);
       setSubmittedNotice(
         `Local diagnosis ready: ${fallback.category}. Review the micro-drill below.`
@@ -1350,6 +1376,28 @@ export function ListeningWorkspace({
       {/* STAGE 2: TED VIDEO PLAYER OR AUDIO PLAYER + COMPANION TRANSCRIPT */}
       {stage === 'listen' && (
         <div className="bg-white border border-[#E3E6EC] rounded-xl p-6 sm:p-8 space-y-6">
+          {(() => {
+            const wordCount = (assignment.excerptText ?? '')
+              .trim()
+              .split(/\s+/)
+              .filter(Boolean).length;
+            const wpm = assignment.cefrLevel === 'A1' || assignment.cefrLevel === 'A2' ? 120 : 140;
+            const estMinutes = Math.max(1, Math.round(wordCount / wpm));
+            return (
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#525B6B] pb-2 border-b border-[#E3E6EC]">
+                <span className="inline-flex items-center gap-2 font-medium capitalize text-[#141923]">
+                  {assignment.mode} Listening
+                  <span className="px-2 py-0.5 rounded bg-[#EDF2F8] text-[#244372] font-mono text-[11px]">
+                    CEFR {assignment.cefrLevel}
+                  </span>
+                </span>
+                <span className="font-mono text-[11px] tabular-nums">
+                  {wordCount > 0 ? `${wordCount} words · ~${estMinutes} min` : `~${assignment.durationMinutes} min`}
+                </span>
+              </div>
+            );
+          })()}
+
           {assignment.whileListeningChecks && assignment.whileListeningChecks.length > 0 && (
             <div className="p-4 rounded-xl bg-[#EDF2F8]/70 border border-[#C8D6EC] space-y-2">
               <span className="text-xs font-semibold text-[#244372]">While-Listening Checks</span>
@@ -1851,14 +1899,113 @@ export function ListeningWorkspace({
             </button>
             <button
               type="button"
-              disabled={diagnosing}
-              onClick={() => void runLearnerDiagnosis(undefined, 'Need scaffolding: focus on weak forms and connected speech.')}
-              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-[#244372] bg-[#EDF2F8] border border-[#C8D6EC] rounded-lg disabled:opacity-50 cursor-pointer"
+              onClick={() => {
+                if (scaffoldingOpen) {
+                  setScaffoldingOpen(false);
+                } else {
+                  setScaffoldingOpen(true);
+                  setScaffoldingStep(1);
+                }
+              }}
+              aria-expanded={scaffoldingOpen}
+              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium text-[#244372] bg-[#EDF2F8] border border-[#C8D6EC] rounded-lg hover:bg-[#DFE8F4] cursor-pointer"
             >
               <Headphones className="w-3.5 h-3.5" />
-              Need Scaffolding
+              {scaffoldingOpen ? 'Hide Scaffolding Hints' : 'Need Scaffolding'}
             </button>
           </div>
+
+          {scaffoldingOpen && (
+            <div className="p-5 rounded-xl bg-[#FDF8EF] border border-[#F3D5A5] space-y-3">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <span className="inline-flex px-2 py-0.5 rounded bg-white border border-[#F3D5A5] text-[10px] font-semibold text-[#A1520B]">
+                    Progressive Hint Drawer · No level change or tag logged
+                  </span>
+                  <h3 className="mt-1.5 text-sm font-semibold text-[#141923]">
+                    Step-by-step scaffolding ({scaffoldingStep}/3 hints revealed)
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setScaffoldingOpen(false)}
+                  aria-label="Close scaffolding hints"
+                  className="p-1 text-[#A1520B] hover:bg-[#F3D5A5]/40 rounded cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="space-y-2.5 text-xs text-[#141923]">
+                <div className="p-3 rounded-lg bg-white border border-[#F3D5A5]/70 space-y-1">
+                  <p className="font-semibold text-[#A1520B]">Hint 1 · Key Word Cue</p>
+                  <div className="flex flex-wrap gap-1.5 pt-0.5">
+                    {sentenceKeyWords(assignment.excerptText || '').length > 0 ? (
+                      sentenceKeyWords(assignment.excerptText || '').map((word) => (
+                        <span
+                          key={word}
+                          className="px-2 py-0.5 rounded bg-[#EDF2F8] border border-[#C8D6EC] font-medium text-[#244372]"
+                        >
+                          {word}
+                        </span>
+                      ))
+                    ) : (
+                      <span className="text-[#525B6B]">
+                        Listen for repeated nouns and action verbs that anchor the topic.
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {scaffoldingStep >= 2 && (
+                  <div className="p-3 rounded-lg bg-white border border-[#F3D5A5]/70 space-y-1">
+                    <p className="font-semibold text-[#A1520B]">
+                      Hint 2 · Gist Clue &amp; Sentence Frame
+                    </p>
+                    <p className="leading-relaxed">
+                      {assignment.mode === 'extensive'
+                        ? 'Focus on the big picture across paragraphs rather than every single word. Try starting your answer with: “Overall, the speaker explains how… and shows why…”'
+                        : 'Listen closely to the first key idea and the contrast or consequence that follows. Try starting your answer with: “The main detail is… because…”'}
+                    </p>
+                  </div>
+                )}
+
+                {scaffoldingStep >= 3 && (
+                  <div className="p-3 rounded-lg bg-white border border-[#F3D5A5]/70 space-y-1">
+                    <p className="font-semibold text-[#A1520B]">
+                      Hint 3 · Relevant Transcript Excerpt
+                    </p>
+                    <p className="italic leading-relaxed text-[#525B6B]">
+                      “
+                      {stripLeakedTeacherPrompt(
+                        transcriptSentences.slice(0, 2).join(' ') ||
+                          (assignment.excerptText ?? '').slice(0, 220)
+                      )}
+                      ”
+                    </p>
+                  </div>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                {scaffoldingStep < 3 ? (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setScaffoldingStep((prev) => (prev === 1 ? 2 : 3))
+                    }
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#A1520B] text-white text-xs font-medium hover:bg-[#854309] cursor-pointer"
+                  >
+                    Reveal next hint ({scaffoldingStep + 1}/3)
+                  </button>
+                ) : (
+                  <span className="text-[11px] font-medium text-[#A1520B]">
+                    All 3 hints revealed. Try completing the task before running a full diagnosis.
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
 
           {(assignment.activities ?? []).map((act) => {
             const meta = ACTIVITY_TYPE_META[act.type];
@@ -2010,9 +2157,16 @@ export function ListeningWorkspace({
             >
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
-                  <span className="inline-flex px-2.5 py-1 rounded-full bg-white border border-[#B7E1DA] text-[10px] font-semibold text-[#0F766E]">
-                    Autonomous Remediation Micro-Drill
-                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="inline-flex px-2.5 py-1 rounded-full bg-white border border-[#B7E1DA] text-[10px] font-semibold text-[#0F766E]">
+                      Autonomous Remediation Micro-Drill
+                    </span>
+                    {diagnosedTag && (
+                      <span className="inline-flex px-2 py-0.5 rounded bg-[#FDF6EC] border border-[#F3D5A5] text-[10px] font-semibold text-[#A1520B] capitalize">
+                        Logged: {formatBreakdownTag(diagnosedTag)}
+                      </span>
+                    )}
+                  </div>
                   <h3 className="mt-2 text-sm font-semibold text-[#141923]">
                     Diagnosed: {microDrill.category}
                   </h3>

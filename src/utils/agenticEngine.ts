@@ -579,7 +579,7 @@ export async function adaptPassageWithAgent(params: {
 }
 
 function cleanGutenbergRawText(raw: string, mode: ListeningMode): string {
-  const targetWords = mode === 'extensive' ? 240 : 120;
+  const targetWords = mode === 'extensive' ? 520 : 135;
   const body = sanitizeSourceText(raw);
 
   const rawParagraphs = body
@@ -638,12 +638,13 @@ export async function fetchGutenbergExcerptWithTrace(
     const res = await fetch('/api/gutenberg/excerpt', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ textUrl, title }),
+      body: JSON.stringify({ textUrl, title, mode }),
     });
     const data = (await res.json()) as { excerpt?: string | null; traceNote?: string };
     if (!res.ok) return { excerpt: '', traceNote: data.traceNote };
+    const maxChars = mode === 'extensive' ? 4500 : 1200;
     const cleaned = data.excerpt
-      ? truncateAtSentenceBoundary(cleanGutenbergRawText(data.excerpt, mode), 1000)
+      ? truncateAtSentenceBoundary(cleanGutenbergRawText(data.excerpt, mode), maxChars)
       : '';
     if (
       cleaned.length >= 90 &&
@@ -773,7 +774,7 @@ export async function fetchPublicArchiveCatalog(params: {
         );
         const excerpt = truncateAtSentenceBoundary(
           cleanGutenbergRawText(fetched.excerpt, mode),
-          1000
+          mode === 'extensive' ? 4500 : 1200
         );
         if (
           excerpt.length >= 80 &&
