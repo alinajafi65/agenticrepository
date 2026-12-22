@@ -29,8 +29,9 @@ import {
   buildStudentAssignments,
   computeTaskStatus,
   filterVisibleFeedbackForStudent,
-  formatMinutesLabel,
+  formatListeningDuration,
   getStatusLabel,
+  getSubmissionSecondsListened,
 } from '../utils/studioLogic';
 
 interface StudentDashboardProps {
@@ -473,9 +474,9 @@ export function StudentDashboard({
               </p>
             </div>
             <div className="bg-white p-6">
-              <p className="text-xs text-[#525B6B] mb-1">Total Minutes Listened</p>
+              <p className="text-xs text-[#525B6B] mb-1">Total Listening Time</p>
               <p className="font-mono text-2xl font-medium text-[#141923] tabular-nums">
-                {formatMinutesLabel(totalMinutes)}
+                {formatListeningDuration(getSubmissionSecondsListened(totalMinutes))}
               </p>
             </div>
             <div className="bg-white p-6">

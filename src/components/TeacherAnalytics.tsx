@@ -36,6 +36,10 @@ import {
   isBreakdownTag,
   listProfileTags,
 } from '../utils/learnerMemory';
+import {
+  formatListeningDuration,
+  getSubmissionSecondsListened,
+} from '../utils/studioLogic';
 
 interface TeacherAnalyticsProps {
   teacherName: string;
@@ -136,10 +140,15 @@ export function TeacherAnalytics({
           (acc, s) => acc + (s.fullReplayCount ?? s.replayCount ?? 0),
           0
         ),
-        extensiveMinutes: stuSubs
-          .filter((s) => s.mode === 'extensive')
-          .reduce((acc, s) => acc + (s.minutesListened || 0), 0),
-        totalMinutes: stuSubs.reduce((acc, s) => acc + (s.minutesListened || 0), 0),
+        extensiveMinutes: Number(
+          stuSubs
+            .filter((s) => s.mode === 'extensive')
+            .reduce((acc, s) => acc + (s.minutesListened || 0), 0)
+            .toFixed(4)
+        ),
+        totalMinutes: Number(
+          stuSubs.reduce((acc, s) => acc + (s.minutesListened || 0), 0).toFixed(4)
+        ),
         averageAutoScore: avgScore,
       };
     });
@@ -314,7 +323,10 @@ export function TeacherAnalytics({
     }
   }
 
-  const totalMinutesAll = analyticsRows.reduce((acc, r) => acc + r.totalMinutes, 0);
+  const totalSecondsAll = analyticsRows.reduce(
+    (acc, r) => acc + getSubmissionSecondsListened(r.totalMinutes),
+    0
+  );
   const pendingTotal = submissions.filter((s) => s.status === 'completed').length;
 
   return (
@@ -334,7 +346,8 @@ export function TeacherAnalytics({
           </span>
           <span>·</span>
           <span>
-            Class Listening: <strong className="text-[#141923]">{totalMinutesAll} min</strong>
+            Class Listening:{' '}
+            <strong className="text-[#141923]">{formatListeningDuration(totalSecondsAll)}</strong>
           </span>
           <button
             type="button"
@@ -430,7 +443,9 @@ export function TeacherAnalytics({
                     </td>
                     <td className="py-3.5 px-4 font-mono text-xs tabular-nums">{row.totalReplays}</td>
                     <td className="py-3.5 px-4 font-mono text-xs tabular-nums">
-                      {row.totalMinutes} min ({row.extensiveMinutes}m ext)
+                      {formatListeningDuration(getSubmissionSecondsListened(row.totalMinutes))} (
+                      {formatListeningDuration(getSubmissionSecondsListened(row.extensiveMinutes))}{' '}
+                      ext)
                     </td>
                     <td className="py-3.5 px-4 font-mono text-xs tabular-nums">
                       {row.averageAutoScore !== null ? `${row.averageAutoScore}%` : 'Open-ended'}
@@ -557,7 +572,11 @@ export function TeacherAnalytics({
                 <div className="bg-white border border-[#E3E6EC] rounded-xl p-5 space-y-4">
                   <div className="border-b border-[#E3E6EC] pb-3">
                     <p className="text-xs font-mono text-[#525B6B] tabular-nums">
-                      Telemetry · {activeSubmission.minutesListened} min ·{' '}
+                      Telemetry ·{' '}
+                      {formatListeningDuration(
+                        getSubmissionSecondsListened(activeSubmission.minutesListened)
+                      )}{' '}
+                      ·{' '}
                       {(activeSubmission.fullReplayCount ?? activeSubmission.replayCount)} full{' '}
                       {(activeSubmission.fullReplayCount ?? activeSubmission.replayCount) === 1
                         ? 'replay'

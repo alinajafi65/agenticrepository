@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {
   appendTerminalPunctuation,
   buildVideoEmbedPreviewUrl,
+  buildYouTubeClipShortUrl,
+  buildYouTubeThumbnailUrl,
   buildYouTubeWatchUrl,
   findUncleanSourceIssues,
   hasMissingTerminalPunctuationOnly,
@@ -10,6 +12,10 @@ import {
   sanitizeSourceText,
   truncateAtSentenceBoundary,
 } from './sourceText';
+import {
+  formatListeningDuration,
+  getSubmissionSecondsListened,
+} from './studioLogic';
 import {
   auditCalibratedPassage,
   deterministicCefrCalibrate,
@@ -250,6 +256,18 @@ test('buildVideoEmbedPreviewUrl reflects optional start and end for YouTube and 
     buildYouTubeWatchUrl('dQw4w9WgXcQ', 90),
     'https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=90s'
   );
+  assert.equal(
+    buildYouTubeClipShortUrl('dQw4w9WgXcQ'),
+    'https://youtu.be/dQw4w9WgXcQ?t=0'
+  );
+  assert.equal(
+    buildYouTubeClipShortUrl('dQw4w9WgXcQ', 90),
+    'https://youtu.be/dQw4w9WgXcQ?t=90'
+  );
+  assert.equal(
+    buildYouTubeThumbnailUrl('dQw4w9WgXcQ'),
+    'https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg'
+  );
 });
 
 test('hasMissingTerminalPunctuationOnly and appendTerminalPunctuation repair simple missing periods', () => {
@@ -290,5 +308,20 @@ test('auditCalibratedPassage flags passages that collapse below ~65% of source w
   const proportionalIssues = auditCalibratedPassage(calibrated, source, 'B1');
   assert.ok(!proportionalIssues.some((issue) => /collapsed too much/i.test(issue)));
 });
+
+test('listening duration formatting shows exact seconds under 60s and Xm XXs at 60s+ with no 1-min floor', () => {
+  assert.equal(getSubmissionSecondsListened(0), 0);
+  assert.equal(getSubmissionSecondsListened(Number((1 / 60).toFixed(4))), 1);
+  assert.equal(getSubmissionSecondsListened(Number((12 / 60).toFixed(4))), 12);
+  assert.equal(getSubmissionSecondsListened(Number((75 / 60).toFixed(4))), 75);
+
+  assert.equal(formatListeningDuration(0), '0 sec');
+  assert.equal(formatListeningDuration(1), '1 sec');
+  assert.equal(formatListeningDuration(12), '12 sec');
+  assert.equal(formatListeningDuration(59), '59 sec');
+  assert.equal(formatListeningDuration(60), '1m 00s');
+  assert.equal(formatListeningDuration(75), '1m 15s');
+});
+
 
 

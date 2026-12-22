@@ -49,6 +49,11 @@ import {
   sentenceKeyWords,
 } from '../utils/learnerMemory';
 import { resolveStoryIllustration } from '../utils/storyMedia';
+import {
+  buildYouTubeClipShortUrl,
+  buildYouTubeThumbnailUrl,
+} from '../utils/sourceText';
+import { getSubmissionSecondsListened } from '../utils/studioLogic';
 
 interface ListeningWorkspaceProps {
   assignment: Assignment;
@@ -259,6 +264,7 @@ export function ListeningWorkspace({
   const htmlAudioRef = useRef<HTMLAudioElement | null>(null);
   const stopFlagRef = useRef<boolean>(false);
   const [isPlaying, setIsPlaying] = useState(false);
+  const [isLoadingAudio, setIsLoadingAudio] = useState(false);
   const [narratorVoice, setNarratorVoice] = useState<NarratorVoiceName>(
     (assignment.narratorVoice as NarratorVoiceName) || 'Aoede'
   );
@@ -287,9 +293,10 @@ export function ListeningWorkspace({
   );
   const [activeSentenceIdx, setActiveSentenceIdx] = useState<number>(0);
   const [loopSentenceIdx, setLoopSentenceIdx] = useState<number | null>(null);
-  const [secondsListened, setSecondsListened] = useState<number>(
-    (existingSubmission?.minutesListened ?? 0) * 60
-  );
+  const initialSecondsListened = getSubmissionSecondsListened(existingSubmission?.minutesListened);
+  const [secondsListened, setSecondsListened] = useState<number>(initialSecondsListened);
+  const accumulatedListenMsRef = useRef<number>(initialSecondsListened * 1000);
+  const activePlayStartMsRef = useRef<number | null>(null);
   const maxAudioProgressRef = useRef<number>(
     existingSubmission?.audioProgressPercent ?? 0
   );
@@ -419,8 +426,10 @@ export function ListeningWorkspace({
             const playingCode = window.YT?.PlayerState?.PLAYING ?? 1;
             const endedCode = window.YT?.PlayerState?.ENDED ?? 0;
             if (ev.data === playingCode) {
+              startActiveTimer();
               setIsPlaying(true);
             } else {
+              pauseActiveTimer();
               setIsPlaying(false);
               if (ev.data === endedCode) {
                 setFullReplayCount((c) => Math.max(1, c));
@@ -451,6 +460,7 @@ export function ListeningWorkspace({
 
     return () => {
       cancelled = true;
+      pauseActiveTimer();
       setIsPlaying(false);
       try {
         ytPlayerRef.current?.destroy();
@@ -461,13 +471,37 @@ export function ListeningWorkspace({
     };
   }, [isYouTubePlayer, videoMedia, stage, clipStart, clipEnd]);
 
+  function startActiveTimer() {
+    if (activePlayStartMsRef.current === null) {
+      activePlayStartMsRef.current = Date.now();
+    }
+  }
+
+  function pauseActiveTimer() {
+    if (activePlayStartMsRef.current !== null) {
+      accumulatedListenMsRef.current += Math.max(0, Date.now() - activePlayStartMsRef.current);
+      activePlayStartMsRef.current = null;
+    }
+    setSecondsListened(Math.round(accumulatedListenMsRef.current / 1000));
+  }
+
+  function getExactActiveSeconds(): number {
+    const liveMs =
+      activePlayStartMsRef.current !== null
+        ? Math.max(0, Date.now() - activePlayStartMsRef.current)
+        : 0;
+    return Math.max(0, Math.round((accumulatedListenMsRef.current + liveMs) / 1000));
+  }
+
   useEffect(() => {
-    if (!isPlaying) return;
     const interval = window.setInterval(() => {
-      setSecondsListened((prev) => prev + 1);
-    }, 1000);
+      if (activePlayStartMsRef.current !== null) {
+        const liveMs = Math.max(0, Date.now() - activePlayStartMsRef.current);
+        setSecondsListened(Math.round((accumulatedListenMsRef.current + liveMs) / 1000));
+      }
+    }, 500);
     return () => window.clearInterval(interval);
-  }, [isPlaying]);
+  }, []);
 
   useEffect(() => {
     return () => stopAllAudio();
@@ -475,6 +509,7 @@ export function ListeningWorkspace({
 
   function stopAllAudio() {
     stopFlagRef.current = true;
+    pauseActiveTimer();
     if (ytPlayerRef.current && ytReady) {
       try {
         ytPlayerRef.current.pauseVideo();
@@ -490,6 +525,7 @@ export function ListeningWorkspace({
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel();
     }
+    setIsLoadingAudio(false);
     setIsPlaying(false);
     setAudioSourceLabel('');
   }
@@ -501,7 +537,7 @@ export function ListeningWorkspace({
   ) {
     stopAllAudio();
     stopFlagRef.current = false;
-    setIsPlaying(true);
+    setIsLoadingAudio(true);
 
     if (playReason === 'full') {
       setFullReplayCount((c) => c + 1);
@@ -524,6 +560,29 @@ export function ListeningWorkspace({
           if (audio.duration > 0 && startSentenceIndex > 0) {
             const weight = sentenceCharWeights[startSentenceIndex];
             if (weight) audio.currentTime = weight.startRatio * audio.duration;
+          }
+        };
+
+        audio.onplaying = () => {
+          if (stopFlagRef.current) return;
+          setIsLoadingAudio(false);
+          setIsPlaying(true);
+          startActiveTimer();
+        };
+
+        audio.onpause = () => {
+          pauseActiveTimer();
+        };
+
+        audio.onwaiting = () => {
+          pauseActiveTimer();
+        };
+
+        audio.onerror = () => {
+          pauseActiveTimer();
+          if (!stopFlagRef.current) {
+            setIsLoadingAudio(false);
+            setIsPlaying(false);
           }
         };
 
@@ -556,8 +615,10 @@ export function ListeningWorkspace({
         };
 
         audio.onended = () => {
+          pauseActiveTimer();
           if (!stopFlagRef.current) {
             maxAudioProgressRef.current = 100;
+            setIsLoadingAudio(false);
             setIsPlaying(false);
             setActiveSentenceIdx(0);
             setAudioSourceLabel('');
@@ -567,10 +628,18 @@ export function ListeningWorkspace({
         audio
           .play()
           .then(() => {
-            setAudioSourceLabel(label);
+            if (!stopFlagRef.current) {
+              setIsLoadingAudio(false);
+              setIsPlaying(true);
+              setAudioSourceLabel(label);
+              startActiveTimer();
+            }
             resolve(true);
           })
-          .catch(() => resolve(false));
+          .catch(() => {
+            pauseActiveTimer();
+            resolve(false);
+          });
       });
 
     // Only stream assignment.audioUrl directly when it is NOT a TED/YouTube webpage URL
@@ -597,7 +666,9 @@ export function ListeningWorkspace({
           idx = singleSentenceLoop;
         }
         if (idx >= transcriptSentences.length) {
+          pauseActiveTimer();
           maxAudioProgressRef.current = 100;
+          setIsLoadingAudio(false);
           setIsPlaying(false);
           setActiveSentenceIdx(0);
           setAudioSourceLabel('');
@@ -619,7 +690,15 @@ export function ListeningWorkspace({
         utter.rate = Math.max(0.75, Math.min(1.4, playbackSpeed * 0.96));
         utter.pitch = 1.02;
 
+        utter.onstart = () => {
+          if (stopFlagRef.current) return;
+          setIsLoadingAudio(false);
+          setIsPlaying(true);
+          startActiveTimer();
+        };
+
         utter.onend = () => {
+          pauseActiveTimer();
           if (stopFlagRef.current) return;
           const pct = Math.min(
             100,
@@ -636,7 +715,9 @@ export function ListeningWorkspace({
           }
         };
         utter.onerror = () => {
+          pauseActiveTimer();
           if (!stopFlagRef.current) {
+            setIsLoadingAudio(false);
             setIsPlaying(false);
             setAudioSourceLabel('');
           }
@@ -647,6 +728,8 @@ export function ListeningWorkspace({
 
       speakSentence(singleSentenceLoop !== null ? singleSentenceLoop : startSentenceIndex);
     } else if (!stopFlagRef.current) {
+      pauseActiveTimer();
+      setIsLoadingAudio(false);
       setIsPlaying(false);
       setAudioSourceLabel('Audio unavailable in this browser');
     }
@@ -880,14 +963,28 @@ export function ListeningWorkspace({
     if (neuralUrl) {
       const audio = new Audio(neuralUrl);
       htmlAudioRef.current = audio;
-      audio.onended = () => setIsPlaying(false);
-      audio.onerror = () => setIsPlaying(false);
+      audio.onplaying = () => {
+        startActiveTimer();
+        setIsPlaying(true);
+      };
+      audio.onpause = () => pauseActiveTimer();
+      audio.onwaiting = () => pauseActiveTimer();
+      audio.onended = () => {
+        pauseActiveTimer();
+        setIsPlaying(false);
+      };
+      audio.onerror = () => {
+        pauseActiveTimer();
+        setIsPlaying(false);
+      };
       try {
         await audio.play();
         setAudioSourceLabel(`Remediation chunk · ${narratorVoice}`);
+        startActiveTimer();
         setIsPlaying(true);
         return;
       } catch {
+        pauseActiveTimer();
         htmlAudioRef.current = null;
       }
     }
@@ -895,8 +992,18 @@ export function ListeningWorkspace({
       const utterance = new SpeechSynthesisUtterance(phrase);
       utterance.lang = 'en-US';
       utterance.rate = Math.max(0.75, Math.min(1.2, playbackSpeed));
-      utterance.onend = () => setIsPlaying(false);
-      setIsPlaying(true);
+      utterance.onstart = () => {
+        startActiveTimer();
+        setIsPlaying(true);
+      };
+      utterance.onend = () => {
+        pauseActiveTimer();
+        setIsPlaying(false);
+      };
+      utterance.onerror = () => {
+        pauseActiveTimer();
+        setIsPlaying(false);
+      };
       setAudioSourceLabel('Remediation chunk · Browser Voice');
       window.speechSynthesis.speak(utterance);
     }
@@ -1179,7 +1286,7 @@ export function ListeningWorkspace({
         audioProgressPercent: maxAudioProgressRef.current,
         transcriptUsed: transcriptCheckedRef.current,
         playbackSpeedUsed: playbackSpeed,
-        minutesListened: Math.max(1, Math.round(secondsListened / 60)),
+        minutesListened: Number((getExactActiveSeconds() / 60).toFixed(4)),
         answers: {
           preNotes: preNotes.trim(),
           comprehension: compAnswers,
@@ -1456,7 +1563,7 @@ export function ListeningWorkspace({
                   }`}
                 >
                   <Video aria-hidden="true" className="w-3.5 h-3.5" />
-                  TED Video Player
+                  {videoMedia.kind === 'youtube' ? 'YouTube Video' : 'TED Video Player'}
                 </button>
                 <button
                   type="button"
@@ -1474,13 +1581,19 @@ export function ListeningWorkspace({
               </div>
 
               <a
-                href={videoMedia.externalUrl}
+                href={
+                  videoMedia.kind === 'youtube'
+                    ? buildYouTubeClipShortUrl(videoMedia.videoId, clipStart)
+                    : videoMedia.externalUrl
+                }
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#244372] bg-[#EDF2F8] border border-[#CBD1DC] rounded-lg hover:bg-[#DFE8F4]"
               >
                 <ExternalLink aria-hidden="true" className="w-3.5 h-3.5" />
-                Open on TED / YouTube
+                {videoMedia.kind === 'youtube'
+                  ? 'Open clip at timestamp on YouTube ↗'
+                  : 'Open on TED / YouTube'}
               </a>
             </div>
           )}
@@ -1510,29 +1623,73 @@ export function ListeningWorkspace({
                   Assigned Segment: {clipStart}s{clipEnd ? ` – ${clipEnd}s` : ' – Full Talk'}
                 </span>
               </div>
-              <p className="text-xs text-[#525B6B] bg-[#F6F7F9] border border-[#E3E6EC] rounded-lg px-3.5 py-2.5">
-                If the video embed is blocked in your browser, use{' '}
-                <a
-                  href={videoMedia.externalUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="font-medium text-[#244372] underline underline-offset-4"
-                >
-                  Open on TED / YouTube
-                </a>{' '}
-                or switch to{' '}
-                <button
-                  type="button"
-                  onClick={() => {
-                    stopAllAudio();
-                    setUseAudioFallback(true);
-                  }}
-                  className="font-medium text-[#244372] underline underline-offset-4 cursor-pointer"
-                >
-                  Read-Aloud Audio
-                </button>{' '}
-                for sentence-by-sentence looping.
-              </p>
+              {videoMedia.kind === 'youtube' ? (
+                <div className="flex flex-col sm:flex-row sm:items-center gap-3 p-3 rounded-xl bg-[#F6F7F9] border border-[#CBD1DC]">
+                  <a
+                    href={buildYouTubeClipShortUrl(videoMedia.videoId, clipStart)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="shrink-0 block w-full sm:w-32 aspect-video overflow-hidden rounded-lg border border-[#CBD1DC] bg-black"
+                  >
+                    <img
+                      src={buildYouTubeThumbnailUrl(videoMedia.videoId)}
+                      alt={`Thumbnail for ${assignment.title}`}
+                      className="w-full h-full object-cover"
+                    />
+                  </a>
+                  <div className="flex-1 min-w-0 space-y-1.5">
+                    <p className="text-xs text-[#525B6B]">
+                      If YouTube asks to sign in or shows a bot check, open the clip directly or use Read-Aloud Audio for sentence-by-sentence looping.
+                    </p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <a
+                        href={buildYouTubeClipShortUrl(videoMedia.videoId, clipStart)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#244372] bg-white border border-[#CBD1DC] rounded-lg hover:bg-[#EDF2F8]"
+                      >
+                        <ExternalLink aria-hidden="true" className="w-3.5 h-3.5" />
+                        Open clip at timestamp on YouTube ↗
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          stopAllAudio();
+                          setUseAudioFallback(true);
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-[#244372] rounded-lg hover:bg-[#1B3459] cursor-pointer"
+                      >
+                        <Headphones aria-hidden="true" className="w-3.5 h-3.5" />
+                        Read-Aloud Audio
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <p className="text-xs text-[#525B6B] bg-[#F6F7F9] border border-[#E3E6EC] rounded-lg px-3.5 py-2.5">
+                  If the video embed is blocked in your browser, use{' '}
+                  <a
+                    href={videoMedia.externalUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="font-medium text-[#244372] underline underline-offset-4"
+                  >
+                    Open on TED / YouTube
+                  </a>{' '}
+                  or switch to{' '}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      stopAllAudio();
+                      setUseAudioFallback(true);
+                    }}
+                    className="font-medium text-[#244372] underline underline-offset-4 cursor-pointer"
+                  >
+                    Read-Aloud Audio
+                  </button>{' '}
+                  for sentence-by-sentence looping.
+                </p>
+              )}
             </div>
           )}
 
@@ -1544,7 +1701,12 @@ export function ListeningWorkspace({
                   onClick={handleTogglePlay}
                   className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium text-white bg-[#244372] rounded-lg hover:bg-[#1B3459] cursor-pointer"
                 >
-                  {isPlaying ? (
+                  {isLoadingAudio ? (
+                    <>
+                      <Loader2 aria-hidden="true" className="w-4 h-4 animate-spin" />
+                      Loading Audio…
+                    </>
+                  ) : isPlaying ? (
                     <>
                       <Pause aria-hidden="true" className="w-4 h-4" />
                       {isYouTubePlayer ? 'Pause Video' : 'Pause Audio'}

@@ -55,6 +55,8 @@ import {
 import {
   appendTerminalPunctuation,
   buildVideoEmbedPreviewUrl,
+  buildYouTubeClipShortUrl,
+  buildYouTubeThumbnailUrl,
   buildYouTubeWatchUrl,
   findUncleanSourceIssues,
   hasMissingTerminalPunctuationOnly,
@@ -2430,6 +2432,45 @@ export function TeacherCoDesign({
                           allowFullScreen
                         />
                       </div>
+                      {parsedCustomVideo.kind === 'youtube' && (
+                        <div className="flex flex-col sm:flex-row sm:items-center gap-3 p-2.5 rounded-lg bg-[#F6F7F9] border border-[#CBD1DC]">
+                          <a
+                            href={buildYouTubeClipShortUrl(
+                              parsedCustomVideo.videoId,
+                              typeof parsedStartPreview === 'number'
+                                ? parsedStartPreview
+                                : undefined
+                            )}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="shrink-0 block w-full sm:w-28 aspect-video overflow-hidden rounded border border-[#CBD1DC] bg-black"
+                          >
+                            <img
+                              src={buildYouTubeThumbnailUrl(parsedCustomVideo.videoId)}
+                              alt="YouTube video thumbnail"
+                              className="w-full h-full object-cover"
+                            />
+                          </a>
+                          <div className="flex-1 min-w-0 space-y-1">
+                            <p className="text-[11px] text-[#525B6B]">
+                              If YouTube shows a sign-in or bot check, open the clip directly or use Read-Aloud Audio with your companion notes.
+                            </p>
+                            <a
+                              href={buildYouTubeClipShortUrl(
+                                parsedCustomVideo.videoId,
+                                typeof parsedStartPreview === 'number'
+                                  ? parsedStartPreview
+                                  : undefined
+                              )}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 text-[11px] font-medium text-[#244372] hover:text-[#141923] underline underline-offset-2"
+                            >
+                              Open clip at timestamp on YouTube ↗
+                            </a>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
@@ -2653,15 +2694,46 @@ export function TeacherCoDesign({
                       </div>
 
                       {isTed && isPreviewing && previewEmbedSrc ? (
-                        <div className="w-full aspect-video rounded-lg overflow-hidden border border-[#CBD1DC] bg-black">
-                          <iframe
-                            title={`Preview: ${item.title}`}
-                            src={previewEmbedSrc}
-                            referrerPolicy="strict-origin-when-cross-origin"
-                            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                            allowFullScreen
-                            className="w-full h-full border-0"
-                          />
+                        <div className="space-y-2">
+                          <div className="w-full aspect-video rounded-lg overflow-hidden border border-[#CBD1DC] bg-black">
+                            <iframe
+                              title={`Preview: ${item.title}`}
+                              src={previewEmbedSrc}
+                              referrerPolicy="strict-origin-when-cross-origin"
+                              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                              allowFullScreen
+                              className="w-full h-full border-0"
+                            />
+                          </div>
+                          {item.videoId && (
+                            <div className="flex items-center gap-2.5 p-2 rounded-lg bg-[#F6F7F9] border border-[#CBD1DC]">
+                              <a
+                                href={buildYouTubeClipShortUrl(item.videoId, item.startSeconds)}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="shrink-0 block w-24 aspect-video overflow-hidden rounded border border-[#CBD1DC] bg-black"
+                              >
+                                <img
+                                  src={buildYouTubeThumbnailUrl(item.videoId)}
+                                  alt={`Thumbnail for ${item.title}`}
+                                  className="w-full h-full object-cover"
+                                />
+                              </a>
+                              <div className="min-w-0 flex-1 space-y-0.5">
+                                <p className="text-[11px] text-[#525B6B] leading-snug">
+                                  Blocked by a sign-in or bot wall? Open directly or use Read-Aloud Audio inside the lesson.
+                                </p>
+                                <a
+                                  href={buildYouTubeClipShortUrl(item.videoId, item.startSeconds)}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex text-[11px] font-medium text-[#244372] hover:text-[#141923] underline underline-offset-2"
+                                >
+                                  Open clip at timestamp on YouTube ↗
+                                </a>
+                              </div>
+                            </div>
+                          )}
                         </div>
                       ) : (
                         <BookJacketCover

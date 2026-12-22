@@ -256,8 +256,8 @@ export function computeStudentAnalytics(
         feedbackReadyCount,
         pendingReviewCount,
         totalReplays,
-        extensiveMinutes: Math.round(extensiveMinutes),
-        totalMinutes: Math.round(totalMinutes),
+        extensiveMinutes: Number(extensiveMinutes.toFixed(4)),
+        totalMinutes: Number(totalMinutes.toFixed(4)),
         averageAutoScore:
           scored.length > 0
             ? Math.round(scored.reduce((sum, s) => sum + s.autoScore, 0) / scored.length)
@@ -330,6 +330,24 @@ export function formatMinutesLabel(minutes: number): string {
   const hrs = Math.floor(minutes / 60);
   const rem = Math.round(minutes % 60);
   return rem === 0 ? `${hrs} hr` : `${hrs} hr ${rem} min`;
+}
+
+export function getSubmissionSecondsListened(minutesListened: number | undefined): number {
+  if (typeof minutesListened !== 'number' || !Number.isFinite(minutesListened) || minutesListened <= 0) {
+    return 0;
+  }
+  return Math.max(0, Math.round(minutesListened * 60));
+}
+
+export function formatListeningDuration(totalSeconds: number): string {
+  if (!Number.isFinite(totalSeconds) || totalSeconds <= 0) return '0 sec';
+  const rounded = Math.round(totalSeconds);
+  if (rounded < 60) {
+    return `${rounded} sec`;
+  }
+  const mins = Math.floor(rounded / 60);
+  const secs = rounded % 60;
+  return `${mins}m ${String(secs).padStart(2, '0')}s`;
 }
 
 export function formatClock(seconds: number): string {

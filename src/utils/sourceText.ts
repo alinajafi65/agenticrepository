@@ -330,3 +330,16 @@ export function buildYouTubeWatchUrl(videoId: string, startSeconds?: number): st
   }
   return `https://www.youtube.com/watch?${params.toString()}`;
 }
+
+export function buildYouTubeClipShortUrl(videoId: string, startSeconds?: number): string {
+  const cleanStart =
+    typeof startSeconds === 'number' && Number.isFinite(startSeconds) && startSeconds > 0
+      ? Math.floor(startSeconds)
+      : 0;
+  return `https://youtu.be/${videoId}?t=${cleanStart}`;
+}
+
+export function buildYouTubeThumbnailUrl(videoId: string): string {
+  return `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+}
+
