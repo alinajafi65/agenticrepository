@@ -27,6 +27,7 @@ import {
   type Submission,
 } from '../types';
 import {
+  createLocalRemediationDrill,
   generateSlaDiagnosticDraft,
   getOrCreateNeuralAudioUrl,
   lookupContextualWordDefinition,
@@ -750,40 +751,69 @@ export function ListeningWorkspace({
 
   async function runLearnerDiagnosis(scorePercent?: number, steering?: string) {
     setDiagnosing(true);
-    try {
-      const responses: Record<string, string> = {
-        ...compAnswers,
-        ...clozeAnswers,
-        gist: gistAnswer,
-        mainIdea: mainIdeaAnswer,
-        reflection: reflectionAnswer,
-        ...(preNotes ? { preNotes } : {}),
-        ...customAnswers,
-      };
-      const result = await runAgenticPedagogyPipeline({
+    const responses: Record<string, string> = {
+      ...compAnswers,
+      ...clozeAnswers,
+      gist: gistAnswer,
+      mainIdea: mainIdeaAnswer,
+      reflection: reflectionAnswer,
+      ...(preNotes ? { preNotes } : {}),
+      ...customAnswers,
+    };
+    const effectiveScore =
+      scorePercent ??
+      (existingSubmission?.autoScore !== undefined && existingSubmission.autoScore >= 0
+        ? existingSubmission.autoScore
+        : getCurrentObjectiveScore());
+    const buildLocalFallback = () =>
+      createLocalRemediationDrill({
         text: assignment.excerptText,
-        title: assignment.title,
-        author: assignment.author,
         cefrLevel: assignment.cefrLevel,
-        mode: assignment.mode,
-        topic: assignment.topic,
         responses,
         activities: assignment.activities,
-        scorePercent:
-          scorePercent ??
-          (existingSubmission?.autoScore !== undefined && existingSubmission.autoScore >= 0
-            ? existingSubmission.autoScore
-            : getCurrentObjectiveScore()),
+        scorePercent: effectiveScore,
         replayCount: fullReplayCount,
-        steeringDirectives: steering,
+        steering,
       });
-      setMicroDrill(result.diagnostic);
-      setQuickCheckAnswer('');
-      setQuickCheckPassed(null);
+    let fallbackTimer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const result = await Promise.race([
+        runAgenticPedagogyPipeline({
+          text: assignment.excerptText,
+          title: assignment.title,
+          author: assignment.author,
+          cefrLevel: assignment.cefrLevel,
+          mode: assignment.mode,
+          topic: assignment.topic,
+          responses,
+          activities: assignment.activities,
+          scorePercent: effectiveScore,
+          replayCount: fullReplayCount,
+          steeringDirectives: steering,
+        }),
+        new Promise<null>((resolve) => {
+          fallbackTimer = setTimeout(() => resolve(null), 8000);
+        }),
+      ]);
+      const diagnostic = result?.diagnostic ?? buildLocalFallback();
+      setMicroDrill(diagnostic);
       setSubmittedNotice(
-        `Agent diagnosis complete: ${result.diagnostic.category}. Review the micro-drill below.`
+        result
+          ? `Agent diagnosis complete: ${diagnostic.category}. Review the micro-drill below.`
+          : `Local diagnosis ready: ${diagnostic.category}. Review the micro-drill below.`
+      );
+    } catch {
+      const fallback = buildLocalFallback();
+      setMicroDrill(fallback);
+      setSubmittedNotice(
+        `Local diagnosis ready: ${fallback.category}. Review the micro-drill below.`
       );
     } finally {
+      if (fallbackTimer !== undefined) clearTimeout(fallbackTimer);
+      setQuickCheckAnswer('');
+      setQuickCheckPassed(null);
+      setQuickCheckFeedback('');
+      setQuickCheckRubric(null);
       setDiagnosing(false);
     }
   }

@@ -371,6 +371,32 @@ function expandEmDashesForElementary(sentence: string): string {
   });
 }
 
+const SAFE_CLAUSE_BOUNDARY_PATTERNS: RegExp[] = [
+  /,\s+and\s+/i,
+  /,\s+but\s+/i,
+  /;\s+/,
+  /:\s+/,
+];
+
+function splitAtClauseBoundary(sentence: string): string[] | null {
+  const cleaned = sentence.trim();
+  for (const pattern of SAFE_CLAUSE_BOUNDARY_PATTERNS) {
+    const match = pattern.exec(cleaned);
+    if (!match || match.index === undefined) continue;
+    const left = cleaned.slice(0, match.index).trim();
+    const right = cleaned.slice(match.index + match[0].length).trim();
+    const leftWords = left.split(/\s+/).filter(Boolean);
+    const rightWords = right.split(/\s+/).filter(Boolean);
+    if (leftWords.length < 4 || rightWords.length < 4) continue;
+    if (/^(?:that|which|who)\b/i.test(right)) continue;
+    return [
+      ensureTerminalPunctuation(left),
+      ensureTerminalPunctuation(capitalizeFirst(right)),
+    ];
+  }
+  return null;
+}
+
 function splitLongSentenceForElementary(sentence: string, maxWords: number): string[] {
   const expanded = expandEmDashesForElementary(sentence);
   if (expanded !== sentence) {
@@ -387,51 +413,12 @@ function splitLongSentenceForElementary(sentence: string, maxWords: number): str
     return [ensureTerminalPunctuation(cleaned)];
   }
 
-  const splitPatterns: RegExp[] = [
-    /;\s+/,
-    /:\s+/,
-    /,\s+(who|which|that|where|when|whose)\s+/i,
-    /\s+(who|which|that|where|when|whose)\s+/i,
-    /,\s+(and|but|or|nor|for|so|yet)\s+/i,
-    /\s+(and|but|or|nor|for|so|yet)\s+/i,
-  ];
-
-  for (const regex of splitPatterns) {
-    const match = regex.exec(cleaned);
-    if (match && match.index !== undefined) {
-      const left = cleaned.slice(0, match.index).trim();
-      const connector = match[1];
-      const rightContent = cleaned.slice(match.index + match[0].length).trim();
-      const right = connector ? `${connector} ${rightContent}` : rightContent;
-      const leftWords = left.split(/\s+/).filter(Boolean);
-      const rightWords = right.split(/\s+/).filter(Boolean);
-      const isCoordinatingConjunction =
-        typeof connector === 'string' &&
-        /^(?:and|but|or|nor|for|so|yet)$/i.test(connector);
-      const beginsIndependentClause =
-        /^(?:(?:I|you|he|she|it|we|they|there|this|that)\s+\w+|(?:the|a|an)\s+\w+\s+(?:is|are|was|were|has|have|had|does|do|did|can|could|will|would|should|may|might|must|[a-z]+s\b|[a-z]+ed\b))/i.test(
-          rightContent
-        );
-      if (isCoordinatingConjunction && !beginsIndependentClause) continue;
-      if (leftWords.length >= 3 && rightWords.length >= 3) {
-        return [
-          ...splitLongSentenceForElementary(ensureTerminalPunctuation(left), maxWords),
-          ...splitLongSentenceForElementary(
-            ensureTerminalPunctuation(capitalizeFirst(right)),
-            maxWords
-          ),
-        ];
-      }
-    }
+  const boundary = splitAtClauseBoundary(cleaned);
+  if (boundary) {
+    return boundary.flatMap((part) => splitLongSentenceForElementary(part, maxWords));
   }
 
   return [ensureTerminalPunctuation(cleaned)];
-}
-
-function beginsIndependentClause(text: string): boolean {
-  return /^(?:(?:I|you|he|she|it|we|they|there|this|that)\s+\w+|(?:(?:the|a|an)\s+)?\w+(?:\s+\w+)?\s+(?:is|are|was|were|has|have|had|does|do|did|can|could|will|would|should|may|might|must|[a-z]+s\b|[a-z]+ed\b))/i.test(
-    text
-  );
 }
 
 function splitElementarySentenceForRepair(sentence: string, maxWords: number): string[] {
@@ -440,82 +427,11 @@ function splitElementarySentenceForRepair(sentence: string, maxWords: number): s
     return [ensureTerminalPunctuation(cleaned)];
   }
 
-  const clauses = [
-    { pattern: /\s+(and|but|or|so)\s+/i, kind: 'coordinate' },
-    { pattern: /,\s*(because|when|whether)\s+/i, kind: 'subordinate' },
-    { pattern: /\s+(because|when|whether)\s+/i, kind: 'subordinate' },
-    { pattern: /,\s*(where|which|that)\s+/i, kind: 'relative' },
-    { pattern: /\s+(where|which|that)\s+/i, kind: 'relative' },
-    { pattern: /\s+(depending(?:\s+\w+)?\s+on)\s+/i, kind: 'depending' },
-  ] as const;
-
-  for (const { pattern, kind } of clauses) {
-    const match = pattern.exec(cleaned);
-    if (!match || match.index === undefined) continue;
-
-    const left = cleaned.slice(0, match.index).trim().replace(/[,;:]+$/, '');
-    const connector = match[1].toLowerCase();
-    const rightContent = cleaned.slice(match.index + match[0].length).trim();
-    const leftWords = left.split(/\s+/).filter(Boolean);
-    const rightWords = rightContent.split(/\s+/).filter(Boolean);
-    if (leftWords.length < 5 || rightWords.length < 5) continue;
-
-    if (kind === 'coordinate') {
-      if (!beginsIndependentClause(rightContent)) continue;
-      return [
-        ...splitElementarySentenceForRepair(ensureTerminalPunctuation(left), maxWords),
-        ...splitElementarySentenceForRepair(
-          ensureTerminalPunctuation(capitalizeFirst(rightContent)),
-          maxWords
-        ),
-      ];
-    }
-
-    if (kind === 'subordinate') {
-      if (!beginsIndependentClause(rightContent)) continue;
-      return [
-        ...splitElementarySentenceForRepair(
-          ensureTerminalPunctuation(rightContent),
-          maxWords
-        ),
-        ...splitElementarySentenceForRepair(
-          ensureTerminalPunctuation(capitalizeFirst(left)),
-          maxWords
-        ),
-      ];
-    }
-
-    if (kind === 'depending') {
-      return [
-        ...splitElementarySentenceForRepair(ensureTerminalPunctuation(left), maxWords),
-        ...splitElementarySentenceForRepair(
-          ensureTerminalPunctuation(`It depends on ${rightContent}`),
-          maxWords
-        ),
-      ];
-    }
-
-    if (connector === 'where') {
-      return [
-        ...splitElementarySentenceForRepair(ensureTerminalPunctuation(left), maxWords),
-        ...splitElementarySentenceForRepair(
-          ensureTerminalPunctuation(`${capitalizeFirst(rightContent)} there`),
-          maxWords
-        ),
-      ];
-    }
-
-    const relativeClause = /^(?:is|are|was|were|has|have|had|does|do|did|can|could|will|would|should|may|might|must|[a-z]+s\b|[a-z]+ed\b)/i.test(
-      rightContent
-    )
-      ? `It ${rightContent}`
-      : rightContent;
+  const boundary = splitAtClauseBoundary(cleaned);
+  if (boundary) {
     return [
-      ...splitElementarySentenceForRepair(ensureTerminalPunctuation(left), maxWords),
-      ...splitElementarySentenceForRepair(
-        ensureTerminalPunctuation(capitalizeFirst(relativeClause)),
-        maxWords
-      ),
+      ...splitElementarySentenceForRepair(boundary[0], maxWords),
+      ...splitElementarySentenceForRepair(boundary[1], maxWords),
     ];
   }
 
@@ -1933,7 +1849,7 @@ function averageSentenceLength(text: string): number {
 export const CEFR_SENTENCE_BANDS: Record<CefrLevel, { min: number; max: number }> = {
   A1: { min: 5, max: 9 },
   A2: { min: 5, max: 9 },
-  B1: { min: 8, max: 14 },
+  B1: { min: 8, max: 16 },
   B2: { min: 10, max: 18 },
   C1: { min: 12, max: 22 },
   C2: { min: 14, max: 28 },
@@ -1942,20 +1858,13 @@ export const CEFR_SENTENCE_BANDS: Record<CefrLevel, { min: number; max: number }
 function forceSplitLongSentence(sentence: string, maxWords: number): string[] {
   const cleaned = sentence.trim();
   if (!cleaned) return [];
-  const guided = splitLongSentenceForElementary(cleaned, maxWords);
-  const pieces: string[] = [];
-  for (const piece of guided) {
-    const words = piece.trim().split(/\s+/).filter(Boolean);
-    if (words.length <= maxWords) {
-      pieces.push(ensureTerminalPunctuation(piece.trim()));
-      continue;
-    }
-    const left = words.slice(0, maxWords).join(' ');
-    const right = capitalizeFirst(words.slice(maxWords).join(' '));
-    pieces.push(ensureTerminalPunctuation(left));
-    pieces.push(...forceSplitLongSentence(right, maxWords));
-  }
-  return pieces;
+  const boundary = splitAtClauseBoundary(cleaned);
+  if (!boundary) return [ensureTerminalPunctuation(cleaned)];
+  return boundary.flatMap((part) =>
+    part.trim().split(/\s+/).filter(Boolean).length > maxWords
+      ? forceSplitLongSentence(part, maxWords)
+      : [ensureTerminalPunctuation(part)]
+  );
 }
 
 export function constrainAverageSentenceLength(text: string, maxWords: number): string {
@@ -2070,6 +1979,18 @@ function createAdaptiveMicroDrill(params: {
     recommendedDirection,
     recommendedCefr: CEFR_ORDER[recommendedIndex],
   };
+}
+
+export function createLocalRemediationDrill(params: {
+  text: string;
+  cefrLevel: CefrLevel;
+  responses?: Record<string, string>;
+  activities?: ActivityBlock[];
+  scorePercent?: number;
+  replayCount?: number;
+  steering?: string;
+}): AdaptiveMicroDrill {
+  return createAdaptiveMicroDrill(params);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
