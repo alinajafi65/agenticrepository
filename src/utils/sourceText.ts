@@ -237,3 +237,89 @@ export function truncateAtSentenceBoundary(text: string, maxLength: number): str
   if (end) return normalized.slice(0, (end.index ?? 0) + end[0].length).trim();
   return '';
 }
+
+const MISSING_PUNCTUATION_ISSUE =
+  'The passage ends mid-clause or without terminal punctuation.';
+const DANGLING_CLAUSE_END_RE =
+  /\b(?:and|but|because|although|which|that|when|while|if|to|of|with|for),?\s*$/i;
+
+export function hasMissingTerminalPunctuationOnly(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  const issues = findUncleanSourceIssues(trimmed);
+  if (issues.length !== 1 || issues[0] !== MISSING_PUNCTUATION_ISSUE) return false;
+  if (/[.!?]["'’”)]*\s*$/.test(trimmed)) return false;
+  if (DANGLING_CLAUSE_END_RE.test(trimmed)) return false;
+  return true;
+}
+
+export function appendTerminalPunctuation(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return trimmed;
+  if (/[.!?]["'’”)]*$/.test(trimmed)) return trimmed;
+  const withoutTrailingSep = trimmed.replace(/[,;:\s]+$/, '');
+  return `${withoutTrailingSep}.`;
+}
+
+/**
+ * Parses clip timestamp input accepting blank (undefined), raw seconds (e.g. "90"),
+ * mm:ss (e.g. "1:30"), or hh:mm:ss (e.g. "1:02:03"). Returns null for invalid input.
+ */
+export function parseClipTimeInput(raw: string): number | undefined | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+
+  if (/^\d+$/.test(trimmed)) {
+    const secs = Number.parseInt(trimmed, 10);
+    return Number.isFinite(secs) && secs >= 0 ? secs : null;
+  }
+
+  const mmss = trimmed.match(/^(\d+):([0-5]?\d)$/);
+  if (mmss) {
+    const mins = Number.parseInt(mmss[1], 10);
+    const secs = Number.parseInt(mmss[2], 10);
+    if (!Number.isFinite(mins) || !Number.isFinite(secs)) return null;
+    return mins * 60 + secs;
+  }
+
+  const hhmmss = trimmed.match(/^(\d+):([0-5]?\d):([0-5]?\d)$/);
+  if (hhmmss) {
+    const hrs = Number.parseInt(hhmmss[1], 10);
+    const mins = Number.parseInt(hhmmss[2], 10);
+    const secs = Number.parseInt(hhmmss[3], 10);
+    if (!Number.isFinite(hrs) || !Number.isFinite(mins) || !Number.isFinite(secs)) {
+      return null;
+    }
+    return hrs * 3600 + mins * 60 + secs;
+  }
+
+  return null;
+}
+
+export function buildVideoEmbedPreviewUrl(
+  parsed:
+    | { kind: 'youtube'; videoId: string }
+    | { kind: 'ted_talk'; embedUrl: string },
+  startSeconds?: number,
+  endSeconds?: number
+): string {
+  if (parsed.kind === 'ted_talk') {
+    return parsed.embedUrl;
+  }
+  const params = new URLSearchParams();
+  if (typeof startSeconds === 'number' && Number.isFinite(startSeconds) && startSeconds > 0) {
+    params.set('start', String(Math.floor(startSeconds)));
+  }
+  if (
+    typeof endSeconds === 'number' &&
+    Number.isFinite(endSeconds) &&
+    endSeconds > 0 &&
+    (typeof startSeconds !== 'number' || endSeconds > startSeconds)
+  ) {
+    params.set('end', String(Math.floor(endSeconds)));
+  }
+  params.set('rel', '0');
+  params.set('cc_load_policy', '1');
+  return `https://www.youtube-nocookie.com/embed/${parsed.videoId}?${params.toString()}`;
+}
+

@@ -1,6 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { findUncleanSourceIssues, sanitizeSourceText, truncateAtSentenceBoundary } from './sourceText';
+import {
+  appendTerminalPunctuation,
+  buildVideoEmbedPreviewUrl,
+  findUncleanSourceIssues,
+  hasMissingTerminalPunctuationOnly,
+  parseClipTimeInput,
+  sanitizeSourceText,
+  truncateAtSentenceBoundary,
+} from './sourceText';
 import {
   deterministicCefrCalibrate,
   fetchGutenbergExcerptWithTrace,
@@ -195,3 +203,64 @@ test('Critic flags unclean indexes, archive markers, and incomplete endings', ()
     );
   }
 });
+
+test('parseClipTimeInput accepts blank, seconds, mm:ss, and hh:mm:ss and rejects invalid input', () => {
+  assert.equal(parseClipTimeInput(''), undefined);
+  assert.equal(parseClipTimeInput('   '), undefined);
+  assert.equal(parseClipTimeInput('0'), 0);
+  assert.equal(parseClipTimeInput('90'), 90);
+  assert.equal(parseClipTimeInput('1:30'), 90);
+  assert.equal(parseClipTimeInput('02:05'), 125);
+  assert.equal(parseClipTimeInput('1:02:03'), 3723);
+  assert.equal(parseClipTimeInput('1:99'), null);
+  assert.equal(parseClipTimeInput('-5'), null);
+  assert.equal(parseClipTimeInput('abc'), null);
+});
+
+test('buildVideoEmbedPreviewUrl reflects optional start and end for YouTube and preserves TED URL', () => {
+  const ytFull = buildVideoEmbedPreviewUrl({ kind: 'youtube', videoId: 'dQw4w9WgXcQ' });
+  assert.equal(ytFull, 'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?rel=0&cc_load_policy=1');
+
+  const ytClip = buildVideoEmbedPreviewUrl({ kind: 'youtube', videoId: 'dQw4w9WgXcQ' }, 90, 240);
+  assert.equal(
+    ytClip,
+    'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?start=90&end=240&rel=0&cc_load_policy=1'
+  );
+
+  const ytStartOnly = buildVideoEmbedPreviewUrl({ kind: 'youtube', videoId: 'dQw4w9WgXcQ' }, 30);
+  assert.equal(
+    ytStartOnly,
+    'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?start=30&rel=0&cc_load_policy=1'
+  );
+
+  const ted = buildVideoEmbedPreviewUrl(
+    { kind: 'ted_talk', embedUrl: 'https://embed.ted.com/talks/matt_cutts_try_something_new' },
+    30,
+    90
+  );
+  assert.equal(ted, 'https://embed.ted.com/talks/matt_cutts_try_something_new');
+});
+
+test('hasMissingTerminalPunctuationOnly and appendTerminalPunctuation repair simple missing periods', () => {
+  assert.equal(
+    hasMissingTerminalPunctuationOnly('Today we explored how ocean currents warm coastal cities'),
+    true
+  );
+  assert.equal(
+    appendTerminalPunctuation('Today we explored how ocean currents warm coastal cities'),
+    'Today we explored how ocean currents warm coastal cities.'
+  );
+  assert.equal(
+    hasMissingTerminalPunctuationOnly('Today we walked along the coast and'),
+    false
+  );
+  assert.equal(
+    hasMissingTerminalPunctuationOnly('Produced by Project Gutenberg'),
+    false
+  );
+  assert.equal(
+    appendTerminalPunctuation('Already complete.'),
+    'Already complete.'
+  );
+});
+

@@ -52,7 +52,14 @@ import {
   type AgentTraceStep,
   type NarratorVoiceName,
 } from '../utils/agenticEngine';
-import { findUncleanSourceIssues, sanitizeSourceText } from '../utils/sourceText';
+import {
+  appendTerminalPunctuation,
+  buildVideoEmbedPreviewUrl,
+  findUncleanSourceIssues,
+  hasMissingTerminalPunctuationOnly,
+  parseClipTimeInput,
+  sanitizeSourceText,
+} from '../utils/sourceText';
 import { resolveStoryIllustration } from '../utils/storyMedia';
 import { getVerifiedClassicExcerpt } from '../utils/archiveFallback';
 import {
@@ -632,9 +639,10 @@ export function TeacherCoDesign({
   const [customTitle, setCustomTitle] = useState<string>('');
   const [customTopic, setCustomTopic] = useState<string>('');
   const [customYoutubeUrl, setCustomYoutubeUrl] = useState<string>('');
-  const [customStartSec, setCustomStartSec] = useState<number>(0);
-  const [customEndSec, setCustomEndSec] = useState<number>(240);
+  const [customStartInput, setCustomStartInput] = useState<string>('');
+  const [customEndInput, setCustomEndInput] = useState<string>('');
   const [customScript, setCustomScript] = useState<string>('');
+  const [customInlineError, setCustomInlineError] = useState<string | null>(null);
 
   const [selectedPassage, setSelectedPassage] = useState<AudiobookOption | null>(null);
   const [adaptingScript, setAdaptingScript] = useState<boolean>(false);
@@ -1245,8 +1253,47 @@ export function TeacherCoDesign({
 
   function handleUseCustomScript() {
     if (!customTitle.trim() || !customScript.trim()) return;
+    setCustomInlineError(null);
+
     const parsedVideo = parseCustomVideoLink(customYoutubeUrl);
     const isVideo = Boolean(parsedVideo);
+
+    const parsedStart = parseClipTimeInput(customStartInput);
+    const parsedEnd = parseClipTimeInput(customEndInput);
+    if (isVideo) {
+      if (parsedStart === null) {
+        setCustomInlineError('Clip Start must be blank, seconds (e.g. 90), or mm:ss (e.g. 1:30).');
+        return;
+      }
+      if (parsedEnd === null) {
+        setCustomInlineError('Clip End must be blank, seconds (e.g. 240), or mm:ss (e.g. 4:00).');
+        return;
+      }
+      if (
+        typeof parsedEnd === 'number' &&
+        typeof parsedStart === 'number' &&
+        parsedEnd <= parsedStart
+      ) {
+        setCustomInlineError('Clip End must be greater than Clip Start.');
+        return;
+      }
+    }
+
+    const cleanedScript = sanitizeSourceText(customScript);
+    const scriptIssues = findUncleanSourceIssues(cleanedScript);
+    if (scriptIssues.length > 0) {
+      setCustomInlineError(scriptIssues[0]);
+      return;
+    }
+
+    const effectiveStart =
+      typeof parsedStart === 'number' ? Math.max(0, parsedStart) : undefined;
+    const effectiveEnd =
+      typeof parsedEnd === 'number' &&
+      parsedEnd > (effectiveStart ?? 0)
+        ? parsedEnd
+        : undefined;
+
     const id = isVideo ? `ted_custom_${Date.now()}` : `custom_${Date.now()}`;
 
     const customOption: AudiobookOption = {
@@ -1256,7 +1303,11 @@ export function TeacherCoDesign({
       cefrLevel,
       mode,
       durationMinutes: isVideo
-        ? Math.max(1, Math.round(Math.max(60, customEndSec - customStartSec) / 60))
+        ? typeof effectiveEnd === 'number'
+          ? Math.max(1, Math.round(Math.max(60, effectiveEnd - (effectiveStart ?? 0)) / 60))
+          : mode === 'intensive'
+            ? 3
+            : 6
         : mode === 'intensive'
           ? 3
           : 6,
@@ -1267,8 +1318,8 @@ export function TeacherCoDesign({
             ? parsedVideo.tedUrl
             : '',
       videoId: parsedVideo?.kind === 'youtube' ? parsedVideo.videoId : undefined,
-      startSeconds: isVideo ? Math.max(0, customStartSec) : undefined,
-      endSeconds: isVideo && customEndSec > customStartSec ? customEndSec : undefined,
+      startSeconds: isVideo ? effectiveStart : undefined,
+      endSeconds: isVideo ? effectiveEnd : undefined,
       illustrationUrl:
         parsedVideo?.kind === 'youtube'
           ? `https://i.ytimg.com/vi/${parsedVideo.videoId}/hqdefault.jpg`
@@ -1281,11 +1332,12 @@ export function TeacherCoDesign({
       sourceLabel: isVideo ? `TED / YouTube Clip · ${cefrLevel}` : `Teacher Script · ${cefrLevel}`,
       sourceType: isVideo ? 'ted' : 'custom',
       attribution: isVideo ? 'Embedded TED / YouTube Video' : undefined,
-      description: customScript.trim(),
-      excerptText: customScript.trim(),
+      description: cleanedScript,
+      excerptText: cleanedScript,
       topicMatch: customTopic.trim() || 'Classroom Listening',
     };
     setShowCustomForm(false);
+    setCustomInlineError(null);
     handleSelectPassage(customOption);
   }
 
@@ -2186,93 +2238,231 @@ export function TeacherCoDesign({
             </div>
           )}
 
-          {showCustomForm && (
-            <div className="bg-white border border-[#244372]/30 rounded-xl p-5 space-y-4">
-              <h3 className="font-display text-lg font-semibold text-[#141923]">
-                Create Lesson from Custom Script or TED / YouTube Video Link
-              </h3>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <input
-                  type="text"
-                  value={customTitle}
-                  onChange={(e) => setCustomTitle(e.target.value)}
-                  placeholder="Lesson Title (e.g., How to Speak So People Listen)"
-                  className="h-9 px-3 rounded-lg border border-[#CBD1DC] text-sm"
-                />
-                <input
-                  type="text"
-                  value={customTopic}
-                  onChange={(e) => setCustomTopic(e.target.value)}
-                  placeholder="Topic Tag (e.g., Public Speaking & Prosody)"
-                  className="h-9 px-3 rounded-lg border border-[#CBD1DC] text-sm"
-                />
-              </div>
+          {showCustomForm && (() => {
+            const parsedCustomVideo = parseCustomVideoLink(customYoutubeUrl);
+            const parsedStartPreview = parseClipTimeInput(customStartInput);
+            const parsedEndPreview = parseClipTimeInput(customEndInput);
+            const startValid = parsedStartPreview !== null;
+            const endValid = parsedEndPreview !== null;
+            const rangeInvalid =
+              startValid &&
+              endValid &&
+              typeof parsedStartPreview === 'number' &&
+              typeof parsedEndPreview === 'number' &&
+              parsedEndPreview <= parsedStartPreview;
+            const previewSrc = parsedCustomVideo
+              ? buildVideoEmbedPreviewUrl(
+                  parsedCustomVideo,
+                  startValid ? parsedStartPreview : undefined,
+                  endValid && !rangeInvalid ? parsedEndPreview : undefined
+                )
+              : null;
+            const cleanedCustomPreview = customScript.trim()
+              ? sanitizeSourceText(customScript)
+              : '';
+            const liveScriptIssues = cleanedCustomPreview
+              ? findUncleanSourceIssues(cleanedCustomPreview)
+              : [];
+            const needsPunctuationFix = cleanedCustomPreview
+              ? hasMissingTerminalPunctuationOnly(cleanedCustomPreview)
+              : false;
 
-              <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-center bg-[#F6F7F9] p-3 rounded-lg border border-[#E3E6EC]">
-                <div className="sm:col-span-6">
-                  <label className="block text-[11px] font-medium text-[#525B6B] mb-1">
-                    Optional TED or YouTube URL (leave blank for audio-only script)
-                  </label>
+            return (
+              <div className="bg-white border border-[#244372]/30 rounded-xl p-5 space-y-4">
+                <h3 className="font-display text-lg font-semibold text-[#141923]">
+                  Create Lesson from Custom Script or TED / YouTube Video Link
+                </h3>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <input
-                    type="url"
-                    value={customYoutubeUrl}
-                    onChange={(e) => setCustomYoutubeUrl(e.target.value)}
-                    placeholder="https://www.ted.com/talks/... or https://www.youtube.com/watch?v=..."
-                    className="w-full h-8 px-2.5 rounded bg-white border border-[#CBD1DC] text-xs"
+                    type="text"
+                    value={customTitle}
+                    onChange={(e) => setCustomTitle(e.target.value)}
+                    placeholder="Lesson Title (e.g., How to Speak So People Listen)"
+                    className="h-9 px-3 rounded-lg border border-[#CBD1DC] text-sm"
+                  />
+                  <input
+                    type="text"
+                    value={customTopic}
+                    onChange={(e) => setCustomTopic(e.target.value)}
+                    placeholder="Topic Tag (e.g., Public Speaking & Prosody)"
+                    className="h-9 px-3 rounded-lg border border-[#CBD1DC] text-sm"
                   />
                 </div>
-                <div className="sm:col-span-3">
-                  <label className="block text-[11px] font-medium text-[#525B6B] mb-1">
-                    Clip Start (seconds)
-                  </label>
-                  <input
-                    type="number"
-                    min={0}
-                    value={customStartSec}
-                    onChange={(e) => setCustomStartSec(Math.max(0, Number(e.target.value)))}
-                    className="w-full h-8 px-2.5 rounded bg-white border border-[#CBD1DC] text-xs font-mono"
-                  />
-                </div>
-                <div className="sm:col-span-3">
-                  <label className="block text-[11px] font-medium text-[#525B6B] mb-1">
-                    Clip End (seconds)
-                  </label>
-                  <input
-                    type="number"
-                    min={10}
-                    value={customEndSec}
-                    onChange={(e) => setCustomEndSec(Math.max(10, Number(e.target.value)))}
-                    className="w-full h-8 px-2.5 rounded bg-white border border-[#CBD1DC] text-xs font-mono"
-                  />
-                </div>
-              </div>
 
-              <textarea
-                rows={4}
-                value={customScript}
-                onChange={(e) => setCustomScript(e.target.value)}
-                placeholder="Paste your companion study summary, key points, or teacher-authored script here..."
-                className="w-full p-3 rounded-lg border border-[#CBD1DC] text-sm"
-              />
-              <div className="flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setShowCustomForm(false)}
-                  className="px-3.5 py-2 text-xs text-[#525B6B] cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  disabled={!customTitle.trim() || !customScript.trim()}
-                  onClick={handleUseCustomScript}
-                  className="px-4 py-2 text-xs font-medium text-white bg-[#244372] rounded-lg disabled:opacity-50 cursor-pointer"
-                >
-                  Use Source &amp; Co-Design Tasks
-                </button>
+                <div className="space-y-3 bg-[#F6F7F9] p-3 rounded-lg border border-[#E3E6EC]">
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-start">
+                    <div className="sm:col-span-6">
+                      <label className="block text-[11px] font-medium text-[#525B6B] mb-1">
+                        Optional TED or YouTube URL (leave blank for audio-only script)
+                      </label>
+                      <input
+                        type="url"
+                        value={customYoutubeUrl}
+                        onChange={(e) => {
+                          setCustomYoutubeUrl(e.target.value);
+                          setCustomInlineError(null);
+                        }}
+                        placeholder="https://www.ted.com/talks/... or https://www.youtube.com/watch?v=..."
+                        className="w-full h-8 px-2.5 rounded bg-white border border-[#CBD1DC] text-xs"
+                      />
+                      {customYoutubeUrl.trim() && !parsedCustomVideo && (
+                        <p className="mt-1 text-[11px] text-[#A1520B]">
+                          Paste a valid YouTube (youtube.com / youtu.be) or TED talk link to preview.
+                        </p>
+                      )}
+                    </div>
+                    <div className="sm:col-span-3">
+                      <label className="block text-[11px] font-medium text-[#525B6B] mb-1">
+                        Clip Start (sec or mm:ss)
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="text"
+                        value={customStartInput}
+                        onChange={(e) => {
+                          setCustomStartInput(e.target.value);
+                          setCustomInlineError(null);
+                        }}
+                        placeholder="e.g. 0 or 1:30"
+                        className={`w-full h-8 px-2.5 rounded bg-white border text-xs font-mono ${
+                          !startValid ? 'border-[#D92D20]' : 'border-[#CBD1DC]'
+                        }`}
+                      />
+                    </div>
+                    <div className="sm:col-span-3">
+                      <label className="block text-[11px] font-medium text-[#525B6B] mb-1">
+                        Clip End (sec or mm:ss)
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="text"
+                        value={customEndInput}
+                        onChange={(e) => {
+                          setCustomEndInput(e.target.value);
+                          setCustomInlineError(null);
+                        }}
+                        placeholder="e.g. 240 or 4:00"
+                        className={`w-full h-8 px-2.5 rounded bg-white border text-xs font-mono ${
+                          !endValid || rangeInvalid ? 'border-[#D92D20]' : 'border-[#CBD1DC]'
+                        }`}
+                      />
+                    </div>
+                  </div>
+                  <p className="text-[11px] text-[#525B6B]">
+                    Leave blank to use full video.
+                  </p>
+                  {(!startValid || !endValid || rangeInvalid) && (
+                    <p className="text-[11px] text-[#B42318]">
+                      {!startValid
+                        ? 'Clip Start must be blank, seconds (e.g. 90), or mm:ss (e.g. 1:30).'
+                        : !endValid
+                          ? 'Clip End must be blank, seconds (e.g. 240), or mm:ss (e.g. 4:00).'
+                          : 'Clip End must be greater than Clip Start.'}
+                    </p>
+                  )}
+
+                  {previewSrc && parsedCustomVideo && (
+                    <div className="space-y-1.5 pt-1">
+                      <div className="flex items-center justify-between text-[11px] text-[#525B6B]">
+                        <span className="font-medium text-[#141923]">
+                          Live Video Preview ({parsedCustomVideo.kind === 'youtube' ? 'YouTube' : 'TED'})
+                        </span>
+                        {parsedCustomVideo.kind === 'youtube' &&
+                          (typeof parsedStartPreview === 'number' ||
+                            typeof parsedEndPreview === 'number') && (
+                            <span className="font-mono text-[#244372]">
+                              {typeof parsedStartPreview === 'number'
+                                ? `Start: ${parsedStartPreview}s`
+                                : 'Start: 0s'}
+                              {typeof parsedEndPreview === 'number' && !rangeInvalid
+                                ? ` · End: ${parsedEndPreview}s`
+                                : ' · Full video'}
+                            </span>
+                          )}
+                      </div>
+                      <div className="aspect-video w-full overflow-hidden rounded-lg border border-[#CBD1DC] bg-black">
+                        <iframe
+                          key={previewSrc}
+                          src={previewSrc}
+                          title="Custom video preview"
+                          className="w-full h-full"
+                          allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                          allowFullScreen
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                <div className="space-y-2">
+                  <textarea
+                    rows={4}
+                    value={customScript}
+                    onChange={(e) => {
+                      setCustomScript(e.target.value);
+                      setCustomInlineError(null);
+                    }}
+                    placeholder="Paste your companion study summary, key points, or teacher-authored script here..."
+                    className={`w-full p-3 rounded-lg border text-sm ${
+                      customInlineError || liveScriptIssues.length > 0
+                        ? 'border-[#F5D0A9] focus:border-[#A1520B]'
+                        : 'border-[#CBD1DC]'
+                    }`}
+                  />
+                  {liveScriptIssues.length > 0 && (
+                    <div
+                      role="alert"
+                      className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[#FDF6EC] border border-[#F5D0A9] text-xs text-[#A1520B]"
+                    >
+                      <span className="inline-flex items-center gap-1.5">
+                        <AlertCircle aria-hidden="true" className="w-3.5 h-3.5 shrink-0" />
+                        {needsPunctuationFix
+                          ? 'This script is missing terminal punctuation at the end.'
+                          : liveScriptIssues[0]}
+                      </span>
+                      {needsPunctuationFix && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCustomScript((prev) => appendTerminalPunctuation(prev));
+                            setCustomInlineError(null);
+                          }}
+                          className="px-2.5 py-1 rounded-md bg-white border border-[#F5D0A9] font-medium text-[#244372] hover:bg-[#EDF2F8] cursor-pointer whitespace-nowrap"
+                        >
+                          Fix punctuation
+                        </button>
+                      )}
+                    </div>
+                  )}
+                  {customInlineError && liveScriptIssues.length === 0 && (
+                    <p role="alert" className="text-xs text-[#B42318]">
+                      {customInlineError}
+                    </p>
+                  )}
+                </div>
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowCustomForm(false);
+                      setCustomInlineError(null);
+                    }}
+                    className="px-3.5 py-2 text-xs text-[#525B6B] cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!customTitle.trim() || !customScript.trim()}
+                    onClick={handleUseCustomScript}
+                    className="px-4 py-2 text-xs font-medium text-white bg-[#244372] rounded-lg disabled:opacity-50 cursor-pointer"
+                  >
+                    Use Source &amp; Co-Design Tasks
+                  </button>
+                </div>
               </div>
-            </div>
-          )}
+            );
+          })()}
 
           {loadingArchive && sourceTab === 'archive' ? (
             <div className="bg-white border border-[#E3E6EC] rounded-xl p-10 flex flex-col items-center justify-center gap-2 text-xs text-[#525B6B]">
@@ -2604,13 +2794,15 @@ export function TeacherCoDesign({
                     <input
                       type="number"
                       min={0}
-                      value={selectedPassage.startSeconds ?? 0}
-                      onChange={(e) =>
+                      placeholder="0 (optional)"
+                      value={selectedPassage.startSeconds ?? ''}
+                      onChange={(e) => {
+                        const raw = e.target.value.trim();
                         setSelectedPassage({
                           ...selectedPassage,
-                          startSeconds: Math.max(0, Number(e.target.value)),
-                        })
-                      }
+                          startSeconds: raw === '' ? undefined : Math.max(0, Number(raw)),
+                        });
+                      }}
                       className="h-7 px-2 rounded bg-white border border-[#FCA5A5] font-mono text-xs"
                     />
                   </label>
@@ -2620,14 +2812,16 @@ export function TeacherCoDesign({
                     </span>
                     <input
                       type="number"
-                      min={10}
-                      value={selectedPassage.endSeconds ?? 240}
-                      onChange={(e) =>
+                      min={1}
+                      placeholder="Full video"
+                      value={selectedPassage.endSeconds ?? ''}
+                      onChange={(e) => {
+                        const raw = e.target.value.trim();
                         setSelectedPassage({
                           ...selectedPassage,
-                          endSeconds: Math.max(10, Number(e.target.value)),
-                        })
-                      }
+                          endSeconds: raw === '' ? undefined : Math.max(1, Number(raw)),
+                        });
+                      }}
                       className="h-7 px-2 rounded bg-white border border-[#FCA5A5] font-mono text-xs"
                     />
                   </label>
