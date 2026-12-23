@@ -94,6 +94,7 @@ export interface AudiobookOption {
   cefrLevel: CefrLevel;
   mode: ListeningMode;
   durationMinutes: number;
+  durationLabel?: string;
   audioUrl: string;
   textUrl?: string;
   illustrationUrl?: string;
@@ -101,6 +102,7 @@ export interface AudiobookOption {
   sourceType?: SourceMediaType;
   videoId?: string;
   embedType?: AnimatedEmbedType;
+  embedUrl?: string;
   videoUrl?: string;
   placeholderNote?: string;
   startSeconds?: number;
@@ -127,6 +129,7 @@ export interface Assignment {
   sourceType?: SourceMediaType;
   videoId?: string;
   embedType?: AnimatedEmbedType;
+  embedUrl?: string;
   videoUrl?: string;
   startSeconds?: number;
   endSeconds?: number;

@@ -12,7 +12,9 @@ export interface AnimatedStory {
   ageGroup: 'Young Learners';
   embedType: AnimatedEmbedType;
   videoUrl: string;
+  embedUrl: string;
   thumbnailUrl: string;
+  description: string;
   transcript: string;
   clipStartSec?: number;
   clipEndSec?: number;
@@ -22,75 +24,84 @@ export interface AnimatedStory {
 
 export const ANIMATED_STORIES: AnimatedStory[] = [
   {
-    id: 'milo_paper_boat',
-    title: 'Milo and the Paper Boat',
-    creator: 'TESOL Studio Animated Stories',
-    durationLabel: '2:10',
-    defaultCefr: 'A1',
-    ageGroup: 'Young Learners',
-    embedType: 'vimeo',
-    videoUrl: '',
-    thumbnailUrl: '',
-    placeholderNote: 'Placeholder slot — add a verified Vimeo video URL.',
-    transcript:
-      'One sunny morning, Milo found a sheet of blue paper on the kitchen table. He folded it carefully and made a small paper boat. Then he ran to the park with his boat in his hands. The pond in the park was calm and bright. Milo put the boat on the water and gave it a gentle push. A soft wind blew across the pond, and the little boat moved slowly away. A yellow duck swam beside it for a moment, then turned toward the reeds. Milo laughed and clapped his hands. He watched the boat until it reached the other side. An old man on a bench smiled and said, "Your boat sails well." Milo nodded and said thank you. Then he sat down and made a plan for his next boat.',
-  },
-  {
-    id: 'little_lighthouse_keeper',
-    title: 'The Little Lighthouse Keeper',
-    creator: 'TESOL Studio Animated Stories',
-    durationLabel: '2:40',
+    id: 'jack-frost-1934',
+    title: 'Jack Frost (1934)',
+    creator: 'Ub Iwerks · Internet Archive',
+    durationLabel: '8 Min',
     defaultCefr: 'A2',
     ageGroup: 'Young Learners',
     embedType: 'archive',
-    videoUrl: '',
+    videoUrl: 'https://archive.org/details/JackFrost_',
+    embedUrl: 'https://archive.org/embed/JackFrost_',
     thumbnailUrl: '',
-    placeholderNote:
-      'Placeholder slot — add a verified Internet Archive item URL (archive.org/details/...).',
+    description:
+      'Jack Frost prepares the forest for winter while a curious young bear stays awake too long.',
     transcript:
-      'Every evening, Lena climbed the stone stairs of the old lighthouse to light the great lamp. Her grandfather had kept the light for forty years, and now the work belonged to her. She cleaned the glass, checked the oil, and wrote the weather in a small blue book. One stormy night, the wind shook the windows and the sea rose high against the rocks. Lena heard a bell ring far out in the dark. She kept the light steady and watched the waves. In the morning, a fishing boat came safely into the harbor. The captain walked up the hill and knocked on her door. He held a basket of fresh bread and said, "Your light guided us home." Lena smiled and invited him inside for hot tea. She knew then that her quiet work mattered every single night.',
+      'Autumn has arrived in the quiet forest, and Jack Frost flies from tree to tree painting every leaf in bright red, orange, and gold. He warns all the woodland animals that cold weather is coming and tells them it is time to sleep for the winter. While the other bears settle into their warm beds, one curious young bear decides he wants to stay awake and see what winter looks like. Soon, Old Man Winter arrives with freezing wind and deep snow. The little bear quickly realizes the forest is far too cold and loses his way. Hearing his cries, Jack Frost rushes in to help the young bear get safely back home to his cozy bed before spring returns.',
   },
   {
-    id: 'nora_night_garden',
-    title: 'Nora and the Night Garden',
-    creator: 'TESOL Studio Animated Stories',
-    durationLabel: '2:20',
-    defaultCefr: 'A1',
-    ageGroup: 'Young Learners',
-    embedType: 'mp4',
-    videoUrl: '',
-    thumbnailUrl: '',
-    placeholderNote: 'Placeholder slot — add a verified direct MP4 video URL.',
-    transcript:
-      'Nora could not sleep, so she walked into the garden behind her house. The night was cool, and the moon hung above the trees like a silver lamp. She sat on the wooden step and listened. She heard a small rustle in the leaves. Then she saw a little hedgehog walking across the grass. It stopped near the flower bed and looked up at her. Nora stayed very still and did not speak. The hedgehog sniffed the cool air, found a fallen apple, and began to eat. Nora smiled in the dark. After a while, the hedgehog walked back under the garden gate. Nora went inside and lay down on her bed. She closed her eyes and remembered the quiet garden. Soon, she was fast asleep.',
-  },
-  {
-    id: 'festival_of_kites',
-    title: 'The Festival of Kites',
-    creator: 'TESOL Studio Animated Stories',
-    durationLabel: '3:05',
+    id: 'aladdin-1939',
+    title: 'Aladdin and His Wonderful Lamp (1939)',
+    creator: 'Ub Iwerks · Internet Archive',
+    durationLabel: '8 Min',
     defaultCefr: 'B1',
     ageGroup: 'Young Learners',
-    embedType: 'vimeo',
-    videoUrl: '',
+    embedType: 'archive',
+    videoUrl: 'https://archive.org/details/AladdinAndHisWonderfulLamp',
+    embedUrl: 'https://archive.org/embed/AladdinAndHisWonderfulLamp',
     thumbnailUrl: '',
-    placeholderNote: 'Placeholder slot — add a verified Vimeo video URL.',
+    description:
+      'A classic animated retelling of Aladdin discovering the magic lamp.',
     transcript:
-      'Each spring, the people of our town climb to the top of Green Hill for the Kite Festival. Families bring baskets of food, colorful blankets, and kites of every shape. My uncle makes kites from thin bamboo and bright paper. I help him tie the strings and test the balance in the wind. On the morning of the festival, the hill is full of noise and laughter. We wait for the strongest breeze, then run across the grass and let our kites go. This year, a little girl beside us lost her kite in a tall tree. My uncle climbed up carefully and brought it down. The girl thanked him with a huge smile. At sunset, the sky is filled with red, yellow, and blue. We sit together and watch them dance above the town. I always feel happy on that day.',
+      'In this classic animated tale, a young man named Aladdin discovers an old lamp hidden far from home. At first it looks like an ordinary dusty object, but when he rubs it, a powerful genie appears and offers to grant his wishes. Suddenly, Aladdin must decide how to use this surprising gift wisely. Through clever thinking, bravery, and a series of magical adventures, he learns that kindness and quick decisions matter far more than treasure alone. When trouble threatens everything he cares about, Aladdin must rely on his courage to protect his friends and set things right.',
   },
   {
-    id: 'bruno_brave_bear',
-    title: 'Bruno the Brave Bear',
-    creator: 'TESOL Studio Animated Stories',
-    durationLabel: '2:50',
+    id: 'christmas-once-a-year-1936',
+    title: 'Christmas Comes But Once A Year (1936)',
+    creator: 'Fleischer Studios · Internet Archive',
+    durationLabel: '9 Min',
     defaultCefr: 'A2',
     ageGroup: 'Young Learners',
-    embedType: 'mp4',
-    videoUrl: '',
+    embedType: 'archive',
+    videoUrl: 'https://archive.org/details/Christmas_Comes_But_Once_A_Year_1936',
+    embedUrl: 'https://archive.org/embed/Christmas_Comes_But_Once_A_Year_1936',
     thumbnailUrl: '',
-    placeholderNote: 'Placeholder slot — add a verified direct MP4 video URL.',
+    description:
+      'Professor Grampy rescues Christmas morning by inventing clever new toys for a group of children.',
     transcript:
-      'Bruno was a small brown bear who lived near the edge of a quiet forest. He wanted to see the big waterfall that his friends often talked about. One morning, he packed a red apple, a bottle of water, and a soft blanket. Then he began to walk along the narrow path. The forest was full of tall trees and singing birds. After an hour, Bruno reached a wooden bridge. He felt a little afraid, because the river below moved fast. He took a deep breath and walked across one step at a time. On the other side, he heard a loud, happy sound. There was the waterfall, white and bright in the sun. Bruno sat on a warm rock and ate his apple. He felt proud, because he had been brave enough to finish the walk.',
+      'On Christmas morning, a group of lonely children wake up excited to open their presents. However, every toy they unwrap is broken, old, or impossible to play with. Watching from outside, a kind inventor named Professor Grampy feels sorry for them and decides to help. He quickly collects ordinary household objects—like kettles, spoons, and spare parts—and turns them into creative, working toys. With energy, humor, and clever ideas, he surprises the children and fills the house with laughter, turning a disappointing morning into a Christmas they will never forget.',
+  },
+  {
+    id: 'somewhere-in-dreamland-1936',
+    title: 'Somewhere in Dreamland (1936)',
+    creator: 'Max Fleischer · Internet Archive',
+    durationLabel: '9 Min',
+    defaultCefr: 'A2',
+    ageGroup: 'Young Learners',
+    embedType: 'archive',
+    videoUrl: 'https://archive.org/details/SomewhereInDreamland_24',
+    embedUrl: 'https://archive.org/embed/SomewhereInDreamland_24',
+    thumbnailUrl: '',
+    description:
+      'A colorful Max Fleischer animated classic filled with imagination and wonder.',
+    transcript:
+      'At the end of a long, tiring day, imagination opens the door to a bright world called Dreamland. In this classic animated short, ordinary worries fade away as colorful landscapes, playful toys, and magical surprises appear around every corner. The story follows a cheerful journey through a fantasy world where everything feels warm, friendly, and abundant. Music and bright animation carry the viewers from one scene to the next, celebrating hope, comfort, and the simple joy of dreaming big even when real life feels difficult.',
+  },
+  {
+    id: 'sunshine-makers-1935',
+    title: 'The Sunshine Makers (1935)',
+    creator: 'Van Beuren Studios · Internet Archive',
+    durationLabel: '8 Min',
+    defaultCefr: 'A2',
+    ageGroup: 'Young Learners',
+    embedType: 'archive',
+    videoUrl: 'https://archive.org/details/The_Sunshine_Makers_1935',
+    embedUrl: 'https://archive.org/embed/The_Sunshine_Makers_1935',
+    thumbnailUrl: '',
+    description:
+      'Cheerful gnomes share bottled sunshine with grumpy forest goblins until everyone smiles.',
+    transcript:
+      'In a bright village filled with warm colors, cheerful gnomes work together every day to gather sunshine and bottle it like fresh milk. They deliver the glowing bottles to neighbors across the town so everyone stays healthy and happy. Nearby, in a dark blue forest, a group of sad goblins cannot stand the brightness because sunshine makes them smile. One day, the goblins decide to attack the sunny village. Instead of fighting back with anger, the gnomes toss bottles of warm sunshine milk toward them. As the light splashes over the goblins, their frowns slowly turn into smiles, and soon the entire forest celebrates together in peace.',
   },
 ];
 
@@ -98,28 +109,41 @@ export function countAnimatedStoryWords(text: string): number {
   return text.trim().split(/\s+/).filter(Boolean).length;
 }
 
+function parseDurationMinutes(label: string, fallbackWords: number): number {
+  const match = label.match(/\d+(?:\.\d+)?/);
+  if (match) {
+    const minutes = Number(match[0]);
+    if (Number.isFinite(minutes) && minutes > 0) return Math.max(1, Math.round(minutes));
+  }
+  return Math.max(1, Math.round(fallbackWords / 130));
+}
+
 export function animatedStoryToOption(story: AnimatedStory): AudiobookOption {
   const words = countAnimatedStoryWords(story.transcript);
   return {
     id: `animated_${story.id}`,
     title: story.title,
-    author: `${story.creator} · Animated Story`,
+    author: story.creator,
     cefrLevel: story.defaultCefr,
     mode: 'extensive',
-    durationMinutes: Math.max(1, Math.round(words / 130)),
+    durationMinutes: parseDurationMinutes(story.durationLabel, words),
+    durationLabel: story.durationLabel,
     audioUrl: story.videoUrl,
     videoUrl: story.videoUrl,
+    embedUrl: story.embedUrl || undefined,
     embedType: story.embedType,
-    placeholderNote: story.placeholderNote,
+    placeholderNote:
+      story.placeholderNote ||
+      (story.videoUrl ? undefined : 'Add a verified Internet Archive video URL.'),
     startSeconds: story.clipStartSec,
     endSeconds: story.clipEndSec,
     illustrationUrl: story.thumbnailUrl || undefined,
-    sourceLabel: `Animated Story · ${story.ageGroup} · ${story.embedType.toUpperCase()}`,
+    sourceLabel: `Internet Archive · Classic Animation · ${story.ageGroup}`,
     sourceType: 'animated',
     attribution: story.creator,
-    description: story.transcript,
+    description: story.description,
     excerptText: story.transcript,
-    topicMatch: `${story.ageGroup} · Animated Story`,
+    topicMatch: `Classic Animation · ${story.ageGroup}`,
   };
 }
 

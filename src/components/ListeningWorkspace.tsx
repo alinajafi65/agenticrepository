@@ -135,10 +135,11 @@ function resolveVideoMedia(assignment: Assignment): ResolvedVideoMedia | null {
   if (assignment.sourceType === 'animated' && assignment.embedType) {
     const source = resolveAnimatedEmbedSource(
       assignment.embedType,
-      assignment.videoUrl ?? rawUrl
+      assignment.videoUrl ?? rawUrl,
+      assignment.embedUrl
     );
     if (!source) return null;
-    const providerLabel = assignment.attribution || 'Animated Story';
+    const providerLabel = assignment.attribution || 'Internet Archive · Classic Animation';
     if (source.kind === 'iframe') {
       return {
         kind: 'animated_embed',
@@ -1791,7 +1792,7 @@ export function ListeningWorkspace({
                   {videoMedia.providerLabel}
                 </span>
                 <span className="font-mono">
-                  Assigned Segment: {clipStart}s{clipEnd ? ` – ${clipEnd}s` : ' – Full Talk'}
+                  Assigned Segment: {clipStart}s{clipEnd ? ` – ${clipEnd}s` : isAnimatedVideo ? ' – Full Video' : ' – Full Talk'}
                 </span>
               </div>
               {videoMedia.kind === 'youtube' ? (
@@ -2083,14 +2084,18 @@ export function ListeningWorkspace({
                 <div>
                   <span className="inline-flex items-center gap-2 text-xs font-semibold text-[#0F766E]">
                     <FileText aria-hidden="true" className="w-4 h-4" />
-                    {isVideoMode
-                      ? 'Companion Lecture Overview & Vocabulary Glosses'
-                      : 'Interactive Synchronized Transcript'}
+                    {isAnimatedVideo
+                      ? 'Companion Narration Script (for Read-Aloud & CEFR Calibration)'
+                      : isVideoMode
+                        ? 'Companion Lecture Overview & Vocabulary Glosses'
+                        : 'Interactive Synchronized Transcript'}
                   </span>
                   <p className="text-[11px] text-[#525B6B] mt-0.5">
-                    {isVideoMode
-                      ? 'Click any word below for an instant contextual definition while watching the talk.'
-                      : 'Click any word for an instant contextual definition, or use Play / Loop on any sentence.'}
+                    {isAnimatedVideo
+                      ? 'Read along with the calibrated narration, or choose Read-Aloud Audio to hear the same script.'
+                      : isVideoMode
+                        ? 'Click any word below for an instant contextual definition while watching the talk.'
+                        : 'Click any word for an instant contextual definition, or use Play / Loop on any sentence.'}
                   </p>
                 </div>
 

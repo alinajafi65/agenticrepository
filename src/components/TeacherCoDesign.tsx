@@ -874,11 +874,6 @@ export function TeacherCoDesign({
       setPreviewingId(item.id);
       return;
     }
-    if (item.sourceType === 'animated') {
-      setPreviewingId(item.id);
-      return;
-    }
-
     setPreviewLoadingId(item.id);
     const activeText = isCuratedForCurrentLevel ? override.excerptText : item.excerptText;
 
@@ -938,6 +933,7 @@ export function TeacherCoDesign({
       });
 
     if (
+      item.sourceType !== 'animated' &&
       !isCuratedForCurrentLevel &&
       item.audioUrl &&
       item.audioUrl.startsWith('http') &&
@@ -1789,6 +1785,7 @@ export function TeacherCoDesign({
             : ''),
         videoId: selectedPassage.videoId,
         embedType: selectedPassage.embedType,
+        embedUrl: selectedPassage.embedUrl,
         videoUrl: selectedPassage.videoUrl ?? selectedPassage.audioUrl,
         startSeconds: selectedPassage.startSeconds,
         endSeconds: selectedPassage.endSeconds,
@@ -2611,9 +2608,13 @@ export function TeacherCoDesign({
                 const isTed =
                   item.sourceType === 'ted' && (Boolean(item.videoId) || Boolean(parsedTedUrl));
                 const isAnimated = item.sourceType === 'animated';
-                const isVideoCard = isTed || isAnimated;
+                const isVideoCard = isTed;
                 const animatedEmbed = isAnimated
-                  ? resolveAnimatedEmbedSource(item.embedType, item.videoUrl ?? item.audioUrl)
+                  ? resolveAnimatedEmbedSource(
+                      item.embedType,
+                      item.videoUrl ?? item.audioUrl,
+                      item.embedUrl
+                    )
                   : null;
                 const isPlaceholderVideo = isAnimated && !animatedEmbed;
                 const coverSrc = resolveStoryIllustration(item);
@@ -2682,7 +2683,7 @@ export function TeacherCoDesign({
                             {isTed
                               ? `${item.durationMinutes}m`
                               : isAnimated
-                                ? `${item.durationMinutes} min`
+                                ? item.durationLabel ?? `${item.durationMinutes} min`
                                 : isAudioPreview
                                 ? `Audio Preview · ${wordCount}w`
                                 : item.mode === 'extensive'
@@ -2753,21 +2754,26 @@ export function TeacherCoDesign({
                             </button>
                           </div>
                         )}
+                        {isAnimated && (
+                          <div className="text-[11px] font-semibold text-[#244372] pb-1.5 mb-1.5 border-b border-[#C8D6EC]">
+                            Companion Narration Script (for Read-Aloud &amp; CEFR Calibration)
+                          </div>
+                        )}
                         {item.excerptText ||
                           (isArchiveOption(item)
                             ? 'No verified narrative excerpt is available for this title yet.'
                             : '')}
                       </div>
 
-                      {isVideoCard && isPreviewing ? (
-                        isAnimated && isPlaceholderVideo ? (
+                      {isAnimated ? (
+                        isPlaceholderVideo ? (
                           <div className="w-full aspect-video rounded-lg overflow-hidden border border-[#DDD6FE] bg-[#F5F3FF] flex flex-col items-center justify-center gap-1.5 p-4 text-center">
                             <span className="text-xs font-semibold text-[#5B21B6]">
-                              Animated Story video placeholder
+                              Animated Story video unavailable
                             </span>
                             <span className="text-[11px] text-[#525B6B]">
                               {item.placeholderNote ||
-                                'Add a verified Vimeo, Internet Archive, or MP4 URL to enable Watch Clip.'}
+                                'Add a verified Internet Archive video URL to enable the video preview.'}
                             </span>
                           </div>
                         ) : animatedEmbed?.kind === 'mp4' ? (
@@ -2780,7 +2786,20 @@ export function TeacherCoDesign({
                               className="w-full h-full"
                             />
                           </div>
-                        ) : previewEmbedSrc ? (
+                        ) : animatedEmbed?.kind === 'iframe' ? (
+                          <div className="w-full aspect-video rounded-lg overflow-hidden border border-[#CBD1DC] bg-black">
+                            <iframe
+                              title={`Preview: ${item.title}`}
+                              src={animatedEmbed.embedUrl}
+                              referrerPolicy="strict-origin-when-cross-origin"
+                              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
+                              allowFullScreen
+                              className="w-full h-full border-0"
+                            />
+                          </div>
+                        ) : null
+                      ) : isVideoCard && isPreviewing ? (
+                        previewEmbedSrc ? (
                           <div className="space-y-2">
                           <div className="w-full aspect-video rounded-lg overflow-hidden border border-[#CBD1DC] bg-black">
                             <iframe
@@ -3059,6 +3078,40 @@ export function TeacherCoDesign({
                 </div>
               )}
 
+              {selectedPassage.sourceType === 'animated' && (() => {
+                const embed = resolveAnimatedEmbedSource(
+                  selectedPassage.embedType,
+                  selectedPassage.videoUrl ?? selectedPassage.audioUrl,
+                  selectedPassage.embedUrl
+                );
+                if (!embed) return null;
+                if (embed.kind === 'mp4') {
+                  return (
+                    <div className="w-full aspect-video rounded-lg overflow-hidden border border-[#CBD1DC] bg-black">
+                      <video
+                        title={`Preview: ${selectedPassage.title}`}
+                        src={embed.videoUrl}
+                        controls
+                        playsInline
+                        className="w-full h-full"
+                      />
+                    </div>
+                  );
+                }
+                return (
+                  <div className="w-full aspect-video rounded-lg overflow-hidden border border-[#CBD1DC] bg-black">
+                    <iframe
+                      title={`Preview: ${selectedPassage.title}`}
+                      src={embed.embedUrl}
+                      referrerPolicy="strict-origin-when-cross-origin"
+                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
+                      allowFullScreen
+                      className="w-full h-full border-0"
+                    />
+                  </div>
+                );
+              })()}
+
               <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#525B6B]">
                 <span className="font-medium capitalize">
                   {mode} passage
@@ -3075,6 +3128,11 @@ export function TeacherCoDesign({
                   })()}
                 </span>
               </div>
+              {selectedPassage.sourceType === 'animated' && (
+                <label className="block text-[11px] font-semibold text-[#244372]">
+                  Companion Narration Script (for Read-Aloud &amp; CEFR Calibration)
+                </label>
+              )}
               <textarea
                 rows={mode === 'extensive' ? 11 : 8}
                 value={selectedPassage.excerptText}

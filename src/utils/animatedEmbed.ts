@@ -58,18 +58,20 @@ function extractArchiveId(rawUrl: string): string | null {
  */
 export function resolveAnimatedEmbedSource(
   embedType: AnimatedEmbedType | undefined,
-  videoUrl: string | undefined
+  videoUrl: string | undefined,
+  embedUrl?: string
 ): AnimatedEmbedSource | null {
   const raw = (videoUrl ?? '').trim();
-  if (!embedType || !raw) return null;
+  const rawEmbed = (embedUrl ?? '').trim();
+  if (!embedType || (!raw && !rawEmbed)) return null;
 
   if (embedType === 'vimeo') {
-    const id = extractVimeoId(raw);
+    const id = extractVimeoId(rawEmbed) ?? extractVimeoId(raw);
     return id ? { kind: 'iframe', embedUrl: `https://player.vimeo.com/video/${id}` } : null;
   }
 
   if (embedType === 'archive') {
-    const id = extractArchiveId(raw);
+    const id = extractArchiveId(rawEmbed) ?? extractArchiveId(raw);
     return id ? { kind: 'iframe', embedUrl: `https://archive.org/embed/${id}` } : null;
   }
 
