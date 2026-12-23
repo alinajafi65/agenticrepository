@@ -75,13 +75,14 @@ export function resolveAnimatedEmbedSource(
     return id ? { kind: 'iframe', embedUrl: `https://archive.org/embed/${id}` } : null;
   }
 
-  if (embedType === 'mp4') {
+  if (embedType === 'mp4' || embedType === 'webm') {
+    const candidate = raw || rawEmbed;
     try {
-      const parsed = new URL(raw);
+      const parsed = new URL(candidate);
       const host = parsed.hostname.replace(/^www\./, '').toLowerCase();
       if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
       if (isYouTubeOrTedUrl(host)) return null;
-      if (!/\.mp4$/i.test(parsed.pathname)) return null;
+      if (!/\.(mp4|webm)$/i.test(parsed.pathname)) return null;
       return { kind: 'mp4', videoUrl: parsed.toString() };
     } catch {
       return null;

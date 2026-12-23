@@ -139,21 +139,88 @@ function resolveVideoMedia(assignment: Assignment): ResolvedVideoMedia | null {
       assignment.embedUrl
     );
     if (!source) return null;
-    const providerLabel = assignment.attribution || 'Internet Archive · Classic Animation';
+    const providerLabel = assignment.attribution || 'Blender Open Movie · Creative Commons';
+    const externalUrl =
+      assignment.sourcePageUrl || (rawUrl.startsWith('http') ? rawUrl : null);
     if (source.kind === 'iframe') {
       return {
         kind: 'animated_embed',
         embedUrl: source.embedUrl,
-        externalUrl: rawUrl.startsWith('http') ? rawUrl : source.embedUrl,
+        externalUrl: externalUrl || source.embedUrl,
         providerLabel,
       };
     }
     return {
       kind: 'mp4',
       videoUrl: source.videoUrl,
-      externalUrl: rawUrl.startsWith('http') ? rawUrl : source.videoUrl,
+      externalUrl: externalUrl || source.videoUrl,
       providerLabel,
     };
+  }
+
+  let parsedUrl: URL | null = null;
+  if (rawUrl) {
+    try {
+      parsedUrl = new URL(rawUrl);
+    } catch {
+      parsedUrl = null;
+    }
+  }
+  const host = parsedUrl ? parsedUrl.hostname.replace(/^www\./, '').toLowerCase() : '';
+
+  // Standard TED talks use TED's native player. Check before YouTube videoId
+  // so a TED talk with a YouTube backup link still embeds on TED.
+  const explicitTedEmbed = (assignment.embedUrl ?? '').trim();
+  if (/^https:\/\/embed\.ted\.com\/talks\//i.test(explicitTedEmbed)) {
+    const slugMatch = explicitTedEmbed.match(/\/talks\/([^/?#]+)/i);
+    if (slugMatch?.[1]) {
+      return {
+        kind: 'ted_embed',
+        embedUrl: `https://embed.ted.com/talks/${slugMatch[1]}`,
+        externalUrl: `https://www.ted.com/talks/${slugMatch[1]}`,
+        providerLabel: assignment.attribution || 'TED Talk Video',
+      };
+    }
+  }
+
+  if (parsedUrl && (host === 'ted.com' || host === 'embed.ted.com')) {
+    const match = parsedUrl.pathname.replace(/\/+$/, '').match(/^\/talks\/([^/?#]+)/);
+    if (match?.[1]) {
+      const slug = match[1];
+      return {
+        kind: 'ted_embed',
+        embedUrl: `https://embed.ted.com/talks/${slug}`,
+        externalUrl: `https://www.ted.com/talks/${slug}`,
+        providerLabel: assignment.attribution || 'TED Talk Video',
+      };
+    }
+  }
+
+  if (
+    parsedUrl &&
+    (host === 'youtube.com' ||
+      host === 'm.youtube.com' ||
+      host === 'youtu.be' ||
+      host === 'youtube-nocookie.com')
+  ) {
+    const videoId =
+      host === 'youtu.be'
+        ? parsedUrl.pathname.split('/').filter(Boolean)[0] ?? ''
+        : parsedUrl.pathname.startsWith('/embed/') || parsedUrl.pathname.startsWith('/shorts/')
+          ? parsedUrl.pathname.split('/')[2] ?? ''
+          : parsedUrl.searchParams.get('v') ?? '';
+    if (videoId) {
+      const parsedStart = Number(parsedUrl.searchParams.get('start') || parsedUrl.searchParams.get('t') || 0);
+      const parsedEnd = Number(parsedUrl.searchParams.get('end') || 0);
+      return {
+        kind: 'youtube',
+        videoId,
+        externalUrl: `https://www.youtube.com/watch?v=${videoId}`,
+        providerLabel: assignment.attribution || 'TED-Ed / YouTube Video',
+        parsedStart: Number.isFinite(parsedStart) && parsedStart > 0 ? parsedStart : undefined,
+        parsedEnd: Number.isFinite(parsedEnd) && parsedEnd > 0 ? parsedEnd : undefined,
+      };
+    }
   }
 
   if (assignment.videoId && assignment.videoId.trim()) {
@@ -166,53 +233,6 @@ function resolveVideoMedia(assignment: Assignment): ResolvedVideoMedia | null {
         : `https://www.youtube.com/watch?v=${cleanId}`,
       providerLabel: assignment.attribution || 'TED / TED-Ed Video',
     };
-  }
-
-  if (!rawUrl) return null;
-
-  try {
-    const parsed = new URL(rawUrl);
-    const host = parsed.hostname.replace(/^www\./, '').toLowerCase();
-
-    if (
-      host === 'youtube.com' ||
-      host === 'm.youtube.com' ||
-      host === 'youtu.be' ||
-      host === 'youtube-nocookie.com'
-    ) {
-      const videoId =
-        host === 'youtu.be'
-          ? parsed.pathname.split('/').filter(Boolean)[0] ?? ''
-          : parsed.pathname.startsWith('/embed/') || parsed.pathname.startsWith('/shorts/')
-            ? parsed.pathname.split('/')[2] ?? ''
-            : parsed.searchParams.get('v') ?? '';
-      if (!videoId) return null;
-
-      const parsedStart = Number(parsed.searchParams.get('start') || parsed.searchParams.get('t') || 0);
-      const parsedEnd = Number(parsed.searchParams.get('end') || 0);
-      return {
-        kind: 'youtube',
-        videoId,
-        externalUrl: `https://www.youtube.com/watch?v=${videoId}`,
-        providerLabel: assignment.attribution || 'TED-Ed / YouTube Video',
-        parsedStart: Number.isFinite(parsedStart) && parsedStart > 0 ? parsedStart : undefined,
-        parsedEnd: Number.isFinite(parsedEnd) && parsedEnd > 0 ? parsedEnd : undefined,
-      };
-    }
-
-    if (host === 'ted.com' || host === 'embed.ted.com') {
-      const match = parsed.pathname.replace(/\/+$/, '').match(/^\/talks\/([^/?#]+)/);
-      if (!match) return null;
-      const slug = match[1];
-      return {
-        kind: 'ted_embed',
-        embedUrl: `https://embed.ted.com/talks/${slug}`,
-        externalUrl: `https://www.ted.com/talks/${slug}`,
-        providerLabel: assignment.attribution || 'TED Talk Video',
-      };
-    }
-  } catch {
-    return null;
   }
 
   return null;
@@ -1161,7 +1181,9 @@ export function ListeningWorkspace({
         sourceLabel: `Agent-adapted passage · CEFR ${nextLevel}`,
         videoId: undefined,
         embedType: undefined,
+        embedUrl: undefined,
         videoUrl: undefined,
+        sourcePageUrl: undefined,
         startSeconds: undefined,
         endSeconds: undefined,
         attribution: undefined,
@@ -1734,13 +1756,19 @@ export function ListeningWorkspace({
                 }
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#244372] bg-[#EDF2F8] border border-[#CBD1DC] rounded-lg hover:bg-[#DFE8F4]"
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs rounded-lg ${
+                  videoMedia.kind === 'youtube'
+                    ? 'font-semibold text-white bg-[#B91C1C] hover:bg-[#991B1B]'
+                    : 'font-medium text-[#244372] bg-[#EDF2F8] border border-[#CBD1DC] hover:bg-[#DFE8F4]'
+                }`}
               >
                 <ExternalLink aria-hidden="true" className="w-3.5 h-3.5" />
                 {isAnimatedVideo
-                  ? 'Open Original Video'
+                  ? assignment.sourcePageUrl
+                    ? 'Open on Wikimedia Commons ↗'
+                    : 'Open Original Video'
                   : videoMedia.kind === 'youtube'
-                    ? 'Open clip at timestamp on YouTube ↗'
+                    ? 'Watch directly on YouTube ↗'
                     : 'Open on TED / YouTube'}
               </a>
             </div>
@@ -1818,10 +1846,10 @@ export function ListeningWorkspace({
                         href={buildYouTubeClipShortUrl(videoMedia.videoId, clipStart)}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#244372] bg-white border border-[#CBD1DC] rounded-lg hover:bg-[#EDF2F8]"
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#B91C1C] hover:bg-[#991B1B] rounded-lg"
                       >
                         <ExternalLink aria-hidden="true" className="w-3.5 h-3.5" />
-                        Open clip at timestamp on YouTube ↗
+                        Watch directly on YouTube ↗
                       </a>
                       <button
                         type="button"
@@ -1846,7 +1874,11 @@ export function ListeningWorkspace({
                     rel="noopener noreferrer"
                     className="font-medium text-[#244372] underline underline-offset-4"
                   >
-                    {isAnimatedVideo ? 'Open Original Video' : 'Open on TED / YouTube'}
+                    {isAnimatedVideo
+                      ? assignment.sourcePageUrl
+                        ? 'Open on Wikimedia Commons ↗'
+                        : 'Open Original Video'
+                      : 'Open on TED / YouTube'}
                   </a>{' '}
                   or switch to{' '}
                   <button

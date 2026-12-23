@@ -16,7 +16,7 @@ export type TaskStatus = 'not_started' | 'completed' | 'feedback_ready';
 
 export type SourceMediaType = 'librivox' | 'gutenberg' | 'ted' | 'custom' | 'animated';
 
-export type AnimatedEmbedType = 'vimeo' | 'archive' | 'mp4';
+export type AnimatedEmbedType = 'vimeo' | 'archive' | 'mp4' | 'webm';
 
 export interface UserProfile {
   uid: string;
@@ -104,6 +104,7 @@ export interface AudiobookOption {
   embedType?: AnimatedEmbedType;
   embedUrl?: string;
   videoUrl?: string;
+  sourcePageUrl?: string;
   placeholderNote?: string;
   startSeconds?: number;
   endSeconds?: number;
@@ -131,6 +132,7 @@ export interface Assignment {
   embedType?: AnimatedEmbedType;
   embedUrl?: string;
   videoUrl?: string;
+  sourcePageUrl?: string;
   startSeconds?: number;
   endSeconds?: number;
   attribution?: string;

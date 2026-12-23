@@ -57,7 +57,6 @@ import {
   buildVideoEmbedPreviewUrl,
   buildYouTubeClipShortUrl,
   buildYouTubeThumbnailUrl,
-  buildYouTubeWatchUrl,
   findUncleanSourceIssues,
   hasMissingTerminalPunctuationOnly,
   parseClipTimeInput,
@@ -195,6 +194,7 @@ const CURATED_TED_TALKS: AudiobookOption[] = [
     durationMinutes: 3,
     audioUrl: 'https://www.youtube.com/watch?v=JnfBXjWm7hc',
     videoId: 'JnfBXjWm7hc',
+    embedUrl: 'https://embed.ted.com/talks/matt_cutts_try_something_new',
     startSeconds: 0,
     endSeconds: 185,
     illustrationUrl: 'https://i.ytimg.com/vi/JnfBXjWm7hc/hqdefault.jpg',
@@ -214,6 +214,7 @@ const CURATED_TED_TALKS: AudiobookOption[] = [
     durationMinutes: 3,
     audioUrl: 'https://www.youtube.com/watch?v=zAFcV7zuUDA',
     videoId: 'zAFcV7zuUDA',
+    embedUrl: 'https://embed.ted.com/talks/terry_moore_how_to_tie_your_shoes',
     startSeconds: 0,
     endSeconds: 175,
     illustrationUrl: 'https://i.ytimg.com/vi/zAFcV7zuUDA/hqdefault.jpg',
@@ -252,6 +253,7 @@ const CURATED_TED_TALKS: AudiobookOption[] = [
     durationMinutes: 5,
     audioUrl: 'https://www.youtube.com/watch?v=rrkrvAUbU9Y',
     videoId: 'rrkrvAUbU9Y',
+    embedUrl: 'https://embed.ted.com/talks/dan_pink_the_puzzle_of_motivation',
     startSeconds: 60,
     endSeconds: 350,
     illustrationUrl: 'https://i.ytimg.com/vi/rrkrvAUbU9Y/hqdefault.jpg',
@@ -271,6 +273,7 @@ const CURATED_TED_TALKS: AudiobookOption[] = [
     durationMinutes: 7,
     audioUrl: 'https://www.youtube.com/watch?v=cSohjlYQI2A',
     videoId: 'cSohjlYQI2A',
+    embedUrl: 'https://embed.ted.com/talks/julian_treasure_5_ways_to_listen_better',
     startSeconds: 0,
     endSeconds: 420,
     illustrationUrl: 'https://i.ytimg.com/vi/cSohjlYQI2A/hqdefault.jpg',
@@ -290,6 +293,7 @@ const CURATED_TED_TALKS: AudiobookOption[] = [
     durationMinutes: 8,
     audioUrl: 'https://www.youtube.com/watch?v=Ks-_Mh1QhMc',
     videoId: 'Ks-_Mh1QhMc',
+    embedUrl: 'https://embed.ted.com/talks/amy_cuddy_your_body_language_shapes_who_you_are',
     startSeconds: 45,
     endSeconds: 525,
     illustrationUrl: 'https://i.ytimg.com/vi/Ks-_Mh1QhMc/hqdefault.jpg',
@@ -309,6 +313,7 @@ const CURATED_TED_TALKS: AudiobookOption[] = [
     durationMinutes: 9,
     audioUrl: 'https://www.youtube.com/watch?v=iG9CE55wbtY',
     videoId: 'iG9CE55wbtY',
+    embedUrl: 'https://embed.ted.com/talks/ken_robinson_do_schools_kill_creativity',
     startSeconds: 120,
     endSeconds: 660,
     illustrationUrl: 'https://i.ytimg.com/vi/iG9CE55wbtY/hqdefault.jpg',
@@ -328,6 +333,7 @@ const CURATED_TED_TALKS: AudiobookOption[] = [
     durationMinutes: 9,
     audioUrl: 'https://www.youtube.com/watch?v=D9Ihs241zeg',
     videoId: 'D9Ihs241zeg',
+    embedUrl: 'https://embed.ted.com/talks/chimamanda_ngozi_adichie_the_danger_of_a_single_story',
     startSeconds: 0,
     endSeconds: 540,
     illustrationUrl: 'https://i.ytimg.com/vi/D9Ihs241zeg/hqdefault.jpg',
@@ -592,6 +598,23 @@ function parseCustomVideoLink(rawUrl: string): ParsedCustomVideo | null {
   }
 
   return null;
+}
+
+function getYouTubeIdFromOption(option: { videoId?: string; audioUrl?: string }): string | null {
+  if (option.videoId && option.videoId.trim()) return option.videoId.trim();
+  const parsed = option.audioUrl ? parseCustomVideoLink(option.audioUrl) : null;
+  return parsed?.kind === 'youtube' ? parsed.videoId : null;
+}
+
+function getTedEmbedUrlFromOption(option: { embedUrl?: string; audioUrl?: string }): string | null {
+  if (
+    option.embedUrl &&
+    /^https:\/\/embed\.ted\.com\/talks\/[^/?#]+/i.test(option.embedUrl.trim())
+  ) {
+    return option.embedUrl.trim();
+  }
+  const parsed = option.audioUrl ? parseCustomVideoLink(option.audioUrl) : null;
+  return parsed?.kind === 'ted_talk' ? parsed.embedUrl : null;
 }
 
 type SourceFilterTab = 'all' | 'ted' | 'animated' | 'originals' | 'archive';
@@ -1787,6 +1810,7 @@ export function TeacherCoDesign({
         embedType: selectedPassage.embedType,
         embedUrl: selectedPassage.embedUrl,
         videoUrl: selectedPassage.videoUrl ?? selectedPassage.audioUrl,
+        sourcePageUrl: selectedPassage.sourcePageUrl,
         startSeconds: selectedPassage.startSeconds,
         endSeconds: selectedPassage.endSeconds,
         attribution: selectedPassage.attribution,
@@ -2414,15 +2438,15 @@ export function TeacherCoDesign({
                     </span>
                     {parsedCustomVideo?.kind === 'youtube' && (
                       <a
-                        href={buildYouTubeWatchUrl(
+                        href={buildYouTubeClipShortUrl(
                           parsedCustomVideo.videoId,
                           typeof parsedStartPreview === 'number' ? parsedStartPreview : undefined
                         )}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="shrink-0 font-medium text-[#244372] hover:text-[#141923] underline underline-offset-2"
+                        className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#B91C1C] hover:bg-[#991B1B] rounded-lg"
                       >
-                        Open on YouTube ↗
+                        Watch directly on YouTube ↗
                       </a>
                     )}
                   </div>
@@ -2498,9 +2522,9 @@ export function TeacherCoDesign({
                               )}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 text-[11px] font-medium text-[#244372] hover:text-[#141923] underline underline-offset-2"
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#B91C1C] hover:bg-[#991B1B] rounded-lg"
                             >
-                              Open clip at timestamp on YouTube ↗
+                              Watch directly on YouTube ↗
                             </a>
                           </div>
                         </div>
@@ -2632,12 +2656,13 @@ export function TeacherCoDesign({
                   !item.textUrl &&
                   !localArchiveFallback;
 
-                const previewEmbedSrc = item.videoId
-                  ? `https://www.youtube-nocookie.com/embed/${item.videoId}?autoplay=1&rel=0&cc_load_policy=1&start=${item.startSeconds ?? 0}${
-                      item.endSeconds ? `&end=${item.endSeconds}` : ''
-                    }`
-                  : parsedTedUrl?.kind === 'ted_talk'
-                    ? parsedTedUrl.embedUrl
+                const cardTedEmbedUrl = getTedEmbedUrlFromOption(item);
+                const previewEmbedSrc = cardTedEmbedUrl
+                  ? cardTedEmbedUrl
+                  : item.videoId
+                    ? `https://www.youtube-nocookie.com/embed/${item.videoId}?autoplay=1&rel=0&cc_load_policy=1&start=${item.startSeconds ?? 0}${
+                        item.endSeconds ? `&end=${item.endSeconds}` : ''
+                      }`
                     : animatedEmbed?.kind === 'iframe'
                       ? animatedEmbed.embedUrl
                       : null;
@@ -2721,7 +2746,7 @@ export function TeacherCoDesign({
                           className="p-2.5 rounded-lg bg-[#F5F3FF] border border-[#DDD6FE] text-[11px] text-[#5B21B6]"
                         >
                           {item.placeholderNote ||
-                            'Placeholder slot — add a verified Vimeo, Internet Archive, or MP4 video URL.'}{' '}
+                            'Placeholder slot — add a verified Vimeo, Internet Archive, MP4, or WebM video URL.'}{' '}
                           The calibrated transcript and Read-Aloud audio still work.
                         </div>
                       )}
@@ -2773,7 +2798,7 @@ export function TeacherCoDesign({
                             </span>
                             <span className="text-[11px] text-[#525B6B]">
                               {item.placeholderNote ||
-                                'Add a verified Internet Archive video URL to enable the video preview.'}
+                                'Add a verified Wikimedia Commons, Internet Archive, MP4, or WebM video URL to enable the video preview.'}
                             </span>
                           </div>
                         ) : animatedEmbed?.kind === 'mp4' ? (
@@ -2797,6 +2822,15 @@ export function TeacherCoDesign({
                               className="w-full h-full border-0"
                             />
                           </div>
+                        ) : item.sourcePageUrl ? (
+                          <a
+                            href={item.sourcePageUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 text-[11px] font-medium text-[#244372] hover:text-[#141923] underline underline-offset-2"
+                          >
+                            Open on Wikimedia Commons ↗
+                          </a>
                         ) : null
                       ) : isVideoCard && isPreviewing ? (
                         previewEmbedSrc ? (
@@ -2812,7 +2846,7 @@ export function TeacherCoDesign({
                             />
                           </div>
                           {item.videoId && (
-                            <div className="flex items-center gap-2.5 p-2 rounded-lg bg-[#F6F7F9] border border-[#CBD1DC]">
+                            <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 p-2.5 rounded-lg bg-[#F6F7F9] border border-[#CBD1DC]">
                               <a
                                 href={buildYouTubeClipShortUrl(item.videoId, item.startSeconds)}
                                 target="_blank"
@@ -2825,17 +2859,17 @@ export function TeacherCoDesign({
                                   className="w-full h-full object-cover"
                                 />
                               </a>
-                              <div className="min-w-0 flex-1 space-y-0.5">
+                              <div className="min-w-0 flex-1 space-y-1.5">
                                 <p className="text-[11px] text-[#525B6B] leading-snug">
-                                  Blocked by a sign-in or bot wall? Open directly or use Read-Aloud Audio inside the lesson.
+                                  If YouTube shows a sign-in or bot check, open the clip directly. Read-Aloud Audio stays available inside the lesson.
                                 </p>
                                 <a
                                   href={buildYouTubeClipShortUrl(item.videoId, item.startSeconds)}
                                   target="_blank"
                                   rel="noopener noreferrer"
-                                  className="inline-flex text-[11px] font-medium text-[#244372] hover:text-[#141923] underline underline-offset-2"
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#B91C1C] hover:bg-[#991B1B] rounded-lg"
                                 >
-                                  Open clip at timestamp on YouTube ↗
+                                  Watch directly on YouTube ↗
                                 </a>
                               </div>
                             </div>
@@ -3061,22 +3095,71 @@ export function TeacherCoDesign({
                         ? 'YouTube audio stays original; agents calibrate the companion notes and tasks to your selected CEFR level.'
                         : 'Original animation stays unchanged; agents calibrate the companion notes and tasks to your selected CEFR level.'}
                     </span>
-                    {selectedPassage.videoId && (
-                      <a
-                        href={buildYouTubeWatchUrl(
-                          selectedPassage.videoId,
-                          selectedPassage.startSeconds
-                        )}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="shrink-0 font-medium text-[#244372] hover:text-[#141923] underline underline-offset-2"
-                      >
-                        Open on YouTube ↗
-                      </a>
-                    )}
+                    {(() => {
+                      const ytId = getYouTubeIdFromOption(selectedPassage);
+                      if (!ytId) return null;
+                      return (
+                        <a
+                          href={buildYouTubeClipShortUrl(ytId, selectedPassage.startSeconds)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#B91C1C] hover:bg-[#991B1B] rounded-lg"
+                        >
+                          Watch directly on YouTube ↗
+                        </a>
+                      );
+                    })()}
                   </div>
                 </div>
               )}
+
+              {(() => {
+                const ytId = getYouTubeIdFromOption(selectedPassage);
+                const tedEmbed = getTedEmbedUrlFromOption(selectedPassage);
+                const previewSrc =
+                  tedEmbed ??
+                  (ytId
+                    ? `https://www.youtube-nocookie.com/embed/${ytId}?rel=0&cc_load_policy=1&start=${Math.max(
+                        0,
+                        Math.floor(selectedPassage.startSeconds ?? 0)
+                      )}${
+                        selectedPassage.endSeconds
+                          ? `&end=${Math.floor(selectedPassage.endSeconds)}`
+                          : ''
+                      }`
+                    : null);
+                if (!previewSrc) return null;
+                return (
+                  <div className="space-y-2">
+                    <div className="w-full aspect-video rounded-lg overflow-hidden border border-[#CBD1DC] bg-black">
+                      <iframe
+                        key={previewSrc}
+                        src={previewSrc}
+                        title={`Preview: ${selectedPassage.title}`}
+                        referrerPolicy="strict-origin-when-cross-origin"
+                        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
+                        allowFullScreen
+                        className="w-full h-full border-0"
+                      />
+                    </div>
+                    {ytId && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg bg-[#F6F7F9] border border-[#CBD1DC]">
+                        <p className="text-[11px] text-[#525B6B]">
+                          If YouTube shows a sign-in or bot check, open the clip directly. Read-Aloud Audio stays available in Student Mode.
+                        </p>
+                        <a
+                          href={buildYouTubeClipShortUrl(ytId, selectedPassage.startSeconds)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#B91C1C] hover:bg-[#991B1B] rounded-lg"
+                        >
+                          Watch directly on YouTube ↗
+                        </a>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
 
               {selectedPassage.sourceType === 'animated' && (() => {
                 const embed = resolveAnimatedEmbedSource(
@@ -3085,29 +3168,45 @@ export function TeacherCoDesign({
                   selectedPassage.embedUrl
                 );
                 if (!embed) return null;
+                const commonsLink = selectedPassage.sourcePageUrl ? (
+                  <a
+                    href={selectedPassage.sourcePageUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-[11px] font-medium text-[#244372] hover:text-[#141923] underline underline-offset-2"
+                  >
+                    Open on Wikimedia Commons ↗
+                  </a>
+                ) : null;
                 if (embed.kind === 'mp4') {
                   return (
-                    <div className="w-full aspect-video rounded-lg overflow-hidden border border-[#CBD1DC] bg-black">
-                      <video
-                        title={`Preview: ${selectedPassage.title}`}
-                        src={embed.videoUrl}
-                        controls
-                        playsInline
-                        className="w-full h-full"
-                      />
+                    <div className="space-y-1.5">
+                      <div className="w-full aspect-video rounded-lg overflow-hidden border border-[#CBD1DC] bg-black">
+                        <video
+                          title={`Preview: ${selectedPassage.title}`}
+                          src={embed.videoUrl}
+                          controls
+                          playsInline
+                          className="w-full h-full"
+                        />
+                      </div>
+                      {commonsLink}
                     </div>
                   );
                 }
                 return (
-                  <div className="w-full aspect-video rounded-lg overflow-hidden border border-[#CBD1DC] bg-black">
-                    <iframe
-                      title={`Preview: ${selectedPassage.title}`}
-                      src={embed.embedUrl}
-                      referrerPolicy="strict-origin-when-cross-origin"
-                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
-                      allowFullScreen
-                      className="w-full h-full border-0"
-                    />
+                  <div className="space-y-1.5">
+                    <div className="w-full aspect-video rounded-lg overflow-hidden border border-[#CBD1DC] bg-black">
+                      <iframe
+                        title={`Preview: ${selectedPassage.title}`}
+                        src={embed.embedUrl}
+                        referrerPolicy="strict-origin-when-cross-origin"
+                        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
+                        allowFullScreen
+                        className="w-full h-full border-0"
+                      />
+                    </div>
+                    {commonsLink}
                   </div>
                 );
               })()}
