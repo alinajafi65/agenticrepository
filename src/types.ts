@@ -14,9 +14,16 @@ export type ActivityType =
 
 export type TaskStatus = 'not_started' | 'completed' | 'feedback_ready';
 
-export type SourceMediaType = 'librivox' | 'gutenberg' | 'ted' | 'custom' | 'animated';
+export type SourceMediaType =
+  | 'librivox'
+  | 'gutenberg'
+  | 'ted'
+  | 'custom'
+  | 'animated'
+  | 'nasa'
+  | 'voa';
 
-export type AnimatedEmbedType = 'vimeo' | 'archive' | 'mp4' | 'webm';
+export type AnimatedEmbedType = 'vimeo' | 'archive' | 'peertube' | 'mp4' | 'webm';
 
 export interface UserProfile {
   uid: string;

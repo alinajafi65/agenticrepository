@@ -60,6 +60,7 @@ import {
   findUncleanSourceIssues,
   hasMissingTerminalPunctuationOnly,
   parseClipTimeInput,
+  parseVideoLink as parseCustomVideoLink,
   sanitizeSourceText,
 } from '../utils/sourceText';
 import { resolveStoryIllustration } from '../utils/storyMedia';
@@ -71,6 +72,8 @@ import {
   isAudioPreviewOnly,
 } from '../data/extensivePublicDomain';
 import { ANIMATED_STORY_OPTIONS } from '../data/animatedStories';
+import { VOA_LESSON_OPTIONS } from '../data/voaLessons';
+import { fetchNasaCatalog } from '../utils/nasaLibrary';
 import { resolveAnimatedEmbedSource } from '../utils/animatedEmbed';
 import BookJacketCover from './BookJacketCover';
 
@@ -182,6 +185,11 @@ const CURATED_TED_SCRIPTS = {
   amy: `I want to talk about the way we use our bodies when we feel uncertain. Think about sitting in a classroom or waiting for a job interview. Some people take up space: they sit upright, open their shoulders, and look around. Others fold inward and try not to be noticed. I have watched this difference in students and in people facing a stressful moment. Their posture does not tell us everything about what they feel, but it can affect how ready they are to speak.\n\nBefore an important meeting, I sometimes take a moment to stand comfortably, breathe, and let my shoulders relax. I am not pretending to be someone else. I am giving myself a little space to feel steady. A short pause can change how I enter the room and how clearly I explain an idea. It cannot guarantee success, and it does not replace practice or preparation. Still, the way I stand can remind me that I belong there. When we feel nervous, small physical choices may help us meet the moment with more confidence and attention. I use the same reminder before a difficult conversation: slow down, feel my feet on the floor, and listen before I answer. The point is not to perform confidence for other people. It is to give myself a calm moment in which I can think clearly and choose what I want to say.`,
   ken: `When I visit a school, I often ask people to think about what happens when a child makes a mistake. In many classrooms, the child quickly learns to hide it. Yet being willing to try something uncertain is part of learning, and it is also part of making anything original. If we teach young people that mistakes are shameful, they may stop taking the risks that lead to discovery. I do not mean that every answer is equally good. I mean that curiosity needs room to grow before it can become skill.\n\nSchools have to make choices about time and resources, so some subjects receive more attention than others. Reading and mathematics are important, but so are music, movement, drama, and drawing. A young person may first show a strength through a song or a story rather than a test. I have seen children who struggle in one setting become focused and inventive in another. We should notice those different abilities instead of measuring every mind in the same way. Education can give people a strong foundation while still leaving space for imagination. When we help students explore what they love, we give them more ways to contribute to the world. A school does not have to choose between careful teaching and creative freedom. It can offer strong skills and invite students to use them in unexpected ways. That balance helps more young people find a path where their interests and abilities can grow.`,
   chimamanda: `When I was a child, I read many books from Britain and America. The people in those stories lived far away, ate unfamiliar food, and played in the snow. I enjoyed reading them, but I began to believe that books had to be about people who were different from me. Then I found stories by African writers. Their characters lived in places I knew and spoke in ways that felt close to home. That discovery changed what I thought a book could be.\n\nLater, I noticed how easily one story can shape what we expect from a person or a place. A single account may contain true details, but it cannot contain a whole life. When we hear only one version, we can mistake a small part for the complete picture. I have seen how another story can open a door: it lets us recognize shared hopes while still respecting differences. This is why I value many voices in books, classrooms, and conversations. Listening to more than one perspective does not remove disagreement. It gives us a fuller view and makes it harder to reduce people to a simple label. Stories help us meet one another with greater care. They can also surprise us by showing a familiar place through someone else's eyes. When I read widely, I find details that challenge my first impression and remind me to remain curious. That is one reason I keep seeking out new voices and inviting others to do the same.`,
+  julianSpeak: `I want to talk about the human voice and how we use it. Some voices are hard to listen to, while other voices make a room grow quiet. The difference is not only the sound. It is what we say and how we say it. I want to help you speak with power, and I also want you to listen with care.\n\nSome habits push people away: gossip, judging, complaining, making excuses, and speaking as if we know everything. They are easy to fall into, yet they damage trust. Try to speak with honesty, warmth, and a clear message. Use your breath and your posture to support your voice. Slow down, and let your words land. When you speak with care, people lean closer and remember what you said.`,
+  tim: `I want to tell you about a mind that keeps putting things off. Every morning, the planner looks at a calendar and chooses a simple task for the day. Then the instant gratification monkey jumps in. It looks for something fun and easy, and the day slips away.\n\nFor a long time, the monkey was in charge. The planner waited for a panic monster to arrive, because fear can push us to finish a task at the last minute. The trouble is that a life built on panic is not a calm one. So I built a new tool: a life calendar with a box for each week. Seeing how many boxes are left changed how I choose my days. Pick one thing that matters, break it into small steps, and start today.`,
+  celeste: `I want to help you have better conversations. We live in a world where people often talk at each other instead of listening. A good conversation starts with presence. Put your phone away, look at the person, and give them your full attention.\n\nDo not try to plan your next reply while the other person is speaking. Listen to understand, not only to respond. Ask open questions that begin with how or what. Go with the flow, and do not worry about the perfect question. If you do not know something, say so. Every person you meet knows something you do not, and every conversation is a chance to learn.`,
+  simon: `I want to talk about great leaders and the way they inspire us. Many organizations focus on what they do. Great leaders start with why they do it. They share a belief, and that belief brings people together.\n\nPeople do not follow a leader only because of a product or a plan. They follow a purpose that speaks to them. Think about the people who stand in a long line to buy a new phone or support a cause. They are not only buying a thing; they are joining a story they believe in. When you start with why, your words can inspire others to act.`,
+  susan: `I want to speak about quiet people and the gifts they bring. In many classrooms and offices, we praise the loudest voice. Yet some of the best ideas come from people who listen first and think before they speak.\n\nIntroverts are not shy and they are not afraid of people. They simply need time alone to recharge. When we design schools and workplaces only for group work and open offices, we lose the quiet ideas that need space to grow. Give people room to prepare, allow them to share in their own way, and make space for silence. We need balance: extroverts can bring energy, and introverts can bring depth.`,
 } as const;
 
 const CURATED_TED_TALKS: AudiobookOption[] = [
@@ -191,12 +199,10 @@ const CURATED_TED_TALKS: AudiobookOption[] = [
     author: 'Matt Cutts · TED',
     cefrLevel: 'A2',
     mode: 'intensive',
-    durationMinutes: 3,
-    audioUrl: 'https://www.youtube.com/watch?v=JnfBXjWm7hc',
-    videoId: 'JnfBXjWm7hc',
-    embedUrl: 'https://embed.ted.com/talks/matt_cutts_try_something_new',
-    startSeconds: 0,
-    endSeconds: 185,
+    durationMinutes: 4,
+    audioUrl: 'https://www.ted.com/talks/matt_cutts_try_something_new_for_30_days',
+    embedUrl: 'https://embed.ted.com/talks/matt_cutts_try_something_new_for_30_days?language=en',
+    sourcePageUrl: 'https://www.ted.com/talks/matt_cutts_try_something_new_for_30_days',
     illustrationUrl: 'https://i.ytimg.com/vi/JnfBXjWm7hc/hqdefault.jpg',
     sourceLabel: 'TED Talk · Video + Captions',
     sourceType: 'ted',
@@ -212,9 +218,9 @@ const CURATED_TED_TALKS: AudiobookOption[] = [
     cefrLevel: 'A2',
     mode: 'intensive',
     durationMinutes: 3,
-    audioUrl: 'https://www.youtube.com/watch?v=zAFcV7zuUDA',
-    videoId: 'zAFcV7zuUDA',
-    embedUrl: 'https://embed.ted.com/talks/terry_moore_how_to_tie_your_shoes',
+    audioUrl: 'https://www.ted.com/talks/terry_moore_how_to_tie_your_shoes',
+    embedUrl: 'https://embed.ted.com/talks/terry_moore_how_to_tie_your_shoes?language=en',
+    sourcePageUrl: 'https://www.ted.com/talks/terry_moore_how_to_tie_your_shoes',
     startSeconds: 0,
     endSeconds: 175,
     illustrationUrl: 'https://i.ytimg.com/vi/zAFcV7zuUDA/hqdefault.jpg',
@@ -251,9 +257,9 @@ const CURATED_TED_TALKS: AudiobookOption[] = [
     cefrLevel: 'B2',
     mode: 'intensive',
     durationMinutes: 5,
-    audioUrl: 'https://www.youtube.com/watch?v=rrkrvAUbU9Y',
-    videoId: 'rrkrvAUbU9Y',
-    embedUrl: 'https://embed.ted.com/talks/dan_pink_the_puzzle_of_motivation',
+    audioUrl: 'https://www.ted.com/talks/dan_pink_the_puzzle_of_motivation',
+    embedUrl: 'https://embed.ted.com/talks/dan_pink_the_puzzle_of_motivation?language=en',
+    sourcePageUrl: 'https://www.ted.com/talks/dan_pink_the_puzzle_of_motivation',
     startSeconds: 60,
     endSeconds: 350,
     illustrationUrl: 'https://i.ytimg.com/vi/rrkrvAUbU9Y/hqdefault.jpg',
@@ -271,9 +277,9 @@ const CURATED_TED_TALKS: AudiobookOption[] = [
     cefrLevel: 'B1',
     mode: 'extensive',
     durationMinutes: 7,
-    audioUrl: 'https://www.youtube.com/watch?v=cSohjlYQI2A',
-    videoId: 'cSohjlYQI2A',
-    embedUrl: 'https://embed.ted.com/talks/julian_treasure_5_ways_to_listen_better',
+    audioUrl: 'https://www.ted.com/talks/julian_treasure_5_ways_to_listen_better',
+    embedUrl: 'https://embed.ted.com/talks/julian_treasure_5_ways_to_listen_better?language=en',
+    sourcePageUrl: 'https://www.ted.com/talks/julian_treasure_5_ways_to_listen_better',
     startSeconds: 0,
     endSeconds: 420,
     illustrationUrl: 'https://i.ytimg.com/vi/cSohjlYQI2A/hqdefault.jpg',
@@ -290,12 +296,10 @@ const CURATED_TED_TALKS: AudiobookOption[] = [
     author: 'Amy Cuddy · TED',
     cefrLevel: 'B2',
     mode: 'extensive',
-    durationMinutes: 8,
-    audioUrl: 'https://www.youtube.com/watch?v=Ks-_Mh1QhMc',
-    videoId: 'Ks-_Mh1QhMc',
-    embedUrl: 'https://embed.ted.com/talks/amy_cuddy_your_body_language_shapes_who_you_are',
-    startSeconds: 45,
-    endSeconds: 525,
+    durationMinutes: 21,
+    audioUrl: 'https://www.ted.com/talks/amy_cuddy_your_body_language_may_shape_who_you_are',
+    embedUrl: 'https://embed.ted.com/talks/amy_cuddy_your_body_language_may_shape_who_you_are?language=en',
+    sourcePageUrl: 'https://www.ted.com/talks/amy_cuddy_your_body_language_may_shape_who_you_are',
     illustrationUrl: 'https://i.ytimg.com/vi/Ks-_Mh1QhMc/hqdefault.jpg',
     sourceLabel: 'TED Talk · Social Psychology',
     sourceType: 'ted',
@@ -311,9 +315,9 @@ const CURATED_TED_TALKS: AudiobookOption[] = [
     cefrLevel: 'C1',
     mode: 'extensive',
     durationMinutes: 9,
-    audioUrl: 'https://www.youtube.com/watch?v=iG9CE55wbtY',
-    videoId: 'iG9CE55wbtY',
-    embedUrl: 'https://embed.ted.com/talks/ken_robinson_do_schools_kill_creativity',
+    audioUrl: 'https://www.ted.com/talks/ken_robinson_do_schools_kill_creativity',
+    embedUrl: 'https://embed.ted.com/talks/ken_robinson_do_schools_kill_creativity?language=en',
+    sourcePageUrl: 'https://www.ted.com/talks/ken_robinson_do_schools_kill_creativity',
     startSeconds: 120,
     endSeconds: 660,
     illustrationUrl: 'https://i.ytimg.com/vi/iG9CE55wbtY/hqdefault.jpg',
@@ -331,9 +335,9 @@ const CURATED_TED_TALKS: AudiobookOption[] = [
     cefrLevel: 'C2',
     mode: 'extensive',
     durationMinutes: 9,
-    audioUrl: 'https://www.youtube.com/watch?v=D9Ihs241zeg',
-    videoId: 'D9Ihs241zeg',
-    embedUrl: 'https://embed.ted.com/talks/chimamanda_ngozi_adichie_the_danger_of_a_single_story',
+    audioUrl: 'https://www.ted.com/talks/chimamanda_ngozi_adichie_the_danger_of_a_single_story',
+    embedUrl: 'https://embed.ted.com/talks/chimamanda_ngozi_adichie_the_danger_of_a_single_story?language=en',
+    sourcePageUrl: 'https://www.ted.com/talks/chimamanda_ngozi_adichie_the_danger_of_a_single_story',
     startSeconds: 0,
     endSeconds: 540,
     illustrationUrl: 'https://i.ytimg.com/vi/D9Ihs241zeg/hqdefault.jpg',
@@ -343,6 +347,129 @@ const CURATED_TED_TALKS: AudiobookOption[] = [
     description: CURATED_TED_SCRIPTS.chimamanda,
     excerptText: CURATED_TED_SCRIPTS.chimamanda,
     topicMatch: 'Literature, Identity & Media Literacy',
+  },
+  {
+    id: 'ted_julian_treasure_speak_listen',
+    title: 'How to Speak So That People Want to Listen',
+    author: 'Julian Treasure · TED',
+    cefrLevel: 'B1',
+    mode: 'intensive',
+    durationMinutes: 10,
+    audioUrl: 'https://www.ted.com/talks/julian_treasure_how_to_speak_so_that_people_want_to_listen',
+    embedUrl: 'https://embed.ted.com/talks/julian_treasure_how_to_speak_so_that_people_want_to_listen?language=en',
+    sourcePageUrl: 'https://www.ted.com/talks/julian_treasure_how_to_speak_so_that_people_want_to_listen',
+    sourceLabel: 'TED Talk · Speaking & Voice',
+    sourceType: 'ted',
+    attribution: 'Official TED Talk (CC BY-NC-ND 4.0)',
+    description: CURATED_TED_SCRIPTS.julianSpeak,
+    excerptText: CURATED_TED_SCRIPTS.julianSpeak,
+    topicMatch: 'Public Speaking & Voice',
+  },
+  {
+    id: 'ted_tim_urban_procrastinator',
+    title: 'Inside the Mind of a Master Procrastinator',
+    author: 'Tim Urban · TED',
+    cefrLevel: 'B1',
+    mode: 'extensive',
+    durationMinutes: 14,
+    audioUrl: 'https://www.ted.com/talks/tim_urban_inside_the_mind_of_a_master_procrastinator',
+    embedUrl: 'https://embed.ted.com/talks/tim_urban_inside_the_mind_of_a_master_procrastinator?language=en',
+    sourcePageUrl: 'https://www.ted.com/talks/tim_urban_inside_the_mind_of_a_master_procrastinator',
+    sourceLabel: 'TED Talk · Habits & Time',
+    sourceType: 'ted',
+    attribution: 'Official TED Talk (CC BY-NC-ND 4.0)',
+    description: CURATED_TED_SCRIPTS.tim,
+    excerptText: CURATED_TED_SCRIPTS.tim,
+    topicMatch: 'Procrastination & Time Management',
+  },
+  {
+    id: 'ted_celeste_headlee_conversation',
+    title: '10 Ways to Have a Better Conversation',
+    author: 'Celeste Headlee · TED',
+    cefrLevel: 'B1',
+    mode: 'intensive',
+    durationMinutes: 12,
+    audioUrl: 'https://www.ted.com/talks/celeste_headlee_10_ways_to_have_a_better_conversation',
+    embedUrl: 'https://embed.ted.com/talks/celeste_headlee_10_ways_to_have_a_better_conversation?language=en',
+    sourcePageUrl: 'https://www.ted.com/talks/celeste_headlee_10_ways_to_have_a_better_conversation',
+    sourceLabel: 'TED Talk · Conversation Skills',
+    sourceType: 'ted',
+    attribution: 'Official TED Talk (CC BY-NC-ND 4.0)',
+    description: CURATED_TED_SCRIPTS.celeste,
+    excerptText: CURATED_TED_SCRIPTS.celeste,
+    topicMatch: 'Conversation & Interpersonal Skills',
+  },
+  {
+    id: 'ted_simon_sinek_why',
+    title: 'How Great Leaders Inspire Action',
+    author: 'Simon Sinek · TED',
+    cefrLevel: 'B2',
+    mode: 'intensive',
+    durationMinutes: 18,
+    audioUrl: 'https://www.ted.com/talks/simon_sinek_how_great_leaders_inspire_action',
+    embedUrl: 'https://embed.ted.com/talks/simon_sinek_how_great_leaders_inspire_action?language=en',
+    sourcePageUrl: 'https://www.ted.com/talks/simon_sinek_how_great_leaders_inspire_action',
+    sourceLabel: 'TED Talk · Leadership',
+    sourceType: 'ted',
+    attribution: 'Official TED Talk (CC BY-NC-ND 4.0)',
+    description: CURATED_TED_SCRIPTS.simon,
+    excerptText: CURATED_TED_SCRIPTS.simon,
+    topicMatch: 'Leadership & Purpose',
+  },
+  {
+    id: 'ted_susan_cain_introverts',
+    title: 'The Power of Introverts',
+    author: 'Susan Cain · TED',
+    cefrLevel: 'B2',
+    mode: 'extensive',
+    durationMinutes: 19,
+    audioUrl: 'https://www.ted.com/talks/susan_cain_the_power_of_introverts',
+    embedUrl: 'https://embed.ted.com/talks/susan_cain_the_power_of_introverts?language=en',
+    sourcePageUrl: 'https://www.ted.com/talks/susan_cain_the_power_of_introverts',
+    sourceLabel: 'TED Talk · Personality & Education',
+    sourceType: 'ted',
+    attribution: 'Official TED Talk (CC BY-NC-ND 4.0)',
+    description: CURATED_TED_SCRIPTS.susan,
+    excerptText: CURATED_TED_SCRIPTS.susan,
+    topicMatch: 'Introversion & Group Dynamics',
+  },
+  {
+    id: 'ted_archive_matt_cutts',
+    title: 'Matt Cutts: Try something new for 30 days (Archive Mirror)',
+    author: 'Matt Cutts · Internet Archive',
+    cefrLevel: 'A2',
+    mode: 'intensive',
+    durationMinutes: 4,
+    audioUrl: 'https://archive.org/details/MattCutts_2011U',
+    videoUrl: 'https://archive.org/details/MattCutts_2011U',
+    embedType: 'archive',
+    embedUrl: 'https://archive.org/embed/MattCutts_2011U',
+    sourcePageUrl: 'https://archive.org/details/MattCutts_2011U',
+    sourceLabel: 'TED Talk · Archive Mirror · Transcript + Video',
+    sourceType: 'ted',
+    attribution: 'Internet Archive (Public Domain Mirror)',
+    description: CURATED_TED_SCRIPTS.matt,
+    excerptText: CURATED_TED_SCRIPTS.matt,
+    topicMatch: 'Habits, Goals & Personal Growth',
+  },
+  {
+    id: 'ted_archive_celeste_headlee',
+    title: 'Celeste Headlee: 10 ways to have a better conversation (Archive Mirror)',
+    author: 'Celeste Headlee · Internet Archive',
+    cefrLevel: 'B1',
+    mode: 'intensive',
+    durationMinutes: 12,
+    audioUrl: 'https://archive.org/details/CelesteHeadlee_2015X',
+    videoUrl: 'https://archive.org/details/CelesteHeadlee_2015X',
+    embedType: 'archive',
+    embedUrl: 'https://archive.org/embed/CelesteHeadlee_2015X',
+    sourcePageUrl: 'https://archive.org/details/CelesteHeadlee_2015X',
+    sourceLabel: 'TED Talk · Archive Mirror · Transcript + Video',
+    sourceType: 'ted',
+    attribution: 'Internet Archive (Public Domain Mirror)',
+    description: CURATED_TED_SCRIPTS.celeste,
+    excerptText: CURATED_TED_SCRIPTS.celeste,
+    topicMatch: 'Conversation & Interpersonal Skills',
   },
 ];
 
@@ -541,65 +668,6 @@ const STUDIO_CURATED_PASSAGES: AudiobookOption[] = [
   },
 ];
 
-type ParsedCustomVideo =
-  | {
-      kind: 'youtube';
-      videoId: string;
-      normalizedUrl: string;
-    }
-  | {
-      kind: 'ted_talk';
-      tedUrl: string;
-      embedUrl: string;
-    };
-
-function parseCustomVideoLink(rawUrl: string): ParsedCustomVideo | null {
-  const trimmed = rawUrl.trim();
-  if (!trimmed) return null;
-
-  if (/^[a-zA-Z0-9_-]{11}$/.test(trimmed)) {
-    return {
-      kind: 'youtube',
-      videoId: trimmed,
-      normalizedUrl: `https://www.youtube.com/watch?v=${trimmed}`,
-    };
-  }
-
-  const ytPatterns = [
-    /(?:youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/embed\/|youtube\.com\/v\/|youtube-nocookie\.com\/embed\/)([a-zA-Z0-9_-]{11})/,
-    /[?&]v=([a-zA-Z0-9_-]{11})/,
-  ];
-  for (const re of ytPatterns) {
-    const match = trimmed.match(re);
-    if (match?.[1]) {
-      return {
-        kind: 'youtube',
-        videoId: match[1],
-        normalizedUrl: `https://www.youtube.com/watch?v=${match[1]}`,
-      };
-    }
-  }
-
-  try {
-    const parsed = new URL(trimmed);
-    const host = parsed.hostname.replace(/^www\./, '').toLowerCase();
-    if (host === 'ted.com' || host === 'embed.ted.com') {
-      const slugMatch = parsed.pathname.replace(/\/+$/, '').match(/^\/talks\/([^/?#]+)/);
-      if (slugMatch?.[1]) {
-        return {
-          kind: 'ted_talk',
-          tedUrl: `https://www.ted.com/talks/${slugMatch[1]}`,
-          embedUrl: `https://embed.ted.com/talks/${slugMatch[1]}`,
-        };
-      }
-    }
-  } catch {
-    return null;
-  }
-
-  return null;
-}
-
 function getYouTubeIdFromOption(option: { videoId?: string; audioUrl?: string }): string | null {
   if (option.videoId && option.videoId.trim()) return option.videoId.trim();
   const parsed = option.audioUrl ? parseCustomVideoLink(option.audioUrl) : null;
@@ -617,7 +685,7 @@ function getTedEmbedUrlFromOption(option: { embedUrl?: string; audioUrl?: string
   return parsed?.kind === 'ted_talk' ? parsed.embedUrl : null;
 }
 
-type SourceFilterTab = 'all' | 'ted' | 'animated' | 'originals' | 'archive';
+type SourceFilterTab = 'all' | 'ted' | 'animated' | 'originals' | 'nasa' | 'voa' | 'archive';
 
 export function TeacherCoDesign({
   teacherId,
@@ -641,6 +709,16 @@ export function TeacherCoDesign({
   const [totalArchiveCount, setTotalArchiveCount] = useState<number>(75000);
   const [loadingArchive, setLoadingArchive] = useState<boolean>(false);
   const [archiveError, setArchiveError] = useState<string | null>(null);
+  const [nasaItems, setNasaItems] = useState<AudiobookOption[]>([]);
+  const [loadingNasa, setLoadingNasa] = useState<boolean>(false);
+  const [nasaError, setNasaError] = useState<string | null>(null);
+  const [nasaRefreshTick, setNasaLoadedTick] = useState<number>(0);
+  const [voaCustomOptions, setVoaCustomOptions] = useState<AudiobookOption[]>([]);
+  const [showVoaForm, setShowVoaForm] = useState<boolean>(false);
+  const [voaFormTitle, setVoaFormTitle] = useState<string>('');
+  const [voaFormUrl, setVoaFormUrl] = useState<string>('');
+  const [voaFormScript, setVoaFormScript] = useState<string>('');
+  const [voaFormError, setVoaFormError] = useState<string | null>(null);
   const [selectingPassageId, setSelectingPassageId] = useState<string | null>(null);
   const [sourceQualityError, setSourceQualityError] = useState<string | null>(null);
   const [fallbackNotice, setFallbackNotice] = useState<{
@@ -731,6 +809,36 @@ export function TeacherCoDesign({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode]);
+
+  // NASA Science (Live): seed queries by default, or use the search box query.
+  useEffect(() => {
+    if (sourceTab !== 'nasa') return;
+    let cancelled = false;
+    const run = async () => {
+      setLoadingNasa(true);
+      setNasaError(null);
+      try {
+        const items = await fetchNasaCatalog(topicQuery, 8);
+        if (cancelled) return;
+        setNasaItems(items);
+        if (items.length === 0) {
+          setNasaError('No NASA videos with a playable MP4 were found for this search.');
+        }
+      } catch (err) {
+        if (cancelled) return;
+        setNasaError(
+          err instanceof Error ? err.message : 'Could not reach the NASA Image and Video Library.'
+        );
+      } finally {
+        if (!cancelled) setLoadingNasa(false);
+      }
+    };
+    const timer = setTimeout(run, topicQuery.trim() ? 450 : 0);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [sourceTab, topicQuery, nasaRefreshTick]);
 
   // Auto-scroll Pre-Listening & Post-Listening chat panes to latest message
   useEffect(() => {
@@ -957,6 +1065,8 @@ export function TeacherCoDesign({
 
     if (
       item.sourceType !== 'animated' &&
+      item.sourceType !== 'nasa' &&
+      item.sourceType !== 'voa' &&
       !isCuratedForCurrentLevel &&
       item.audioUrl &&
       item.audioUrl.startsWith('http') &&
@@ -1033,6 +1143,11 @@ export function TeacherCoDesign({
     }
   }
 
+  const voaOptions = useMemo(
+    () => [...VOA_LESSON_OPTIONS, ...voaCustomOptions],
+    [voaCustomOptions]
+  );
+
   const displayedPassages = useMemo(() => {
     const q = topicQuery.trim().toLowerCase();
     const matchesSearch = (p: AudiobookOption) =>
@@ -1080,23 +1195,38 @@ export function TeacherCoDesign({
       return list.map(applyCardState);
     }
 
+    if (sourceTab === 'nasa') {
+      return nasaItems.map(applyCardState);
+    }
+
+    if (sourceTab === 'voa') {
+      const voaFiltered = voaOptions.filter(matchesSearch);
+      const list = voaFiltered.length > 0 ? voaFiltered : voaOptions;
+      return list.map(applyCardState);
+    }
+
     if (sourceTab === 'archive') {
       return archiveItems.map(applyCardState);
     }
 
-    const combinedCurated = [
+    const isModeAgnostic = (p: AudiobookOption) =>
+      p.sourceType === 'animated' ||
+      p.sourceType === 'nasa' ||
+      p.sourceType === 'voa';
+    const allCurated = [
       ...CURATED_TED_TALKS,
       ...STUDIO_CURATED_PASSAGES,
       ...ANIMATED_STORY_OPTIONS,
-    ].filter((p) => (p.sourceType === 'animated' || p.mode === mode) && matchesSearch(p));
+      ...nasaItems,
+      ...voaOptions,
+    ];
+    const combinedCurated = allCurated.filter(
+      (p) => (isModeAgnostic(p) || p.mode === mode) && matchesSearch(p)
+    );
     const base =
       combinedCurated.length > 0
         ? combinedCurated
-        : [
-            ...CURATED_TED_TALKS,
-            ...STUDIO_CURATED_PASSAGES,
-            ...ANIMATED_STORY_OPTIONS,
-          ].filter((p) => p.sourceType === 'animated' || p.mode === mode);
+        : allCurated.filter((p) => isModeAgnostic(p) || p.mode === mode);
     const allArchiveItems =
       mode === 'extensive'
         ? archiveItems.filter((item) => !isAudioPreviewOnly(item))
@@ -1105,7 +1235,54 @@ export function TeacherCoDesign({
     return mappedArchive.length > 0
       ? [...base.map(applyCardState), ...mappedArchive]
       : base.map(applyCardState);
-  }, [sourceTab, archiveItems, cefrLevel, mode, topicQuery, curatedOverrides]);
+  }, [sourceTab, archiveItems, nasaItems, voaOptions, cefrLevel, mode, topicQuery, curatedOverrides]);
+
+  function handleAddVoaLesson() {
+    const title = voaFormTitle.trim();
+    const url = voaFormUrl.trim();
+    const script = sanitizeSourceText(voaFormScript);
+    if (!title || !script) {
+      setVoaFormError('Add a lesson title and a companion script.');
+      return;
+    }
+    const issues = findUncleanSourceIssues(script);
+    if (issues.length > 0) {
+      setVoaFormError(issues[0]);
+      return;
+    }
+    const parsed = url ? parseCustomVideoLink(url) : null;
+    const isDirect = parsed?.kind === 'direct';
+    const words = script.split(/\s+/).filter(Boolean).length;
+    const option: AudiobookOption = {
+      id: `voa_custom_${Date.now()}`,
+      title,
+      author: 'VOA Learning English · Teacher Added',
+      cefrLevel,
+      mode,
+      durationMinutes: Math.max(1, Math.round(words / 130)),
+      durationLabel: 'Custom VOA',
+      audioUrl: isDirect ? parsed.videoUrl : url,
+      videoUrl: isDirect ? parsed.videoUrl : undefined,
+      embedUrl: isDirect ? parsed.videoUrl : undefined,
+      embedType: isDirect ? parsed.embedType : undefined,
+      sourcePageUrl: url || undefined,
+      placeholderNote: isDirect
+        ? undefined
+        : 'No direct MP4 was added for this VOA page. Open it on VOA; the companion script still works with Read-Aloud Audio.',
+      sourceLabel: 'VOA Learning English · Teacher Added',
+      sourceType: 'voa',
+      attribution: 'VOA Learning English (learningenglish.voanews.com)',
+      description: script,
+      excerptText: script,
+      topicMatch: 'VOA Learning English · Custom Lesson',
+    };
+    setVoaCustomOptions((prev) => [...prev, option]);
+    setVoaFormTitle('');
+    setVoaFormUrl('');
+    setVoaFormScript('');
+    setVoaFormError(null);
+    setShowVoaForm(false);
+  }
 
   async function handleSelectArchivePage(
     targetPage: number,
@@ -1337,12 +1514,73 @@ export function TeacherCoDesign({
         ? parsedEnd
         : undefined;
 
-    const id = isVideo ? `ted_custom_${Date.now()}` : `custom_${Date.now()}`;
+    const id = isVideo ? `custom_video_${Date.now()}` : `custom_${Date.now()}`;
+
+    let audioUrl = '';
+    let embedType: AudiobookOption['embedType'];
+    let embedUrl: string | undefined;
+    let videoUrl: string | undefined;
+    let sourcePageUrl: string | undefined;
+    let attribution: string | undefined;
+    let providerSuffix = '';
+    let sourceType: AudiobookOption['sourceType'] = 'custom';
+
+    if (parsedVideo) {
+      switch (parsedVideo.kind) {
+        case 'youtube':
+          audioUrl = parsedVideo.normalizedUrl;
+          providerSuffix = 'YouTube';
+          attribution = 'Embedded YouTube Video';
+          sourceType = 'ted';
+          break;
+        case 'ted_talk':
+          audioUrl = parsedVideo.tedUrl;
+          embedUrl = parsedVideo.embedUrl;
+          sourcePageUrl = parsedVideo.tedUrl;
+          providerSuffix = 'TED';
+          attribution = 'Official TED Talk Video';
+          sourceType = 'ted';
+          break;
+        case 'archive':
+          audioUrl = parsedVideo.externalUrl;
+          embedUrl = parsedVideo.embedUrl;
+          embedType = 'archive';
+          sourcePageUrl = parsedVideo.externalUrl;
+          providerSuffix = 'Internet Archive';
+          attribution = 'Internet Archive Video (Archive Mirror)';
+          break;
+        case 'peertube':
+          audioUrl = parsedVideo.externalUrl;
+          embedUrl = parsedVideo.embedUrl;
+          embedType = 'peertube';
+          sourcePageUrl = parsedVideo.externalUrl;
+          providerSuffix = 'PeerTube';
+          attribution = 'PeerTube Video';
+          break;
+        case 'vimeo':
+          audioUrl = parsedVideo.externalUrl;
+          embedUrl = parsedVideo.embedUrl;
+          embedType = 'vimeo';
+          sourcePageUrl = parsedVideo.externalUrl;
+          providerSuffix = 'Vimeo';
+          attribution = 'Vimeo Video';
+          break;
+        case 'direct':
+          audioUrl = parsedVideo.videoUrl;
+          videoUrl = parsedVideo.videoUrl;
+          embedUrl = parsedVideo.videoUrl;
+          embedType = parsedVideo.embedType;
+          sourcePageUrl = parsedVideo.externalUrl;
+          providerSuffix = 'Direct Video';
+          attribution = 'Direct MP4/WebM Video';
+          break;
+      }
+    }
 
     const customOption: AudiobookOption = {
       id,
       title: customTitle.trim(),
-      author: isVideo ? `${teacherName} · TED / YouTube` : teacherName,
+      author: isVideo ? `${teacherName} · ${providerSuffix}` : teacherName,
       cefrLevel,
       mode,
       durationMinutes: isVideo
@@ -1354,13 +1592,12 @@ export function TeacherCoDesign({
         : mode === 'intensive'
           ? 3
           : 6,
-      audioUrl:
-        parsedVideo?.kind === 'youtube'
-          ? parsedVideo.normalizedUrl
-          : parsedVideo?.kind === 'ted_talk'
-            ? parsedVideo.tedUrl
-            : '',
+      audioUrl,
       videoId: parsedVideo?.kind === 'youtube' ? parsedVideo.videoId : undefined,
+      embedType,
+      embedUrl,
+      videoUrl,
+      sourcePageUrl,
       startSeconds: isVideo ? effectiveStart : undefined,
       endSeconds: isVideo ? effectiveEnd : undefined,
       illustrationUrl:
@@ -1372,9 +1609,9 @@ export function TeacherCoDesign({
               author: teacherName,
               cefrLevel,
             }),
-      sourceLabel: isVideo ? `TED / YouTube Clip · ${cefrLevel}` : `Teacher Script · ${cefrLevel}`,
-      sourceType: isVideo ? 'ted' : 'custom',
-      attribution: isVideo ? 'Embedded TED / YouTube Video' : undefined,
+      sourceLabel: isVideo ? `${providerSuffix} Clip · ${cefrLevel}` : `Teacher Script · ${cefrLevel}`,
+      sourceType: isVideo ? sourceType : 'custom',
+      attribution: isVideo ? attribution : undefined,
       description: cleanedScript,
       excerptText: cleanedScript,
       topicMatch: customTopic.trim() || 'Classroom Listening',
@@ -1897,6 +2134,8 @@ export function TeacherCoDesign({
 
   const tedModeCount = CURATED_TED_TALKS.filter((p) => p.mode === mode).length;
   const animatedCount = ANIMATED_STORY_OPTIONS.length;
+  const nasaCount = nasaItems.length;
+  const voaCount = voaOptions.length;
   const origModeCount = STUDIO_CURATED_PASSAGES.filter((p) => p.mode === mode).length;
   const extensiveArchiveCount =
     mode === 'extensive'
@@ -2194,7 +2433,12 @@ export function TeacherCoDesign({
                   All {mode === 'extensive' ? 'Extensive' : 'Intensive'} (
                   {loadingArchive
                     ? '…'
-                    : tedModeCount + origModeCount + animatedCount + extensiveArchiveCount})
+                    : tedModeCount +
+                      origModeCount +
+                      animatedCount +
+                      nasaCount +
+                      voaCount +
+                      extensiveArchiveCount})
                 </button>
                 <button
                   type="button"
@@ -2225,6 +2469,36 @@ export function TeacherCoDesign({
                 >
                   <Sparkles aria-hidden="true" className="w-3.5 h-3.5" />
                   Animated Stories ({animatedCount})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    stopPreviewAudio();
+                    setArchiveError(null);
+                    setSourceQualityError(null);
+                    setSourceTab('nasa');
+                  }}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer ${
+                    sourceTab === 'nasa' ? 'bg-[#1D4ED8] text-white' : 'text-[#525B6B]'
+                  }`}
+                >
+                  <Video aria-hidden="true" className="w-3.5 h-3.5" />
+                  NASA Science (Live) ({loadingNasa ? '…' : nasaCount})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    stopPreviewAudio();
+                    setArchiveError(null);
+                    setSourceQualityError(null);
+                    setSourceTab('voa');
+                  }}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer ${
+                    sourceTab === 'voa' ? 'bg-[#0F766E] text-white' : 'text-[#525B6B]'
+                  }`}
+                >
+                  <Headphones aria-hidden="true" className="w-3.5 h-3.5" />
+                  VOA Learning English ({voaCount})
                 </button>
                 <button
                   type="button"
@@ -2348,7 +2622,7 @@ export function TeacherCoDesign({
             return (
               <div className="bg-white border border-[#244372]/30 rounded-xl p-5 space-y-4">
                 <h3 className="font-display text-lg font-semibold text-[#141923]">
-                  Create Lesson from Custom Script or TED / YouTube Video Link
+                  Create Lesson from Custom Script or Video Link
                 </h3>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <input
@@ -2371,7 +2645,7 @@ export function TeacherCoDesign({
                   <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-start">
                     <div className="sm:col-span-6">
                       <label className="block text-[11px] font-medium text-[#525B6B] mb-1">
-                        Optional TED or YouTube URL (leave blank for audio-only script)
+                        Optional Video URL (TED, YouTube, Internet Archive, PeerTube, Vimeo, or direct MP4/WebM)
                       </label>
                       <input
                         type="url"
@@ -2380,14 +2654,41 @@ export function TeacherCoDesign({
                           setCustomYoutubeUrl(e.target.value);
                           setCustomInlineError(null);
                         }}
-                        placeholder="https://www.ted.com/talks/... or https://www.youtube.com/watch?v=..."
+                        placeholder="https://archive.org/details/... or https://vimeo.com/... or a direct .mp4/.webm link"
                         className="w-full h-8 px-2.5 rounded bg-white border border-[#CBD1DC] text-xs"
                       />
                       {customYoutubeUrl.trim() && !parsedCustomVideo && (
                         <p className="mt-1 text-[11px] text-[#A1520B]">
-                          Paste a valid YouTube (youtube.com / youtu.be) or TED talk link to preview.
+                          Paste a TED talk, YouTube, Internet Archive, PeerTube, Vimeo, or direct MP4/WebM link to preview.
                         </p>
                       )}
+                      <div className="flex flex-wrap items-center gap-1.5 mt-2">
+                        <span className="text-[11px] text-[#525B6B]">Starter cards:</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCustomTitle('Matt Cutts: Try something new for 30 days (Archive Mirror)');
+                            setCustomYoutubeUrl('https://archive.org/details/MattCutts_2011U');
+                            setCustomScript(CURATED_TED_SCRIPTS.matt);
+                            setCustomInlineError(null);
+                          }}
+                          className="px-2 py-1 rounded bg-white border border-[#CBD1DC] text-[11px] text-[#244372] hover:bg-[#EDF2F8] cursor-pointer"
+                        >
+                          Matt Cutts · Archive Mirror
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCustomTitle('Celeste Headlee: 10 ways to have a better conversation (Archive Mirror)');
+                            setCustomYoutubeUrl('https://archive.org/details/CelesteHeadlee_2015X');
+                            setCustomScript(CURATED_TED_SCRIPTS.celeste);
+                            setCustomInlineError(null);
+                          }}
+                          className="px-2 py-1 rounded bg-white border border-[#CBD1DC] text-[11px] text-[#244372] hover:bg-[#EDF2F8] cursor-pointer"
+                        >
+                          Celeste Headlee · Archive Mirror
+                        </button>
+                      </div>
                     </div>
                     <div className="sm:col-span-3">
                       <label className="block text-[11px] font-medium text-[#525B6B] mb-1">
@@ -2464,7 +2765,17 @@ export function TeacherCoDesign({
                     <div className="space-y-1.5 pt-1">
                       <div className="flex items-center justify-between text-[11px] text-[#525B6B]">
                         <span className="font-medium text-[#141923]">
-                          Live Video Preview ({parsedCustomVideo.kind === 'youtube' ? 'YouTube' : 'TED'})
+                          Live Video Preview ({parsedCustomVideo.kind === 'youtube'
+                            ? 'YouTube'
+                            : parsedCustomVideo.kind === 'ted_talk'
+                              ? 'TED'
+                              : parsedCustomVideo.kind === 'archive'
+                                ? 'Internet Archive'
+                                : parsedCustomVideo.kind === 'peertube'
+                                  ? 'PeerTube'
+                                  : parsedCustomVideo.kind === 'vimeo'
+                                    ? 'Vimeo'
+                                    : 'Direct Video'})
                         </span>
                         {parsedCustomVideo.kind === 'youtube' &&
                           (typeof parsedStartPreview === 'number' ||
@@ -2480,16 +2791,50 @@ export function TeacherCoDesign({
                           )}
                       </div>
                       <div className="aspect-video w-full overflow-hidden rounded-lg border border-[#CBD1DC] bg-black">
-                        <iframe
-                          key={previewSrc}
-                          src={previewSrc}
-                          title="Custom video preview"
-                          className="w-full h-full"
-                          referrerPolicy="strict-origin-when-cross-origin"
-                          allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                          allowFullScreen
-                        />
+                        {parsedCustomVideo.kind === 'direct' ? (
+                          <video
+                            key={previewSrc}
+                            src={previewSrc}
+                            controls
+                            playsInline
+                            preload="metadata"
+                            className="w-full h-full"
+                          />
+                        ) : (
+                          <iframe
+                            key={previewSrc}
+                            src={previewSrc}
+                            title="Custom video preview"
+                            className="w-full h-full"
+                            referrerPolicy="strict-origin-when-cross-origin"
+                            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                            allowFullScreen
+                          />
+                        )}
                       </div>
+                      {(parsedCustomVideo.kind === 'ted_talk' ||
+                        parsedCustomVideo.kind === 'archive' ||
+                        parsedCustomVideo.kind === 'peertube' ||
+                        parsedCustomVideo.kind === 'vimeo') && (
+                        <a
+                          href={
+                            parsedCustomVideo.kind === 'ted_talk'
+                              ? parsedCustomVideo.tedUrl
+                              : parsedCustomVideo.externalUrl
+                          }
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-[11px] font-medium text-[#244372] underline underline-offset-2"
+                        >
+                          {parsedCustomVideo.kind === 'ted_talk'
+                            ? 'Watch on TED.com ↗'
+                            : parsedCustomVideo.kind === 'archive'
+                              ? 'Open on Internet Archive ↗'
+                              : parsedCustomVideo.kind === 'vimeo'
+                                ? 'Watch directly on Vimeo ↗'
+                                : 'Open on PeerTube ↗'}
+                        </a>
+                      )}
                       {parsedCustomVideo.kind === 'youtube' && (
                         <div className="flex flex-col sm:flex-row sm:items-center gap-3 p-2.5 rounded-lg bg-[#F6F7F9] border border-[#CBD1DC]">
                           <a
@@ -2603,11 +2948,112 @@ export function TeacherCoDesign({
             );
           })()}
 
-          {loadingArchive && sourceTab === 'archive' ? (
+          {sourceTab === 'voa' && (
+            <div className="bg-white border border-[#B7E1DA] rounded-xl p-5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="font-display text-lg font-semibold text-[#141923]">
+                    VOA Learning English · Let&apos;s Learn English (A1–B2)
+                  </h3>
+                  <p className="text-xs text-[#525B6B]">
+                    Graded EFL video lessons with transcripts, from learningenglish.voanews.com.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <a
+                    href="https://learningenglish.voanews.com/p/5644.html"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#EAF5F3] border border-[#B7E1DA] text-[11px] font-medium text-[#0F766E]"
+                  >
+                    Course Index on VOA ↗
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => setShowVoaForm((v) => !v)}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#244372] text-white text-[11px] font-medium cursor-pointer"
+                  >
+                    {showVoaForm ? 'Close' : 'Add VOA Lesson URL / MP4'}
+                  </button>
+                </div>
+              </div>
+              {showVoaForm && (
+                <div className="space-y-2 bg-[#F6F7F9] border border-[#E3E6EC] rounded-lg p-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <input
+                      type="text"
+                      value={voaFormTitle}
+                      onChange={(e) => setVoaFormTitle(e.target.value)}
+                      placeholder="Lesson title (e.g., VOA Lesson 7: What Are You Doing?)"
+                      className="h-8 px-2.5 rounded bg-white border border-[#CBD1DC] text-xs"
+                    />
+                    <input
+                      type="url"
+                      value={voaFormUrl}
+                      onChange={(e) => setVoaFormUrl(e.target.value)}
+                      placeholder="VOA lesson page URL or direct .mp4 link (optional)"
+                      className="h-8 px-2.5 rounded bg-white border border-[#CBD1DC] text-xs"
+                    />
+                  </div>
+                  <textarea
+                    rows={3}
+                    value={voaFormScript}
+                    onChange={(e) => setVoaFormScript(e.target.value)}
+                    placeholder="Paste the VOA transcript or a companion script for Read-Aloud and CEFR calibration…"
+                    className="w-full p-2.5 rounded bg-white border border-[#CBD1DC] text-xs"
+                  />
+                  {voaFormError && (
+                    <p role="alert" className="text-[11px] text-[#B42318]">
+                      {voaFormError}
+                    </p>
+                  )}
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      disabled={!voaFormTitle.trim() || !voaFormScript.trim()}
+                      onClick={handleAddVoaLesson}
+                      className="px-4 py-2 text-xs font-medium text-white bg-[#244372] rounded-lg disabled:opacity-50 cursor-pointer"
+                    >
+                      Add VOA Lesson
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {sourceTab === 'nasa' && nasaError && (
+            <div
+              role="alert"
+              className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex flex-wrap items-center justify-between gap-2"
+            >
+              <span className="inline-flex items-center gap-2">
+                <AlertCircle aria-hidden="true" className="w-4 h-4 shrink-0" />
+                {nasaError}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setNasaError(null);
+                  setNasaItems([]);
+                  setNasaLoadedTick((v) => v + 1);
+                }}
+                className="px-2.5 py-1 rounded-md bg-white border border-amber-300 font-medium text-[#244372] cursor-pointer"
+              >
+                Retry NASA Search
+              </button>
+            </div>
+          )}
+
+          {(loadingArchive && sourceTab === 'archive') || (loadingNasa && sourceTab === 'nasa') ? (
             <div className="bg-white border border-[#E3E6EC] rounded-xl p-10 flex flex-col items-center justify-center gap-2 text-xs text-[#525B6B]">
               <Loader2 aria-hidden="true" className="w-5 h-5 animate-spin text-[#244372]" />
               <span>
-                Searching Project Gutenberg and LibriVox (Page {archivePage})…
+                {sourceTab === 'nasa'
+                  ? `Searching NASA Image and Video Library for ${
+                      topicQuery.trim() ? `"${topicQuery.trim()}"` : 'featured space topics'
+                    }…`
+                  : `Searching Project Gutenberg and LibriVox (Page ${archivePage})…`}
               </span>
             </div>
           ) : (
@@ -2628,19 +3074,37 @@ export function TeacherCoDesign({
                   (item.sourceType === 'gutenberg' || item.sourceType === 'librivox') &&
                   !isCuratedForCurrentLevel;
 
-                const parsedTedUrl = item.audioUrl ? parseCustomVideoLink(item.audioUrl) : null;
-                const isTed =
-                  item.sourceType === 'ted' && (Boolean(item.videoId) || Boolean(parsedTedUrl));
+                const isTed = item.sourceType === 'ted' || Boolean(item.videoId);
                 const isAnimated = item.sourceType === 'animated';
-                const isVideoCard = isTed;
-                const animatedEmbed = isAnimated
+                const isNasa = item.sourceType === 'nasa';
+                const isVoa = item.sourceType === 'voa';
+                const isPlatformVideo = isNasa || isVoa;
+                const isInlineVideo = isAnimated || isPlatformVideo;
+                const isCustomEmbed = item.sourceType === 'custom' && Boolean(item.embedType);
+                const isVideoCard = isTed || isCustomEmbed;
+                const itemEmbed = item.embedType
                   ? resolveAnimatedEmbedSource(
                       item.embedType,
-                      item.videoUrl ?? item.audioUrl,
-                      item.embedUrl
+                      item.videoUrl ?? item.embedUrl ?? item.audioUrl,
+                      item.embedUrl ?? item.videoUrl ?? item.audioUrl
                     )
                   : null;
-                const isPlaceholderVideo = isAnimated && !animatedEmbed;
+                const isPlaceholderVideo = isInlineVideo && !itemEmbed;
+                const platformExternalLabel = isNasa
+                  ? 'View on NASA ↗'
+                  : isVoa
+                    ? 'Open on VOA Learning English ↗'
+                    : isAnimated
+                      ? item.sourcePageUrl
+                        ? 'Open on Wikimedia Commons ↗'
+                        : 'Open Original Video ↗'
+                      : item.embedType === 'archive'
+                        ? 'Open on Internet Archive ↗'
+                        : item.embedType === 'vimeo'
+                          ? 'Watch directly on Vimeo ↗'
+                          : item.embedType === 'peertube'
+                            ? 'Open on PeerTube ↗'
+                            : 'Open Original Video ↗';
                 const coverSrc = resolveStoryIllustration(item);
                 const wordCount = item.excerptText.trim().split(/\s+/).filter(Boolean).length;
                 const isAudioPreview = isAudioPreviewOnly(item);
@@ -2657,14 +3121,18 @@ export function TeacherCoDesign({
                   !localArchiveFallback;
 
                 const cardTedEmbedUrl = getTedEmbedUrlFromOption(item);
+                const cardTedPageUrl = cardTedEmbedUrl
+                  ? item.sourcePageUrl ||
+                    cardTedEmbedUrl.replace('https://embed.ted.com/', 'https://www.ted.com/').split('?')[0]
+                  : null;
                 const previewEmbedSrc = cardTedEmbedUrl
                   ? cardTedEmbedUrl
-                  : item.videoId
-                    ? `https://www.youtube-nocookie.com/embed/${item.videoId}?autoplay=1&rel=0&cc_load_policy=1&start=${item.startSeconds ?? 0}${
-                        item.endSeconds ? `&end=${item.endSeconds}` : ''
-                      }`
-                    : animatedEmbed?.kind === 'iframe'
-                      ? animatedEmbed.embedUrl
+                  : itemEmbed?.kind === 'iframe'
+                    ? itemEmbed.embedUrl
+                    : item.videoId
+                      ? `https://www.youtube-nocookie.com/embed/${item.videoId}?autoplay=1&rel=0&cc_load_policy=1&start=${item.startSeconds ?? 0}${
+                          item.endSeconds ? `&end=${item.endSeconds}` : ''
+                        }`
                       : null;
 
                 return (
@@ -2685,11 +3153,15 @@ export function TeacherCoDesign({
                                 ? 'bg-[#EAF5F3] text-[#0F766E]'
                                 : isArchiveOriginal
                                   ? 'bg-[#FDF6EC] text-[#A1520B]'
-                                  : isAnimated
-                                    ? 'bg-[#EEF2FF] text-[#3730A3]'
-                                    : isTed
-                                      ? 'bg-[#FEE2E2] text-[#B91C1C]'
-                                      : 'bg-[#EDF2F8] text-[#244372]'
+                                  : isNasa
+                                    ? 'bg-[#DBEAFE] text-[#1D4ED8]'
+                                    : isVoa
+                                      ? 'bg-[#EAF5F3] text-[#0F766E]'
+                                      : isInlineVideo
+                                        ? 'bg-[#EEF2FF] text-[#3730A3]'
+                                        : isTed
+                                          ? 'bg-[#FEE2E2] text-[#B91C1C]'
+                                          : 'bg-[#EDF2F8] text-[#244372]'
                             }`}
                           >
                             {isCuratedForCurrentLevel
@@ -2698,16 +3170,20 @@ export function TeacherCoDesign({
                                 ? 'LibriVox Audio'
                                 : isArchiveOriginal
                                   ? 'Original Book Excerpt'
-                                  : isAnimated
-                                    ? `Animated · CEFR ${item.cefrLevel}`
-                                    : isTed
-                                      ? `TED · CEFR ${item.cefrLevel}`
-                                      : `CEFR ${item.cefrLevel}`}
+                                  : isNasa
+                                    ? `NASA · CEFR ${item.cefrLevel}`
+                                    : isVoa
+                                      ? `VOA · CEFR ${item.cefrLevel}`
+                                      : isAnimated
+                                        ? `Animated · CEFR ${item.cefrLevel}`
+                                        : isTed
+                                          ? `TED · CEFR ${item.cefrLevel}`
+                                          : `CEFR ${item.cefrLevel}`}
                           </span>
                           <span className="px-2 py-0.5 rounded bg-[#F6F7F9] text-[#525B6B] capitalize">
                             {isTed
                               ? `${item.durationMinutes}m`
-                              : isAnimated
+                              : isInlineVideo
                                 ? item.durationLabel ?? `${item.durationMinutes} min`
                                 : isAudioPreview
                                 ? `Audio Preview · ${wordCount}w`
@@ -2719,15 +3195,19 @@ export function TeacherCoDesign({
                           </span>
                         </div>
                         <span className="text-[#244372] font-medium">
-                          {isAnimated
-                            ? isPlaceholderVideo
-                              ? 'Placeholder Video Slot'
-                              : 'Embedded Animated Story'
-                            : isTed
-                              ? 'Embedded TED Video'
-                              : item.audioUrl
-                                ? 'Public Archive Audio'
-                                : '1:1 Neural Voice Sync'}
+                          {isNasa
+                            ? 'NASA Live Video'
+                            : isVoa
+                              ? 'VOA Graded Video Lesson'
+                              : isAnimated
+                                ? isPlaceholderVideo
+                                  ? 'Placeholder Video Slot'
+                                  : 'Embedded Animated Story'
+                                : isTed
+                                  ? 'Embedded TED Video'
+                                  : item.audioUrl
+                                    ? 'Public Archive Audio'
+                                    : '1:1 Neural Voice Sync'}
                         </span>
                       </div>
 
@@ -2779,7 +3259,7 @@ export function TeacherCoDesign({
                             </button>
                           </div>
                         )}
-                        {isAnimated && (
+                        {(isInlineVideo || Boolean(item.embedType)) && (
                           <div className="text-[11px] font-semibold text-[#244372] pb-1.5 mb-1.5 border-b border-[#C8D6EC]">
                             Companion Narration Script (for Read-Aloud &amp; CEFR Calibration)
                           </div>
@@ -2790,48 +3270,64 @@ export function TeacherCoDesign({
                             : '')}
                       </div>
 
-                      {isAnimated ? (
+                      {isInlineVideo ? (
                         isPlaceholderVideo ? (
                           <div className="w-full aspect-video rounded-lg overflow-hidden border border-[#DDD6FE] bg-[#F5F3FF] flex flex-col items-center justify-center gap-1.5 p-4 text-center">
                             <span className="text-xs font-semibold text-[#5B21B6]">
-                              Animated Story video unavailable
+                              {isAnimated ? 'Animated Story video unavailable' : 'Video unavailable'}
                             </span>
                             <span className="text-[11px] text-[#525B6B]">
                               {item.placeholderNote ||
                                 'Add a verified Wikimedia Commons, Internet Archive, MP4, or WebM video URL to enable the video preview.'}
                             </span>
+                            {item.sourcePageUrl && (
+                              <a
+                                href={item.sourcePageUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="text-[11px] font-medium text-[#244372] underline underline-offset-2"
+                              >
+                                {platformExternalLabel}
+                              </a>
+                            )}
                           </div>
-                        ) : animatedEmbed?.kind === 'mp4' ? (
-                          <div className="w-full aspect-video rounded-lg overflow-hidden border border-[#CBD1DC] bg-black">
-                            <video
-                              title={`Preview: ${item.title}`}
-                              src={animatedEmbed.videoUrl}
-                              controls
-                              playsInline
-                              className="w-full h-full"
-                            />
+                        ) : (
+                          <div className="space-y-1.5">
+                            {itemEmbed?.kind === 'mp4' ? (
+                              <div className="w-full aspect-video rounded-lg overflow-hidden border border-[#CBD1DC] bg-black">
+                                <video
+                                  title={`Preview: ${item.title}`}
+                                  src={itemEmbed.videoUrl}
+                                  controls
+                                  playsInline
+                                  preload="metadata"
+                                  className="w-full h-full"
+                                />
+                              </div>
+                            ) : itemEmbed?.kind === 'iframe' ? (
+                              <div className="w-full aspect-video rounded-lg overflow-hidden border border-[#CBD1DC] bg-black">
+                                <iframe
+                                  title={`Preview: ${item.title}`}
+                                  src={itemEmbed.embedUrl}
+                                  referrerPolicy="strict-origin-when-cross-origin"
+                                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
+                                  allowFullScreen
+                                  className="w-full h-full border-0"
+                                />
+                              </div>
+                            ) : null}
+                            {item.sourcePageUrl && (
+                              <a
+                                href={item.sourcePageUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 text-[11px] font-medium text-[#244372] hover:text-[#141923] underline underline-offset-2"
+                              >
+                                {platformExternalLabel}
+                              </a>
+                            )}
                           </div>
-                        ) : animatedEmbed?.kind === 'iframe' ? (
-                          <div className="w-full aspect-video rounded-lg overflow-hidden border border-[#CBD1DC] bg-black">
-                            <iframe
-                              title={`Preview: ${item.title}`}
-                              src={animatedEmbed.embedUrl}
-                              referrerPolicy="strict-origin-when-cross-origin"
-                              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
-                              allowFullScreen
-                              className="w-full h-full border-0"
-                            />
-                          </div>
-                        ) : item.sourcePageUrl ? (
-                          <a
-                            href={item.sourcePageUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 text-[11px] font-medium text-[#244372] hover:text-[#141923] underline underline-offset-2"
-                          >
-                            Open on Wikimedia Commons ↗
-                          </a>
-                        ) : null
+                        )
                       ) : isVideoCard && isPreviewing ? (
                         previewEmbedSrc ? (
                           <div className="space-y-2">
@@ -2873,6 +3369,34 @@ export function TeacherCoDesign({
                                 </a>
                               </div>
                             </div>
+                          )}
+                          {cardTedEmbedUrl && cardTedPageUrl && (
+                            <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg bg-[#F6F7F9] border border-[#CBD1DC]">
+                              <p className="text-[11px] text-[#525B6B]">
+                                If the TED player is blocked in your browser, open the talk on TED.com.
+                              </p>
+                              <a
+                                href={cardTedPageUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#B91C1C] hover:bg-[#991B1B] rounded-lg"
+                              >
+                                Watch on TED.com ↗
+                              </a>
+                            </div>
+                          )}
+                          {!cardTedEmbedUrl && !item.videoId && itemEmbed?.kind === 'iframe' && (
+                            <a
+                              href={
+                                item.sourcePageUrl ||
+                                (itemEmbed.kind === 'iframe' ? itemEmbed.embedUrl : undefined)
+                              }
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 text-[11px] font-medium text-[#244372] hover:text-[#141923] underline underline-offset-2"
+                            >
+                              {platformExternalLabel}
+                            </a>
                           )}
                         </div>
                         ) : null
@@ -3047,7 +3571,7 @@ export function TeacherCoDesign({
                 )}
 
               {((selectedPassage.sourceType === 'ted' && selectedPassage.videoId) ||
-                (selectedPassage.sourceType === 'animated' && selectedPassage.embedType)) && (
+                Boolean(selectedPassage.embedType)) && (
                 <div className="space-y-2 p-2.5 rounded-lg bg-[#FEF2F2]/70 border border-[#FECACA] text-xs">
                   <div className="grid grid-cols-2 gap-2">
                     <label className="flex flex-col gap-1">
@@ -3093,7 +3617,7 @@ export function TeacherCoDesign({
                     <span>
                       {selectedPassage.videoId
                         ? 'YouTube audio stays original; agents calibrate the companion notes and tasks to your selected CEFR level.'
-                        : 'Original animation stays unchanged; agents calibrate the companion notes and tasks to your selected CEFR level.'}
+                        : 'Original video stays unchanged; agents calibrate the companion notes and tasks to your selected CEFR level.'}
                     </span>
                     {(() => {
                       const ytId = getYouTubeIdFromOption(selectedPassage);
@@ -3116,6 +3640,10 @@ export function TeacherCoDesign({
               {(() => {
                 const ytId = getYouTubeIdFromOption(selectedPassage);
                 const tedEmbed = getTedEmbedUrlFromOption(selectedPassage);
+                const tedPageUrl = tedEmbed
+                  ? selectedPassage.sourcePageUrl ||
+                    tedEmbed.replace('https://embed.ted.com/', 'https://www.ted.com/').split('?')[0]
+                  : null;
                 const previewSrc =
                   tedEmbed ??
                   (ytId
@@ -3142,7 +3670,7 @@ export function TeacherCoDesign({
                         className="w-full h-full border-0"
                       />
                     </div>
-                    {ytId && (
+                    {ytId ? (
                       <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg bg-[#F6F7F9] border border-[#CBD1DC]">
                         <p className="text-[11px] text-[#525B6B]">
                           If YouTube shows a sign-in or bot check, open the clip directly. Read-Aloud Audio stays available in Student Mode.
@@ -3156,28 +3684,59 @@ export function TeacherCoDesign({
                           Watch directly on YouTube ↗
                         </a>
                       </div>
-                    )}
+                    ) : tedEmbed && tedPageUrl ? (
+                      <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg bg-[#F6F7F9] border border-[#CBD1DC]">
+                        <p className="text-[11px] text-[#525B6B]">
+                          If the TED player is blocked in your browser, open the talk on TED.com. Read-Aloud Audio stays available in Student Mode.
+                        </p>
+                        <a
+                          href={tedPageUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#B91C1C] hover:bg-[#991B1B] rounded-lg"
+                        >
+                          Watch on TED.com ↗
+                        </a>
+                      </div>
+                    ) : null}
                   </div>
                 );
               })()}
 
-              {selectedPassage.sourceType === 'animated' && (() => {
+              {(selectedPassage.embedType || selectedPassage.videoUrl) && (() => {
                 const embed = resolveAnimatedEmbedSource(
                   selectedPassage.embedType,
-                  selectedPassage.videoUrl ?? selectedPassage.audioUrl,
-                  selectedPassage.embedUrl
+                  selectedPassage.videoUrl ?? selectedPassage.embedUrl ?? selectedPassage.audioUrl,
+                  selectedPassage.embedUrl ?? selectedPassage.videoUrl ?? selectedPassage.audioUrl
                 );
                 if (!embed) return null;
-                const commonsLink = selectedPassage.sourcePageUrl ? (
+                const externalLabel =
+                  selectedPassage.sourceType === 'animated'
+                    ? 'Open on Wikimedia Commons ↗'
+                    : selectedPassage.sourceType === 'nasa'
+                      ? 'View on NASA ↗'
+                      : selectedPassage.sourceType === 'voa'
+                        ? 'Open on VOA Learning English ↗'
+                        : selectedPassage.embedType === 'archive'
+                          ? 'Open on Internet Archive ↗'
+                          : selectedPassage.embedType === 'vimeo'
+                            ? 'Watch directly on Vimeo ↗'
+                            : selectedPassage.embedType === 'peertube'
+                              ? 'Open on PeerTube ↗'
+                              : 'Open Original Video ↗';
+                const externalHref =
+                  selectedPassage.sourcePageUrl ||
+                  (embed.kind === 'mp4' ? embed.videoUrl : embed.embedUrl);
+                const externalLink = (
                   <a
-                    href={selectedPassage.sourcePageUrl}
+                    href={externalHref}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-1 text-[11px] font-medium text-[#244372] hover:text-[#141923] underline underline-offset-2"
                   >
-                    Open on Wikimedia Commons ↗
+                    {externalLabel}
                   </a>
-                ) : null;
+                );
                 if (embed.kind === 'mp4') {
                   return (
                     <div className="space-y-1.5">
@@ -3187,10 +3746,11 @@ export function TeacherCoDesign({
                           src={embed.videoUrl}
                           controls
                           playsInline
+                          preload="metadata"
                           className="w-full h-full"
                         />
                       </div>
-                      {commonsLink}
+                      {externalLink}
                     </div>
                   );
                 }
@@ -3206,7 +3766,7 @@ export function TeacherCoDesign({
                         className="w-full h-full border-0"
                       />
                     </div>
-                    {commonsLink}
+                    {externalLink}
                   </div>
                 );
               })()}
@@ -3227,7 +3787,10 @@ export function TeacherCoDesign({
                   })()}
                 </span>
               </div>
-              {selectedPassage.sourceType === 'animated' && (
+              {(selectedPassage.sourceType === 'animated' ||
+                selectedPassage.sourceType === 'nasa' ||
+                selectedPassage.sourceType === 'voa' ||
+                Boolean(selectedPassage.embedType)) && (
                 <label className="block text-[11px] font-semibold text-[#244372]">
                   Companion Narration Script (for Read-Aloud &amp; CEFR Calibration)
                 </label>

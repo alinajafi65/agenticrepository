@@ -75,6 +75,24 @@ export function resolveAnimatedEmbedSource(
     return id ? { kind: 'iframe', embedUrl: `https://archive.org/embed/${id}` } : null;
   }
 
+  if (embedType === 'peertube') {
+    const candidate = rawEmbed || raw;
+    try {
+      const parsed = new URL(candidate);
+      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+      const watchMatch = parsed.pathname.match(/^\/(?:w|videos\/watch)\/([A-Za-z0-9-]+)/);
+      if (watchMatch?.[1]) {
+        return { kind: 'iframe', embedUrl: `${parsed.origin}/videos/embed/${watchMatch[1]}` };
+      }
+      if (/^\/videos\/embed\/[A-Za-z0-9-]+/.test(parsed.pathname)) {
+        return { kind: 'iframe', embedUrl: parsed.toString() };
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+
   if (embedType === 'mp4' || embedType === 'webm') {
     const candidate = raw || rawEmbed;
     try {

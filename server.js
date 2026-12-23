@@ -1940,6 +1940,37 @@ Return ONLY JSON: { "word": "${safeWord}", "pos": "noun/verb/adj/adv", "definiti
     }
     res.json(result.data);
   });
+  app.get("/api/nasa/captions", async (req, res) => {
+    const nasaId = String(req.query.id ?? "").trim();
+    if (!nasaId || nasaId.length > 300) {
+      res.status(400).json({ error: "A valid NASA id is required." });
+      return;
+    }
+    try {
+      const captionsRes = await fetch(
+        `https://images-api.nasa.gov/captions/${encodeURIComponent(nasaId)}`
+      );
+      if (!captionsRes.ok) {
+        res.json({ text: "" });
+        return;
+      }
+      const captionsJson = await captionsRes.json();
+      const location = String(captionsJson.location ?? "").trim();
+      if (!/^https:\/\/images-assets\.nasa\.gov\//i.test(location)) {
+        res.json({ text: "" });
+        return;
+      }
+      const fileRes = await fetch(location);
+      if (!fileRes.ok) {
+        res.json({ text: "" });
+        return;
+      }
+      const text = (await fileRes.text()).slice(0, 25e4);
+      res.json({ text });
+    } catch {
+      res.json({ text: "" });
+    }
+  });
   app.use("/api", (_req, res) => {
     res.status(404).json({ error: "API route not found." });
   });

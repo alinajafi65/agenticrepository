@@ -296,14 +296,130 @@ export function parseClipTimeInput(raw: string): number | undefined | null {
   return null;
 }
 
+export type ParsedVideoLink =
+  | { kind: 'youtube'; videoId: string; normalizedUrl: string }
+  | { kind: 'ted_talk'; tedUrl: string; embedUrl: string }
+  | { kind: 'archive'; archiveId: string; embedUrl: string; externalUrl: string }
+  | { kind: 'peertube'; embedUrl: string; externalUrl: string }
+  | { kind: 'vimeo'; videoId: string; embedUrl: string; externalUrl: string }
+  | {
+      kind: 'direct';
+      videoUrl: string;
+      externalUrl: string;
+      embedType: 'mp4' | 'webm';
+    };
+
+/**
+ * Detect common non-YouTube and YouTube video links and convert them to a
+ * safe embed or direct stream URL. Returns null when the link is not supported.
+ */
+export function parseVideoLink(rawUrl: string): ParsedVideoLink | null {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+
+  if (/^[a-zA-Z0-9_-]{11}$/.test(trimmed)) {
+    return {
+      kind: 'youtube',
+      videoId: trimmed,
+      normalizedUrl: `https://www.youtube.com/watch?v=${trimmed}`,
+    };
+  }
+
+  const ytPatterns = [
+    /(?:youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/embed\/|youtube\.com\/v\/|youtube-nocookie\.com\/embed\/)([a-zA-Z0-9_-]{11})/,
+    /[?&]v=([a-zA-Z0-9_-]{11})/,
+  ];
+  for (const re of ytPatterns) {
+    const match = trimmed.match(re);
+    if (match?.[1]) {
+      return {
+        kind: 'youtube',
+        videoId: match[1],
+        normalizedUrl: `https://www.youtube.com/watch?v=${match[1]}`,
+      };
+    }
+  }
+
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+    const host = parsed.hostname.replace(/^www\./, '').toLowerCase();
+
+    if (host === 'ted.com' || host === 'embed.ted.com') {
+      const slugMatch = parsed.pathname.replace(/\/+$/, '').match(/^\/talks\/([^/?#]+)/);
+      if (slugMatch?.[1]) {
+        return {
+          kind: 'ted_talk',
+          tedUrl: `https://www.ted.com/talks/${slugMatch[1]}`,
+          embedUrl: `https://embed.ted.com/talks/${slugMatch[1]}?language=en`,
+        };
+      }
+    }
+
+    if (host === 'archive.org') {
+      const segments = parsed.pathname.split('/').filter(Boolean);
+      const markerIndex = segments.findIndex((s) => s === 'details' || s === 'embed');
+      const id = markerIndex >= 0 ? segments[markerIndex + 1] : segments[0];
+      if (id && /^[a-zA-Z0-9._-]+$/.test(id)) {
+        return {
+          kind: 'archive',
+          archiveId: id,
+          embedUrl: `https://archive.org/embed/${id}`,
+          externalUrl: `https://archive.org/details/${id}`,
+        };
+      }
+    }
+
+    const peerTubeMatch = parsed.pathname.match(/^\/(?:w|videos\/watch)\/([A-Za-z0-9-]+)/);
+    if (peerTubeMatch?.[1]) {
+      return {
+        kind: 'peertube',
+        embedUrl: `${parsed.origin}/videos/embed/${peerTubeMatch[1]}`,
+        externalUrl: trimmed,
+      };
+    }
+
+    if (host === 'vimeo.com' || host === 'player.vimeo.com') {
+      const segments = parsed.pathname.split('/').filter(Boolean);
+      const numeric = [...segments].reverse().find((s) => /^\d+$/.test(s));
+      if (numeric) {
+        return {
+          kind: 'vimeo',
+          videoId: numeric,
+          embedUrl: `https://player.vimeo.com/video/${numeric}`,
+          externalUrl: `https://vimeo.com/${numeric}`,
+        };
+      }
+    }
+
+    if (/\.(mp4|webm)$/i.test(parsed.pathname)) {
+      return {
+        kind: 'direct',
+        videoUrl: parsed.toString(),
+        externalUrl: parsed.toString(),
+        embedType: /\.webm$/i.test(parsed.pathname) ? 'webm' : 'mp4',
+      };
+    }
+  } catch {
+    return null;
+  }
+
+  return null;
+}
+
 export function buildVideoEmbedPreviewUrl(
   parsed:
     | { kind: 'youtube'; videoId: string }
-    | { kind: 'ted_talk'; embedUrl: string },
+    | { kind: 'ted_talk'; embedUrl: string }
+    | { kind: 'archive'; embedUrl: string }
+    | { kind: 'peertube'; embedUrl: string }
+    | { kind: 'vimeo'; embedUrl: string }
+    | { kind: 'direct'; videoUrl: string },
   startSeconds?: number,
   endSeconds?: number
 ): string {
-  if (parsed.kind === 'ted_talk') {
+  if (parsed.kind === 'direct') return parsed.videoUrl;
+  if (parsed.kind === 'ted_talk' || parsed.kind === 'vimeo' || parsed.kind === 'peertube') {
     return parsed.embedUrl;
   }
   const params = new URLSearchParams();
@@ -317,6 +433,10 @@ export function buildVideoEmbedPreviewUrl(
     (typeof startSeconds !== 'number' || endSeconds > startSeconds)
   ) {
     params.set('end', String(Math.floor(endSeconds)));
+  }
+  if (parsed.kind === 'archive') {
+    const qs = params.toString();
+    return qs ? `${parsed.embedUrl}?${qs}` : parsed.embedUrl;
   }
   params.set('rel', '0');
   params.set('cc_load_policy', '1');

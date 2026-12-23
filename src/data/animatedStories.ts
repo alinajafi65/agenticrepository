@@ -24,19 +24,22 @@ export interface AnimatedStory {
   placeholderNote?: string;
 }
 
-const COMMONS_480P = 'https://upload.wikimedia.org/wikipedia/commons/transcoded';
+// All stream URLs are 1080p VP9 WebM transcodes resolved from the Wikimedia
+// Commons videoinfo API (origin=*). We avoid 4K/8K masters so playback starts fast.
+const COMMONS_1080P = 'https://upload.wikimedia.org/wikipedia/commons/transcoded';
+const COMMONS_CREDIT = 'Blender Studio · CC BY 4.0 · Wikimedia Commons';
 
 export const ANIMATED_STORIES: AnimatedStory[] = [
   {
     id: 'wing-it-2023',
     title: 'Wing It! (2023)',
-    creator: 'Blender Studio · Wikimedia Commons',
+    creator: COMMONS_CREDIT,
     durationLabel: '4 Min',
     defaultCefr: 'A2',
     ageGroup: 'Young Learners',
     embedType: 'webm',
-    videoUrl: `${COMMONS_480P}/3/38/WING_IT%21_-_Blender_Open_Movie-full_movie.webm/WING_IT%21_-_Blender_Open_Movie-full_movie.webm.480p.vp9.webm`,
-    embedUrl: `${COMMONS_480P}/3/38/WING_IT%21_-_Blender_Open_Movie-full_movie.webm/WING_IT%21_-_Blender_Open_Movie-full_movie.webm.480p.vp9.webm`,
+    videoUrl: `${COMMONS_1080P}/3/38/WING_IT%21_-_Blender_Open_Movie-full_movie.webm/WING_IT%21_-_Blender_Open_Movie-full_movie.webm.1080p.vp9.webm`,
+    embedUrl: `${COMMONS_1080P}/3/38/WING_IT%21_-_Blender_Open_Movie-full_movie.webm/WING_IT%21_-_Blender_Open_Movie-full_movie.webm.1080p.vp9.webm`,
     sourcePageUrl:
       'https://commons.wikimedia.org/wiki/File:WING_IT!_-_Blender_Open_Movie-full_movie.webm',
     thumbnailUrl: '',
@@ -48,13 +51,13 @@ export const ANIMATED_STORIES: AnimatedStory[] = [
   {
     id: 'caminandes-3-llamigos-2016',
     title: 'Caminandes 3: Llamigos (2016)',
-    creator: 'Blender Studio · Wikimedia Commons',
+    creator: COMMONS_CREDIT,
     durationLabel: '3 Min',
     defaultCefr: 'A2',
     ageGroup: 'Young Learners',
     embedType: 'webm',
-    videoUrl: `${COMMONS_480P}/a/ab/Caminandes_3_-_Llamigos_-_Blender_Animated_Short.webm/Caminandes_3_-_Llamigos_-_Blender_Animated_Short.webm.480p.vp9.webm`,
-    embedUrl: `${COMMONS_480P}/a/ab/Caminandes_3_-_Llamigos_-_Blender_Animated_Short.webm/Caminandes_3_-_Llamigos_-_Blender_Animated_Short.webm.480p.vp9.webm`,
+    videoUrl: `${COMMONS_1080P}/a/ab/Caminandes_3_-_Llamigos_-_Blender_Animated_Short.webm/Caminandes_3_-_Llamigos_-_Blender_Animated_Short.webm.1080p.vp9.webm`,
+    embedUrl: `${COMMONS_1080P}/a/ab/Caminandes_3_-_Llamigos_-_Blender_Animated_Short.webm/Caminandes_3_-_Llamigos_-_Blender_Animated_Short.webm.1080p.vp9.webm`,
     sourcePageUrl:
       'https://commons.wikimedia.org/wiki/File:Caminandes_3_-_Llamigos_-_Blender_Animated_Short.webm',
     thumbnailUrl: '',
@@ -64,15 +67,69 @@ export const ANIMATED_STORIES: AnimatedStory[] = [
       'It is winter in Patagonia, and food is hard to find. Koro the llama walks through the snow looking for something to eat. On a tall rock, he sees a bright red berry. It is the last one left. Before Koro can reach it, Oti the cheeky penguin jumps in and takes it first. Koro tries to climb, jump, and slide after the little bird, but Oti is fast and clever. Their funny fight goes on and on. At last, the two rivals stop and look at each other. They are both hungry and cold. So they decide to share the food and become friends.',
   },
   {
-    id: 'glass-half-2015',
-    title: 'Glass Half (2015)',
-    creator: 'Blender Studio · Wikimedia Commons',
+    id: 'caminandes-2-gran-dillama-2013',
+    title: 'Caminandes 2: Gran Dillama (2013)',
+    creator: COMMONS_CREDIT,
+    durationLabel: '2 Min',
+    defaultCefr: 'A2',
+    ageGroup: 'Young Learners',
+    embedType: 'webm',
+    videoUrl: `${COMMONS_1080P}/8/8b/Caminandes%2C_Gran_Dillama_-_Blender_Foundation.webm/Caminandes%2C_Gran_Dillama_-_Blender_Foundation.webm.1080p.vp9.webm`,
+    embedUrl: `${COMMONS_1080P}/8/8b/Caminandes%2C_Gran_Dillama_-_Blender_Foundation.webm/Caminandes%2C_Gran_Dillama_-_Blender_Foundation.webm.1080p.vp9.webm`,
+    sourcePageUrl:
+      'https://commons.wikimedia.org/wiki/File:Caminandes,_Gran_Dillama_-_Blender_Foundation.webm',
+    thumbnailUrl: '',
+    description:
+      'Koro the llama tries to cross a busy road in Patagonia to reach a green bush on the other side.',
+    transcript:
+      'Koro the llama is hungry. He sees a big green bush across a wide road in Patagonia. Only one problem stands in his way: the road is full of fast cars. Koro waits for a gap, but the traffic never stops. He tries to run, jump, and roll across, yet each plan fails in a funny way. A small armadillo on the other side watches him with a smile. In the end, Koro finds a clever way to cross and finally eats his lunch.',
+  },
+  {
+    id: 'daily-dweebs-2017',
+    title: 'The Daily Dweebs (2017)',
+    creator: COMMONS_CREDIT,
+    durationLabel: '1 Min',
+    defaultCefr: 'A2',
+    ageGroup: 'Young Learners',
+    embedType: 'webm',
+    videoUrl: `${COMMONS_1080P}/b/b2/The_Daily_Dweebs_-_Blender_Open_Movie-full_movie.webm/The_Daily_Dweebs_-_Blender_Open_Movie-full_movie.webm.1080p.vp9.webm`,
+    embedUrl: `${COMMONS_1080P}/b/b2/The_Daily_Dweebs_-_Blender_Open_Movie-full_movie.webm/The_Daily_Dweebs_-_Blender_Open_Movie-full_movie.webm.1080p.vp9.webm`,
+    sourcePageUrl:
+      'https://commons.wikimedia.org/wiki/File:The_Daily_Dweebs_-_Blender_Open_Movie-full_movie.webm',
+    thumbnailUrl: '',
+    description:
+      'A tiny cheerful creature follows a busy office worker and brings fun to his dull day.',
+    transcript:
+      'Bob works in a busy office. Every day looks the same: emails, papers, and coffee. One morning he finds a tiny blue creature on his desk. The little creature wants to play. It follows Bob to a meeting and makes everyone laugh. At first, Bob wants to hide it, but the creature helps him see the fun in small things. By the end of the day, Bob is smiling and his office feels much brighter.',
+  },
+  {
+    id: 'coffee-run-2020',
+    title: 'Coffee Run (2020)',
+    creator: COMMONS_CREDIT,
     durationLabel: '3 Min',
     defaultCefr: 'A2',
     ageGroup: 'Young Learners',
     embedType: 'webm',
-    videoUrl: `${COMMONS_480P}/0/02/Glass_Half_-_Blender_Open_Movie-full_movie.webm/Glass_Half_-_Blender_Open_Movie-full_movie.webm.480p.vp9.webm`,
-    embedUrl: `${COMMONS_480P}/0/02/Glass_Half_-_Blender_Open_Movie-full_movie.webm/Glass_Half_-_Blender_Open_Movie-full_movie.webm.480p.vp9.webm`,
+    videoUrl: `${COMMONS_1080P}/3/3f/Coffee_Run_-_Blender_Open_Movie-full_movie.webm/Coffee_Run_-_Blender_Open_Movie-full_movie.webm.1080p.vp9.webm`,
+    embedUrl: `${COMMONS_1080P}/3/3f/Coffee_Run_-_Blender_Open_Movie-full_movie.webm/Coffee_Run_-_Blender_Open_Movie-full_movie.webm.1080p.vp9.webm`,
+    sourcePageUrl:
+      'https://commons.wikimedia.org/wiki/File:Coffee_Run_-_Blender_Open_Movie-full_movie.webm',
+    thumbnailUrl: '',
+    description:
+      'A young woman races through the city to find coffee before an important job interview.',
+    transcript:
+      'A young woman wakes up and finds that she has no coffee. She has an important job interview today, and she needs a cup to feel ready. She runs out of her apartment and into the busy city. Every street leads to a new problem: a closed café, a broken lift, and a crowded bus. She does not give up. At last, she finds a small coffee shop and gets a hot cup. She arrives at the interview on time and with a big smile.',
+  },
+  {
+    id: 'glass-half-2015',
+    title: 'Glass Half (2015)',
+    creator: COMMONS_CREDIT,
+    durationLabel: '3 Min',
+    defaultCefr: 'A2',
+    ageGroup: 'Young Learners',
+    embedType: 'webm',
+    videoUrl: `${COMMONS_1080P}/0/02/Glass_Half_-_Blender_Open_Movie-full_movie.webm/Glass_Half_-_Blender_Open_Movie-full_movie.webm.1080p.vp9.webm`,
+    embedUrl: `${COMMONS_1080P}/0/02/Glass_Half_-_Blender_Open_Movie-full_movie.webm/Glass_Half_-_Blender_Open_Movie-full_movie.webm.1080p.vp9.webm`,
     sourcePageUrl:
       'https://commons.wikimedia.org/wiki/File:Glass_Half_-_Blender_Open_Movie-full_movie.webm',
     thumbnailUrl: '',
@@ -84,13 +141,13 @@ export const ANIMATED_STORIES: AnimatedStory[] = [
   {
     id: 'hero-2018',
     title: 'HERO (2018)',
-    creator: 'Blender Studio · Wikimedia Commons',
+    creator: COMMONS_CREDIT,
     durationLabel: '4 Min',
     defaultCefr: 'B1',
     ageGroup: 'Young Learners',
     embedType: 'webm',
-    videoUrl: `${COMMONS_480P}/a/a9/HERO_-_Blender_Open_Movie-full_movie.webm/HERO_-_Blender_Open_Movie-full_movie.webm.480p.vp9.webm`,
-    embedUrl: `${COMMONS_480P}/a/a9/HERO_-_Blender_Open_Movie-full_movie.webm/HERO_-_Blender_Open_Movie-full_movie.webm.480p.vp9.webm`,
+    videoUrl: `${COMMONS_1080P}/a/a9/HERO_-_Blender_Open_Movie-full_movie.webm/HERO_-_Blender_Open_Movie-full_movie.webm.1080p.vp9.webm`,
+    embedUrl: `${COMMONS_1080P}/a/a9/HERO_-_Blender_Open_Movie-full_movie.webm/HERO_-_Blender_Open_Movie-full_movie.webm.1080p.vp9.webm`,
     sourcePageUrl:
       'https://commons.wikimedia.org/wiki/File:HERO_-_Blender_Open_Movie-full_movie.webm',
     thumbnailUrl: '',
@@ -100,22 +157,58 @@ export const ANIMATED_STORIES: AnimatedStory[] = [
       'In a world of steam and metal, two warriors meet high in the sky. Each one carries a special glowing object. This object gives light and power to their homeland, so neither of them wants to give it up. They fly through clouds, spin around towers, and chase each other over the city. Both are brave and strong. Both believe that they are the true hero. The fight moves faster and faster. Who will keep the light? The film is full of hand-drawn action, and the last part of the story holds a surprising lesson about what it really means to be a hero.',
   },
   {
-    id: 'sintel-2010',
-    title: 'Sintel (2010)',
-    creator: 'Blender Studio · Wikimedia Commons',
-    durationLabel: '15 Min',
+    id: 'charge-2022',
+    title: 'Charge (2022)',
+    creator: COMMONS_CREDIT,
+    durationLabel: '4 Min',
     defaultCefr: 'B1',
     ageGroup: 'Young Learners',
     embedType: 'webm',
-    videoUrl: `${COMMONS_480P}/f/f1/Sintel_movie_4K.webm/Sintel_movie_4K.webm.480p.vp9.webm`,
-    embedUrl: `${COMMONS_480P}/f/f1/Sintel_movie_4K.webm/Sintel_movie_4K.webm.480p.vp9.webm`,
+    videoUrl: `${COMMONS_1080P}/7/7a/Charge_-_Blender_Open_Movie-full_movie.webm/Charge_-_Blender_Open_Movie-full_movie.webm.1080p.vp9.webm`,
+    embedUrl: `${COMMONS_1080P}/7/7a/Charge_-_Blender_Open_Movie-full_movie.webm/Charge_-_Blender_Open_Movie-full_movie.webm.1080p.vp9.webm`,
     sourcePageUrl:
-      'https://commons.wikimedia.org/wiki/File:Sintel_movie_4K.webm',
+      'https://commons.wikimedia.org/wiki/File:Charge_-_Blender_Open_Movie-full_movie.webm',
     thumbnailUrl: '',
     description:
-      'A lonely warrior searches for her lost baby dragon and learns what love and loss can cost.',
+      'Small robots protect a glowing power source from an angry machine in a future city.',
     transcript:
-      'A young woman named Sintel lives alone in a cold, hard world. One day she finds a wounded baby dragon and cares for it. The two become close friends, and Scales grows bigger and stronger. But one day, another large dragon flies down and takes Scales away. Sintel sets out on a long and dangerous journey to find him. She crosses deserts, climbs mountains, and never gives up hope. When she finally finds her friend, she sees that he has grown into a huge dragon, and he has a family of his own. Years have passed, and both of them have changed. Sintel must decide how to say goodbye.',
+      'In a future city, a group of small robots guards a bright energy source. The source gives power to their home, and the robots know that it is very important. One day, an angry machine comes to take the energy away. The machine is big and fast, and it breaks through every wall. The small robots are afraid, but they do not run away. They work as a team and use their different skills to stop it. In the end, the robots learn that courage and friendship are stronger than size.',
+  },
+  {
+    id: 'spring-2019',
+    title: 'Spring (2019)',
+    creator: COMMONS_CREDIT,
+    durationLabel: '8 Min',
+    defaultCefr: 'A2',
+    ageGroup: 'Young Learners',
+    embedType: 'webm',
+    videoUrl: `${COMMONS_1080P}/a/a5/Spring_-_Blender_Open_Movie.webm/Spring_-_Blender_Open_Movie.webm.1080p.vp9.webm`,
+    embedUrl: `${COMMONS_1080P}/a/a5/Spring_-_Blender_Open_Movie.webm/Spring_-_Blender_Open_Movie.webm.1080p.vp9.webm`,
+    sourcePageUrl:
+      'https://commons.wikimedia.org/wiki/File:Spring_-_Blender_Open_Movie.webm',
+    thumbnailUrl: '',
+    description:
+      'A shepherd girl and her dog protect their mountain home as the seasons change.',
+    transcript:
+      'A young shepherd girl lives high on a mountain with her loyal dog. She cares for the sheep and plays a wooden horn to call them home. Winter is long and cold, and the mountain is full of snow. One day, dark clouds bring a fierce storm. The girl and her dog must protect the animals and their home. They climb through the snow and face strange spirits in the night. At last, the sun returns. The snow melts, the flowers open, and spring brings new life to the mountain.',
+  },
+  {
+    id: 'singularity-2025',
+    title: 'Singularity (2025)',
+    creator: COMMONS_CREDIT,
+    durationLabel: '7 Min',
+    defaultCefr: 'B1',
+    ageGroup: 'Young Learners',
+    embedType: 'webm',
+    videoUrl: `${COMMONS_1080P}/f/f2/SINGULARITY_-_Blender_Open_Movie-full_movie.webm/SINGULARITY_-_Blender_Open_Movie-full_movie.webm.1080p.vp9.webm`,
+    embedUrl: `${COMMONS_1080P}/f/f2/SINGULARITY_-_Blender_Open_Movie-full_movie.webm/SINGULARITY_-_Blender_Open_Movie-full_movie.webm.1080p.vp9.webm`,
+    sourcePageUrl:
+      'https://commons.wikimedia.org/wiki/File:SINGULARITY_-_Blender_Open_Movie-full_movie.webm',
+    thumbnailUrl: '',
+    description:
+      'A small robot in a huge machine world finds something alive and tries to protect it.',
+    transcript:
+      'In a dark future, a small cleaning robot wakes up alone in a quiet factory. Every day is the same, and the robot follows the same path. Then one day it finds a tiny piece of life. The robot wants to protect it, but the huge machine world is full of danger. It travels through tunnels, climbs tall towers, and escapes from heavy machines. The story asks a simple question: what does it mean to be alive, and what does it mean to care for something small?',
   },
 ];
 

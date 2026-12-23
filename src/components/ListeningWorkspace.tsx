@@ -107,6 +107,7 @@ type ResolvedVideoMedia =
       videoId: string;
       externalUrl: string;
       providerLabel: string;
+      externalLabel: string;
       parsedStart?: number;
       parsedEnd?: number;
     }
@@ -115,47 +116,82 @@ type ResolvedVideoMedia =
       embedUrl: string;
       externalUrl: string;
       providerLabel: string;
+      externalLabel: string;
     }
   | {
-      kind: 'animated_embed';
+      kind: 'iframe_embed';
       embedUrl: string;
       externalUrl: string;
       providerLabel: string;
+      externalLabel: string;
     }
   | {
       kind: 'mp4';
       videoUrl: string;
       externalUrl: string;
       providerLabel: string;
+      externalLabel: string;
     };
+
+function defaultVideoProviderLabel(sourceType?: string, embedType?: string): string {
+  if (sourceType === 'animated') return 'Blender Open Movie · Creative Commons';
+  if (sourceType === 'nasa') return 'NASA Image and Video Library (Public Domain)';
+  if (sourceType === 'voa') return 'VOA Learning English';
+  if (embedType === 'archive') return 'Internet Archive · Archive Mirror';
+  if (embedType === 'vimeo') return 'Vimeo Video';
+  if (embedType === 'peertube') return 'PeerTube Video';
+  return sourceType === 'ted' ? 'TED Talk Video' : 'Video Source';
+}
+
+function externalVideoLabel(assignment: Assignment, embedType?: string): string {
+  if (assignment.sourceType === 'nasa') return 'View on NASA ↗';
+  if (assignment.sourceType === 'voa') return 'Open on VOA Learning English ↗';
+  if (assignment.sourceType === 'animated') {
+    return assignment.sourcePageUrl ? 'Open on Wikimedia Commons ↗' : 'Open Original Video ↗';
+  }
+  if (embedType === 'archive') return 'Open on Internet Archive ↗';
+  if (embedType === 'vimeo') return 'Watch directly on Vimeo ↗';
+  if (embedType === 'peertube') return 'Open on PeerTube ↗';
+  return 'Open Original Video ↗';
+}
 
 function resolveVideoMedia(assignment: Assignment): ResolvedVideoMedia | null {
   const rawUrl = (assignment.audioUrl ?? '').trim();
+  const rawVideo = (assignment.videoUrl ?? '').trim();
 
-  if (assignment.sourceType === 'animated' && assignment.embedType) {
+  // Native video and iframe embeds: Animated Stories, NASA, VOA, and custom
+  // links (Internet Archive, PeerTube, Vimeo, direct MP4/WebM).
+  if (assignment.embedType) {
     const source = resolveAnimatedEmbedSource(
       assignment.embedType,
-      assignment.videoUrl ?? rawUrl,
-      assignment.embedUrl
+      rawVideo || assignment.embedUrl || rawUrl,
+      assignment.embedUrl || rawVideo || rawUrl
     );
-    if (!source) return null;
-    const providerLabel = assignment.attribution || 'Blender Open Movie · Creative Commons';
-    const externalUrl =
-      assignment.sourcePageUrl || (rawUrl.startsWith('http') ? rawUrl : null);
-    if (source.kind === 'iframe') {
+    if (source) {
+      const providerLabel =
+        assignment.attribution ||
+        defaultVideoProviderLabel(assignment.sourceType, assignment.embedType);
+      const externalUrl =
+        assignment.sourcePageUrl ||
+        (source.kind === 'mp4' ? source.videoUrl : source.embedUrl);
+      const externalLabel = externalVideoLabel(assignment, assignment.embedType);
+      if (source.kind === 'iframe') {
+        return {
+          kind: 'iframe_embed',
+          embedUrl: source.embedUrl,
+          externalUrl,
+          providerLabel,
+          externalLabel,
+        };
+      }
       return {
-        kind: 'animated_embed',
-        embedUrl: source.embedUrl,
-        externalUrl: externalUrl || source.embedUrl,
+        kind: 'mp4',
+        videoUrl: source.videoUrl,
+        externalUrl,
         providerLabel,
+        externalLabel,
       };
     }
-    return {
-      kind: 'mp4',
-      videoUrl: source.videoUrl,
-      externalUrl: externalUrl || source.videoUrl,
-      providerLabel,
-    };
   }
 
   let parsedUrl: URL | null = null;
@@ -176,9 +212,10 @@ function resolveVideoMedia(assignment: Assignment): ResolvedVideoMedia | null {
     if (slugMatch?.[1]) {
       return {
         kind: 'ted_embed',
-        embedUrl: `https://embed.ted.com/talks/${slugMatch[1]}`,
+        embedUrl: `https://embed.ted.com/talks/${slugMatch[1]}?language=en`,
         externalUrl: `https://www.ted.com/talks/${slugMatch[1]}`,
         providerLabel: assignment.attribution || 'TED Talk Video',
+        externalLabel: 'Watch on TED.com ↗',
       };
     }
   }
@@ -189,9 +226,10 @@ function resolveVideoMedia(assignment: Assignment): ResolvedVideoMedia | null {
       const slug = match[1];
       return {
         kind: 'ted_embed',
-        embedUrl: `https://embed.ted.com/talks/${slug}`,
+        embedUrl: `https://embed.ted.com/talks/${slug}?language=en`,
         externalUrl: `https://www.ted.com/talks/${slug}`,
         providerLabel: assignment.attribution || 'TED Talk Video',
+        externalLabel: 'Watch on TED.com ↗',
       };
     }
   }
@@ -217,6 +255,7 @@ function resolveVideoMedia(assignment: Assignment): ResolvedVideoMedia | null {
         videoId,
         externalUrl: `https://www.youtube.com/watch?v=${videoId}`,
         providerLabel: assignment.attribution || 'TED-Ed / YouTube Video',
+        externalLabel: 'Watch directly on YouTube ↗',
         parsedStart: Number.isFinite(parsedStart) && parsedStart > 0 ? parsedStart : undefined,
         parsedEnd: Number.isFinite(parsedEnd) && parsedEnd > 0 ? parsedEnd : undefined,
       };
@@ -232,6 +271,19 @@ function resolveVideoMedia(assignment: Assignment): ResolvedVideoMedia | null {
         ? rawUrl
         : `https://www.youtube.com/watch?v=${cleanId}`,
       providerLabel: assignment.attribution || 'TED / TED-Ed Video',
+      externalLabel: 'Watch directly on YouTube ↗',
+    };
+  }
+
+  // Direct MP4/WebM URL pasted without an explicit embed type.
+  const directCandidate = rawVideo || rawUrl;
+  if (/\.(mp4|webm)(\?|$)/i.test(directCandidate)) {
+    return {
+      kind: 'mp4',
+      videoUrl: directCandidate,
+      externalUrl: assignment.sourcePageUrl || directCandidate,
+      providerLabel: assignment.attribution || defaultVideoProviderLabel(assignment.sourceType),
+      externalLabel: externalVideoLabel(assignment),
     };
   }
 
@@ -291,7 +343,26 @@ export function ListeningWorkspace({
   const isYouTubePlayer = videoMedia?.kind === 'youtube' && !useAudioFallback;
   const isMp4Player = videoMedia?.kind === 'mp4' && !useAudioFallback;
   const isAnimatedVideo =
-    videoMedia?.kind === 'animated_embed' || videoMedia?.kind === 'mp4';
+    (videoMedia?.kind === 'iframe_embed' || videoMedia?.kind === 'mp4') &&
+    assignment.sourceType === 'animated';
+  const hasCompanionScript =
+    Boolean(videoMedia) &&
+    (isAnimatedVideo ||
+      assignment.sourceType === 'nasa' ||
+      assignment.sourceType === 'voa' ||
+      assignment.embedType === 'archive' ||
+      assignment.embedType === 'vimeo' ||
+      assignment.embedType === 'peertube');
+  const videoHeading =
+    assignment.sourceType === 'animated'
+      ? 'Animated Story'
+      : assignment.sourceType === 'nasa'
+        ? 'NASA Video'
+        : assignment.sourceType === 'voa'
+          ? 'VOA Lesson'
+          : videoMedia?.kind === 'ted_embed' || videoMedia?.kind === 'youtube'
+            ? 'TED Video'
+            : 'Video';
 
   const clipStart = Math.max(
     0,
@@ -1566,14 +1637,10 @@ export function ListeningWorkspace({
           >
             {hasPreListening
               ? isVideoMode
-                ? isAnimatedVideo
-                  ? '2. Animated Story & Study Notes'
-                  : '2. TED Video & Study Notes'
+                ? `2. ${videoHeading} & Study Notes`
                 : '2. Audio & Live Transcript'
               : isVideoMode
-                ? isAnimatedVideo
-                  ? '1. Animated Story & Study Notes'
-                  : '1. TED Video & Study Notes'
+                ? `1. ${videoHeading} & Study Notes`
                 : '1. Audio & Live Transcript'}
           </button>
           <button
@@ -1601,7 +1668,7 @@ export function ListeningWorkspace({
         )}
         <div className="space-y-1 flex-1">
           <p className="text-xs font-mono text-[#525B6B]">
-            {videoMedia ? (isAnimatedVideo ? 'ANIMATED STORY · ' : 'TED VIDEO · ') : ''}CEFR{' '}
+            {videoMedia ? `${videoHeading.toUpperCase()} · ` : ''}CEFR{' '}
             {assignment.cefrLevel} · {assignment.mode} ·{' '}
             {assignment.durationMinutes} min
           </p>
@@ -1669,7 +1736,7 @@ export function ListeningWorkspace({
               {isVideoMode
                 ? isAnimatedVideo
                   ? 'Proceed to Animated Story'
-                  : 'Proceed to TED Video'
+                  : `Proceed to ${videoHeading}`
                 : 'Proceed to Audio & Live Transcript'}
               <ArrowRight aria-hidden="true" className="w-4 h-4" />
             </button>
@@ -1731,7 +1798,9 @@ export function ListeningWorkspace({
                     ? 'Animation Player'
                     : videoMedia.kind === 'youtube'
                       ? 'YouTube Video'
-                      : 'TED Video Player'}
+                      : videoMedia.kind === 'ted_embed'
+                        ? 'TED Video Player'
+                        : 'Video Player'}
                 </button>
                 <button
                   type="button"
@@ -1763,13 +1832,7 @@ export function ListeningWorkspace({
                 }`}
               >
                 <ExternalLink aria-hidden="true" className="w-3.5 h-3.5" />
-                {isAnimatedVideo
-                  ? assignment.sourcePageUrl
-                    ? 'Open on Wikimedia Commons ↗'
-                    : 'Open Original Video'
-                  : videoMedia.kind === 'youtube'
-                    ? 'Watch directly on YouTube ↗'
-                    : 'Open on TED / YouTube'}
+                {videoMedia.externalLabel}
               </a>
             </div>
           )}
@@ -1820,7 +1883,11 @@ export function ListeningWorkspace({
                   {videoMedia.providerLabel}
                 </span>
                 <span className="font-mono">
-                  Assigned Segment: {clipStart}s{clipEnd ? ` – ${clipEnd}s` : isAnimatedVideo ? ' – Full Video' : ' – Full Talk'}
+                  Assigned Segment: {clipStart}s{clipEnd
+                    ? ` – ${clipEnd}s`
+                    : isAnimatedVideo || isMp4Player || assignment.sourceType === 'nasa' || assignment.sourceType === 'voa'
+                      ? ' – Full Video'
+                      : ' – Full Talk'}
                 </span>
               </div>
               {videoMedia.kind === 'youtube' ? (
@@ -1874,11 +1941,7 @@ export function ListeningWorkspace({
                     rel="noopener noreferrer"
                     className="font-medium text-[#244372] underline underline-offset-4"
                   >
-                    {isAnimatedVideo
-                      ? assignment.sourcePageUrl
-                        ? 'Open on Wikimedia Commons ↗'
-                        : 'Open Original Video'
-                      : 'Open on TED / YouTube'}
+                    {videoMedia.externalLabel}
                   </a>{' '}
                   or switch to{' '}
                   <button
@@ -2116,14 +2179,14 @@ export function ListeningWorkspace({
                 <div>
                   <span className="inline-flex items-center gap-2 text-xs font-semibold text-[#0F766E]">
                     <FileText aria-hidden="true" className="w-4 h-4" />
-                    {isAnimatedVideo
+                    {hasCompanionScript
                       ? 'Companion Narration Script (for Read-Aloud & CEFR Calibration)'
                       : isVideoMode
                         ? 'Companion Lecture Overview & Vocabulary Glosses'
                         : 'Interactive Synchronized Transcript'}
                   </span>
                   <p className="text-[11px] text-[#525B6B] mt-0.5">
-                    {isAnimatedVideo
+                    {hasCompanionScript
                       ? 'Read along with the calibrated narration, or choose Read-Aloud Audio to hear the same script.'
                       : isVideoMode
                         ? 'Click any word below for an instant contextual definition while watching the talk.'
