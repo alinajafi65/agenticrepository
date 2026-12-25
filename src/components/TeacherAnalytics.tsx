@@ -11,6 +11,7 @@ import {
   Send,
   Sparkles,
   UserCheck,
+  X,
 } from 'lucide-react';
 import {
   ACTIVITY_TYPE_META,
@@ -45,6 +46,7 @@ import {
   FEEDBACK_TONE_CHIPS,
 } from '../utils/feedbackToolkit';
 import { getSlaPhaseMeta } from '../utils/slaTaxonomy';
+import { deduplicateSubmissionsByPair } from '../utils/studentQa';
 import { useAgentStatus } from '../context/AgentStatusContext';
 
 interface TeacherAnalyticsProps {
@@ -111,10 +113,20 @@ export function TeacherAnalytics({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [selectedToolkitChips, setSelectedToolkitChips] = useState<string[]>([]);
   const [toolkitExpanded, setToolkitExpanded] = useState<boolean>(true);
+  const [drawerStudentId, setDrawerStudentId] = useState<string | null>(null);
 
   useEffect(() => {
     setAssignmentFilter(initialAssignmentFilter || 'all');
   }, [initialAssignmentFilter]);
+
+  useEffect(() => {
+    setAgentStatus('SLA Agent', 'Loaded cohort telemetry', 'ready');
+  }, [setAgentStatus]);
+
+  const dedupedSubmissions = useMemo(
+    () => deduplicateSubmissionsByPair(submissions),
+    [submissions]
+  );
 
   const rosterStudents = useMemo(
     () => getEnrolledStudents(students),
@@ -132,7 +144,7 @@ export function TeacherAnalytics({
               (em) => em.toLowerCase() === stu.email!.toLowerCase()
             ))
       );
-      const stuSubs = submissions.filter((s) => s.studentId === stu.uid);
+      const stuSubs = dedupedSubmissions.filter((s) => s.studentId === stu.uid);
       const scored = stuSubs.filter((s) => s.autoScore >= 0);
       const avgScore =
         scored.length > 0
@@ -161,13 +173,13 @@ export function TeacherAnalytics({
         averageAutoScore: avgScore,
       };
     });
-  }, [rosterStudents, assignments, submissions]);
+  }, [rosterStudents, assignments, dedupedSubmissions]);
 
   const filteredSubmissions = useMemo(() => {
-    return submissions.filter((sub) =>
+    return dedupedSubmissions.filter((sub) =>
       assignmentFilter === 'all' ? true : sub.assignmentId === assignmentFilter
     );
-  }, [submissions, assignmentFilter]);
+  }, [dedupedSubmissions, assignmentFilter]);
 
   const activeSubmission =
     filteredSubmissions.find((s) => s.id === selectedSubmissionId) ??
@@ -351,10 +363,18 @@ export function TeacherAnalytics({
     (acc, r) => acc + getSubmissionSecondsListened(r.totalMinutes),
     0
   );
-  const pendingTotal = submissions.filter((s) => s.status === 'completed').length;
+  const pendingTotal = dedupedSubmissions.filter((s) => s.status === 'completed').length;
+  const drawerRow = drawerStudentId
+    ? analyticsRows.find((r) => r.student.uid === drawerStudentId) ?? null
+    : null;
+  const drawerSubs = drawerStudentId
+    ? dedupedSubmissions.filter((s) => s.studentId === drawerStudentId)
+    : [];
+  const drawerProfile = drawerStudentId ? learnerProfiles[drawerStudentId] : undefined;
+  const drawerTags = listProfileTags(drawerProfile);
 
   return (
-    <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 space-y-8">
+    <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 pb-28 space-y-8">
       <div className="border-b border-[#E3E6EC] pb-6 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <p className="text-xs font-medium text-[#525B6B] mb-1.5">
@@ -452,7 +472,20 @@ export function TeacherAnalytics({
               {analyticsRows.map((row) => {
                 const profileTags = listProfileTags(learnerProfiles[row.student.uid]);
                 return (
-                  <tr key={row.student.uid} className="hover:bg-[#F6F7F9]/60">
+                  <tr
+                    key={row.student.uid}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => setDrawerStudentId(row.student.uid)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setDrawerStudentId(row.student.uid);
+                      }
+                    }}
+                    className="hover:bg-[#EDF2F8]/60 transition-colors cursor-pointer focus:outline-none focus:bg-[#EDF2F8]/70"
+                    title="Click to inspect 4-phase SLA/TESOL tags, replay telemetry, and recent submissions"
+                  >
                     <td className="py-3.5 px-5 font-medium text-[#141923]">
                       {row.student.displayName}
                       {row.student.email && (
@@ -539,7 +572,7 @@ export function TeacherAnalytics({
             onChange={(e) => setAssignmentFilter(e.target.value)}
             className="h-10 px-3 rounded-lg border border-[#CBD1DC] bg-white text-xs font-medium text-[#141923]"
           >
-            <option value="all">All Lessons ({submissions.length} submissions)</option>
+            <option value="all">All Lessons ({dedupedSubmissions.length} submissions)</option>
             {assignments.map((asg) => (
               <option key={asg.id} value={asg.id}>
                 {asg.title} ({asg.cefrLevel})
@@ -1125,6 +1158,173 @@ export function TeacherAnalytics({
           </div>
         )}
       </div>
+
+      {/* Interactive Cohort Learner SLA/TESOL Side Drawer */}
+      {drawerRow && (
+        <div
+          className="fixed inset-0 z-50 flex justify-end bg-slate-950/35 backdrop-blur-[1px]"
+          onClick={() => setDrawerStudentId(null)}
+        >
+          <aside
+            role="dialog"
+            aria-modal="true"
+            aria-label={`SLA/TESOL details for ${drawerRow.student.displayName}`}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md h-full bg-white border-l border-[#E3E6EC] shadow-2xl flex flex-col overflow-hidden"
+          >
+            <div className="px-6 py-4 border-b border-[#E3E6EC] bg-[#F6F7F9] flex items-start justify-between gap-3">
+              <div>
+                <p className="text-[11px] font-mono text-[#244372]">
+                  SLA/TESOL Learner Profile · CEFR {drawerRow.student.cefrLevel}
+                </p>
+                <h3 className="font-display text-xl font-semibold text-[#141923]">
+                  {drawerRow.student.displayName}
+                </h3>
+                {drawerRow.student.email && (
+                  <p className="text-xs text-[#525B6B]">{drawerRow.student.email}</p>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setDrawerStudentId(null)}
+                aria-label="Close learner drawer"
+                className="p-1.5 rounded-lg text-[#525B6B] hover:text-[#141923] hover:bg-white cursor-pointer"
+              >
+                <X aria-hidden="true" className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-6 space-y-6">
+              {/* Replay & Listening Telemetry Summary */}
+              <div className="grid grid-cols-2 gap-3">
+                <div className="p-3 rounded-xl bg-[#F6F7F9] border border-[#E3E6EC]">
+                  <p className="text-[10px] font-mono uppercase text-[#525B6B]">Listening Time</p>
+                  <p className="text-base font-semibold text-[#141923] mt-0.5 tabular-nums">
+                    {formatListeningDuration(getSubmissionSecondsListened(drawerRow.totalMinutes))}
+                  </p>
+                  <p className="text-[10px] text-[#525B6B]">
+                    {formatListeningDuration(getSubmissionSecondsListened(drawerRow.extensiveMinutes))} extensive
+                  </p>
+                </div>
+                <div className="p-3 rounded-xl bg-[#F6F7F9] border border-[#E3E6EC]">
+                  <p className="text-[10px] font-mono uppercase text-[#525B6B]">Full Replays</p>
+                  <p className="text-base font-semibold text-[#141923] mt-0.5 tabular-nums">
+                    {drawerRow.totalReplays}
+                  </p>
+                  <p className="text-[10px] text-[#525B6B]">
+                    {drawerRow.completedCount} / {drawerRow.assignedCount} completed
+                  </p>
+                </div>
+                <div className="p-3 rounded-xl bg-[#F6F7F9] border border-[#E3E6EC]">
+                  <p className="text-[10px] font-mono uppercase text-[#525B6B]">Objective Score</p>
+                  <p className="text-base font-semibold text-[#141923] mt-0.5 tabular-nums">
+                    {drawerRow.averageAutoScore !== null ? `${drawerRow.averageAutoScore}%` : 'Open-ended'}
+                  </p>
+                </div>
+                <div className="p-3 rounded-xl bg-[#F6F7F9] border border-[#E3E6EC]">
+                  <p className="text-[10px] font-mono uppercase text-[#525B6B]">Needs Review</p>
+                  <p className="text-base font-semibold text-[#141923] mt-0.5 tabular-nums">
+                    {drawerRow.pendingReviewCount}
+                  </p>
+                </div>
+              </div>
+
+              {/* 4-Phase SLA/TESOL Diagnostic Tags */}
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <h4 className="text-xs font-semibold text-[#141923]">
+                    4-Phase SLA/TESOL Diagnostic Tags
+                  </h4>
+                  {drawerProfile?.updatedAt && (
+                    <span className="text-[10px] font-mono text-[#525B6B]">
+                      {formatMemoryTimestamp(drawerProfile.updatedAt)}
+                    </span>
+                  )}
+                </div>
+                {drawerTags.length === 0 ? (
+                  <p className="text-xs text-[#525B6B] bg-[#F6F7F9] border border-[#E3E6EC] rounded-xl p-3">
+                    No recurring listening breakdown tags recorded yet for this learner.
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    {drawerTags.map((t) => {
+                      const phase = getSlaPhaseMeta(t.tag);
+                      return (
+                        <div
+                          key={t.tag}
+                          className={`p-3 rounded-xl border ${phase.badgeClass} space-y-1`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-semibold inline-flex items-center gap-1.5">
+                              <span className={`w-2 h-2 rounded-full ${phase.dotClass}`} aria-hidden="true" />
+                              {formatTagTitle(t.tag)}
+                            </span>
+                            <span className="text-[11px] font-mono font-semibold">×{t.count}</span>
+                          </div>
+                          <p className="text-[10px] opacity-85">
+                            {phase.label} · {phase.citation}
+                          </p>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Recent Submissions */}
+              <div className="space-y-2.5">
+                <h4 className="text-xs font-semibold text-[#141923]">
+                  Recent Submissions ({drawerSubs.length})
+                </h4>
+                {drawerSubs.length === 0 ? (
+                  <p className="text-xs text-[#525B6B] bg-[#F6F7F9] border border-[#E3E6EC] rounded-xl p-3">
+                    No submissions yet.
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    {drawerSubs.map((sub) => {
+                      const asg = assignments.find((a) => a.id === sub.assignmentId);
+                      const replays = sub.fullReplayCount ?? sub.replayCount ?? 0;
+                      return (
+                        <button
+                          key={sub.id}
+                          type="button"
+                          onClick={() => {
+                            setSelectedSubmissionId(sub.id);
+                            setAssignmentFilter('all');
+                            setDrawerStudentId(null);
+                          }}
+                          className="w-full text-left p-3 rounded-xl bg-white border border-[#E3E6EC] hover:border-[#244372] hover:bg-[#F6F7F9] transition-colors space-y-1 cursor-pointer"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="text-xs font-semibold text-[#141923] truncate">
+                              {asg?.title ?? 'Listening Lesson'}
+                            </p>
+                            <span
+                              className={`text-[10px] font-medium px-2 py-0.5 rounded shrink-0 ${
+                                sub.status === 'feedback_ready'
+                                  ? 'bg-[#EAF5F3] text-[#0F766E]'
+                                  : 'bg-[#FDF6EC] text-[#A1520B]'
+                              }`}
+                            >
+                              {sub.status === 'feedback_ready' ? 'Released' : 'Needs Review'}
+                            </span>
+                          </div>
+                          <p className="text-[11px] font-mono text-[#525B6B] tabular-nums">
+                            {formatListeningDuration(getSubmissionSecondsListened(sub.minutesListened))} ·{' '}
+                            {replays} full {replays === 1 ? 'replay' : 'replays'} ·{' '}
+                            {sub.sentenceLoopCount ?? 0} loops · {sub.playbackSpeedUsed}x
+                          </p>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          </aside>
+        </div>
+      )}
     </section>
   );
 }

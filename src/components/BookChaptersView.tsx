@@ -10,7 +10,9 @@ import {
 } from 'lucide-react';
 import type { AudiobookOption } from '../types';
 import {
+  applyChapterMetadataDuration,
   fetchBookChapters,
+  formatChapterCountLabel,
   formatResumeBannerLabel,
   formatResumeTimestamp,
   loadBookProgress,
@@ -171,9 +173,13 @@ export function BookChaptersView({
               {data && (
                 <>
                   <span>·</span>
-                  <span>{data.chapters.length} chapters</span>
-                  <span>·</span>
-                  <span>{formatCompactDuration(data.totalDurationSeconds)} total</span>
+                  <span>{formatChapterCountLabel(data.chapters.length)}</span>
+                  {data.totalDurationSeconds > 0 && (
+                    <>
+                      <span>·</span>
+                      <span>{formatCompactDuration(data.totalDurationSeconds)} total</span>
+                    </>
+                  )}
                 </>
               )}
             </div>
@@ -266,7 +272,10 @@ export function BookChaptersView({
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <div>
                         <p className="text-[11px] font-mono text-[#244372]">
-                          Chapter {activeChapter.chapterNumber} · {formatCompactDuration(activeChapter.durationSeconds)}
+                          Chapter {activeChapter.chapterNumber}
+                          {activeChapter.durationSeconds > 0
+                            ? ` · ${formatCompactDuration(activeChapter.durationSeconds)}`
+                            : ' · Duration loading…'}
                         </p>
                         <h3 className="font-display text-lg font-semibold text-[#141923] mt-0.5">
                           {activeChapter.title}
@@ -292,6 +301,16 @@ export function BookChaptersView({
                           controls
                           preload="metadata"
                           src={activeChapter.audioUrl}
+                          onLoadedMetadata={(e) => {
+                            const dur = e.currentTarget.duration;
+                            if (Number.isFinite(dur) && dur > 0) {
+                              setData((prev) =>
+                                prev
+                                  ? applyChapterMetadataDuration(prev, activeChapter.index, dur)
+                                  : prev
+                              );
+                            }
+                          }}
                           onTimeUpdate={(e) => persistTime(e.currentTarget.currentTime)}
                           onPause={(e) => persistTime(e.currentTarget.currentTime, true)}
                           onEnded={() => handleMarkComplete(activeChapter)}

@@ -523,3 +523,66 @@ export function assignmentToBookOption(assignment: Assignment): AudiobookOption 
     topicMatch: normalizeAssignmentTopic(assignment),
   };
 }
+
+/**
+ * Deduplicates repeated submissions for the same (studentId, assignmentId) pair,
+ * preferring `feedback_ready` over `completed` (`Needs Review`) and keeping the newest
+ * submission timestamp when statuses match.
+ */
+export function deduplicateSubmissionsByPair<
+  T extends {
+    id: string;
+    studentId: string;
+    assignmentId: string;
+    status: 'not_started' | 'completed' | 'feedback_ready';
+    submittedAt?: string;
+    updatedAt?: string;
+  },
+>(submissions: T[]): T[] {
+  const map = new Map<string, T>();
+  for (const sub of submissions) {
+    const key = `${sub.studentId}::${sub.assignmentId}`;
+    const prev = map.get(key);
+    if (!prev) {
+      map.set(key, sub);
+      continue;
+    }
+    const prevReleased = prev.status === 'feedback_ready';
+    const nextReleased = sub.status === 'feedback_ready';
+    if (nextReleased && !prevReleased) {
+      map.set(key, sub);
+      continue;
+    }
+    if (prevReleased && !nextReleased) {
+      continue;
+    }
+    const prevTs = String(prev.updatedAt ?? prev.submittedAt ?? '');
+    const nextTs = String(sub.updatedAt ?? sub.submittedAt ?? '');
+    if (nextTs >= prevTs) {
+      map.set(key, sub);
+    }
+  }
+  return Array.from(map.values()).sort((a, b) =>
+    String(b.updatedAt ?? b.submittedAt ?? '').localeCompare(
+      String(a.updatedAt ?? a.submittedAt ?? '')
+    )
+  );
+}
+
+/**
+ * Returns a mode-aware label for activity headers so Intensive lessons show
+ * "Intensive Listening Reflection Log" instead of "Extensive Listening Reflection Log".
+ */
+export function getModeAwareActivityLabel(
+  activityType: string,
+  defaultLabel: string,
+  mode: ListeningMode
+): string {
+  if (activityType === 'reflection') {
+    return mode === 'extensive'
+      ? 'Extensive Listening Reflection Log'
+      : 'Intensive Listening Reflection Log';
+  }
+  return defaultLabel;
+}
+

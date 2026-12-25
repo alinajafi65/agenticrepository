@@ -71,6 +71,15 @@
       "cefrLevel": "B1",
       "password": "",
       "createdAt": "2026-12-25T17:31:13.942Z"
+    },
+    {
+      "uid": "tch_1798222462793",
+      "displayName": "QA Teacher",
+      "email": "qa-teacher@example.com",
+      "role": "teacher",
+      "cefrLevel": "C2",
+      "password": "",
+      "createdAt": "2026-12-25T18:14:22.793Z"
     }
   ],
   "assignments": [
@@ -463,5 +472,5 @@
     }
   },
   "deletedAssignmentIds": [],
-  "updatedAt": "2026-12-25T17:31:13.971Z"
+  "updatedAt": "2026-12-25T18:14:22.811Z"
 }

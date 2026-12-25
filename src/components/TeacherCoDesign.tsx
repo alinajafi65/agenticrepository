@@ -822,6 +822,13 @@ export function TeacherCoDesign({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode]);
 
+  // Mirror Step 3 assignment state on Labby's live torso monitor
+  useEffect(() => {
+    if (step === 3) {
+      setAgentStatus('Memory', 'Ready to assign', 'memory');
+    }
+  }, [step, setAgentStatus]);
+
   // NASA Science (Live): seed queries by default, or use the search box query.
   useEffect(() => {
     if (sourceTab !== 'nasa') return;
@@ -933,6 +940,7 @@ export function TeacherCoDesign({
       return;
     }
     setCuratingCardId(item.id);
+    setAgentStatus('Corpus Agent', `Curating to ${cefrLevel}…`, 'working');
     setCuratedOverrides((prev) => {
       const next = { ...prev };
       delete next[item.id];
@@ -977,6 +985,7 @@ export function TeacherCoDesign({
         author: item.author,
         cefrLevel,
         mode,
+        onStageChange: (agent, state, tone) => setAgentStatus(agent, state, tone),
       });
       if (pipeline.usedFallback) {
         setFallbackNotice({
@@ -1005,8 +1014,10 @@ export function TeacherCoDesign({
         ...prev,
         [item.id]: { excerptText: curatedText, cefrLevel, mode },
       }));
+      setAgentStatus('Corpus Agent', `Ready · Curated to ${cefrLevel}`, 'ready');
     } catch (error) {
       setArchiveError(error instanceof Error ? error.message : 'Source curation was blocked.');
+      setAgentStatus('Studio Guide', 'Standby · Ready', 'idle');
     } finally {
       setCuratingCardId(null);
     }
@@ -1349,6 +1360,7 @@ export function TeacherCoDesign({
     setLoadingArchive(true);
     setArchiveError(null);
     setSourceQualityError(null);
+    setAgentStatus('Corpus Agent', 'Loading Public Archive…', 'working');
 
     try {
       const res = await fetchPublicArchiveCatalog({
@@ -1359,12 +1371,18 @@ export function TeacherCoDesign({
       });
       setTotalArchiveCount(res.totalAvailable);
       setArchiveItems(res.items);
-      setArchiveError(res.status ?? null);
+      setArchiveError(res.items.length === 0 ? (res.status ?? 'No matches found. Click Retry.') : null);
+      setAgentStatus(
+        'Studio Guide',
+        res.items.length > 0 ? 'Standby · Ready' : 'Standby · Ready to help',
+        res.items.length > 0 ? 'ready' : 'idle'
+      );
     } catch (err) {
       setArchiveItems([]);
       setArchiveError(
         err instanceof Error ? err.message : 'Could not reach Public Archive catalog.'
       );
+      setAgentStatus('Studio Guide', 'Standby · Ready', 'idle');
     } finally {
       setLoadingArchive(false);
     }
@@ -1432,6 +1450,7 @@ export function TeacherCoDesign({
         mode,
         topic: topicQuery || option.topicMatch,
         selectedActivityTypes: defaultPostTypes,
+        onStageChange: (agent, state, tone) => setAgentStatus(agent, state, tone),
       });
       if (pipeline.usedFallback) {
         setFallbackNotice({
@@ -1690,6 +1709,7 @@ export function TeacherCoDesign({
         mode,
         topic: topicQuery || selectedPassage.topicMatch,
         bypassCache: true,
+        onStageChange: (agent, state, tone) => setAgentStatus(agent, state, tone),
       });
       if (result.usedFallback) {
         setFallbackNotice({
@@ -1742,6 +1762,7 @@ export function TeacherCoDesign({
         steeringDirectives: agentSteering,
         selectedActivityTypes,
         bypassCache: true,
+        onStageChange: (agent, state, tone) => setAgentStatus(agent, state, tone),
       });
       if (result.usedFallback) {
         setFallbackNotice({
@@ -1847,6 +1868,7 @@ export function TeacherCoDesign({
         steeringDirectives: guidedPrompt,
         targetStage: 'pre',
         selectedActivityTypes,
+        onStageChange: (agent, state, tone) => setAgentStatus(agent, state, tone),
       });
       if (pipeline.usedFallback) {
         setFallbackNotice({
@@ -1938,6 +1960,7 @@ export function TeacherCoDesign({
         steeringDirectives: `Generate tasks matching only these ticked post-listening types: ${labels.join(', ')}`,
         targetStage: 'post',
         selectedActivityTypes,
+        onStageChange: (agent, state, tone) => setAgentStatus(agent, state, tone),
       });
       if (pipeline.usedFallback) {
         setFallbackNotice({
@@ -2001,6 +2024,7 @@ export function TeacherCoDesign({
         steeringDirectives: msg,
         targetStage: 'post',
         selectedActivityTypes,
+        onStageChange: (agent, state, tone) => setAgentStatus(agent, state, tone),
       });
       if (pipeline.usedFallback) {
         setFallbackNotice({
@@ -2131,7 +2155,9 @@ export function TeacherCoDesign({
         updatedAt: now,
       };
 
+      setAgentStatus('Memory', 'Assigning lesson…', 'working');
       await onPublishAssignment(assignment);
+      setAgentStatus('Memory', 'Ready · Lesson assigned', 'ready');
       setAgentSteeringRuns(0);
       setEditsBeforePublish(0);
       setPublishedBanner(
@@ -2508,6 +2534,8 @@ export function TeacherCoDesign({
                     setArchiveError(null);
                     setSourceQualityError(null);
                     setSourceTab('ted');
+                    setAgentStatus('Corpus Agent', 'Loading TED & TED-Ed…', 'working');
+                    window.setTimeout(() => setAgentStatus('Studio Guide', 'Standby · Ready', 'idle'), 350);
                   }}
                   className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer ${
                     sourceTab === 'ted' ? 'bg-[#B91C1C] text-white' : 'text-[#525B6B]'
@@ -2523,6 +2551,8 @@ export function TeacherCoDesign({
                     setArchiveError(null);
                     setSourceQualityError(null);
                     setSourceTab('animated');
+                    setAgentStatus('Corpus Agent', 'Loading Animated Stories…', 'working');
+                    window.setTimeout(() => setAgentStatus('Studio Guide', 'Standby · Ready', 'idle'), 350);
                   }}
                   className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer ${
                     sourceTab === 'animated' ? 'bg-[#5B21B6] text-white' : 'text-[#525B6B]'
@@ -2538,6 +2568,7 @@ export function TeacherCoDesign({
                     setArchiveError(null);
                     setSourceQualityError(null);
                     setSourceTab('nasa');
+                    setAgentStatus('Corpus Agent', 'Loading NASA Science…', 'working');
                   }}
                   className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer ${
                     sourceTab === 'nasa' ? 'bg-[#1D4ED8] text-white' : 'text-[#525B6B]'
@@ -2553,6 +2584,8 @@ export function TeacherCoDesign({
                     setArchiveError(null);
                     setSourceQualityError(null);
                     setSourceTab('voa');
+                    setAgentStatus('Corpus Agent', 'Loading VOA Learning English…', 'working');
+                    window.setTimeout(() => setAgentStatus('Studio Guide', 'Standby · Ready', 'idle'), 350);
                   }}
                   className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer ${
                     sourceTab === 'voa' ? 'bg-[#0F766E] text-white' : 'text-[#525B6B]'
@@ -2568,6 +2601,8 @@ export function TeacherCoDesign({
                     setArchiveError(null);
                     setSourceQualityError(null);
                     setSourceTab('originals');
+                    setAgentStatus('Corpus Agent', 'Loading Studio Originals…', 'working');
+                    window.setTimeout(() => setAgentStatus('Studio Guide', 'Standby · Ready', 'idle'), 350);
                   }}
                   className={`px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer ${
                     sourceTab === 'originals' ? 'bg-[#244372] text-white' : 'text-[#525B6B]'

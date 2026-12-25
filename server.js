@@ -989,12 +989,28 @@ async function startServer() {
     if (topic) params.set("search", topic);
     const url = `https://gutendex.com/books/?${params.toString()}`;
     try {
-      const { response, data: responseData } = await fetchJsonWithTimeout(url, 6500);
-      if (!response.ok) {
+      let responseData = null;
+      let lastStatus = 0;
+      const searchCandidates = [
+        url,
+        `https://api.allorigins.win/raw?url=${encodeURIComponent(url)}`
+      ];
+      for (const candidate of searchCandidates) {
+        try {
+          const { response, data: data2 } = await fetchJsonWithTimeout(candidate, 6500);
+          lastStatus = response.status;
+          if (response.ok && data2 && typeof data2 === "object" && Array.isArray(data2.results)) {
+            responseData = data2;
+            break;
+          }
+        } catch {
+        }
+      }
+      if (!responseData) {
         res.status(502).json({
           error: {
             code: "GUTENBERG_UNAVAILABLE",
-            message: `Gutendex returned HTTP ${response.status}.`
+            message: lastStatus ? `Gutendex returned HTTP ${lastStatus}.` : "Gutendex search timed out."
           },
           books: [],
           source: "unreachable",
@@ -1075,13 +1091,24 @@ async function startServer() {
     try {
       const sourceUrl = textUrl.replace(/^http:\/\//i, "https://");
       const alternateUrl = getAlternateGutenbergTextUrl(sourceUrl);
+      const idMatch = sourceUrl.match(/(?:epub|files)\/(\d+)\//i) || sourceUrl.match(/pg(\d+)\.txt/i);
+      const mirrorUrls = idMatch ? [
+        `https://www.gutenberg.org/cache/epub/${idMatch[1]}/pg${idMatch[1]}.txt`,
+        `https://www.gutenberg.org/files/${idMatch[1]}/${idMatch[1]}-0.txt`
+      ].filter((u) => u !== sourceUrl && u !== alternateUrl) : [];
+      const proxyCandidates = [
+        `https://api.allorigins.win/raw?url=${encodeURIComponent(sourceUrl)}`,
+        `https://corsproxy.io/?${encodeURIComponent(sourceUrl)}`
+      ];
       const attempts = [
         { url: sourceUrl, start: 0 },
         { url: sourceUrl, start: chunkBytes },
         { url: sourceUrl, start: chunkBytes * 2 },
-        ...alternateUrl ? [{ url: alternateUrl, start: 0 }] : []
+        ...alternateUrl ? [{ url: alternateUrl, start: 0 }] : [],
+        ...mirrorUrls.map((u) => ({ url: u, start: 0 })),
+        ...proxyCandidates.map((u) => ({ url: u, start: 0 }))
       ];
-      let traceNote = "The opening archive slice was not clean; a later text slice or alternate Gutenberg text file was checked.";
+      let traceNote = "The opening archive slice was not clean; a later text slice or alternate Gutenberg mirror/proxy was checked.";
       for (let index = 0; index < attempts.length; index += 1) {
         const attempt = attempts[index];
         const end = attempt.start + chunkBytes - 1;
@@ -1977,41 +2004,32 @@ Return ONLY JSON: { "word": "${safeWord}", "pos": "noun/verb/adj/adv", "definiti
       res.status(400).json({ error: "A valid numeric LibriVox book id is required.", chapters: [] });
       return;
     }
-    const parseItunesDuration = (val) => {
-      const trimmed = val.trim();
-      if (!trimmed) return 420;
-      if (/^\d+$/.test(trimmed)) return Math.max(30, Number.parseInt(trimmed, 10));
+    const parseDurationSeconds = (val) => {
+      if (typeof val === "number") {
+        return Number.isFinite(val) && val > 0 ? Math.round(val) : 0;
+      }
+      const trimmed = String(val ?? "").trim();
+      if (!trimmed) return 0;
+      if (/^\d+(?:\.\d+)?$/.test(trimmed)) {
+        const parsed = Math.round(Number.parseFloat(trimmed));
+        return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+      }
       const parts = trimmed.split(":").map((p) => Number.parseInt(p, 10));
-      if (parts.some((n) => !Number.isFinite(n))) return 420;
+      if (parts.some((n) => !Number.isFinite(n) || n < 0)) return 0;
       if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
       if (parts.length === 2) return parts[0] * 60 + parts[1];
-      return 420;
+      return 0;
     };
-    try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 7e3);
-      let rssText = "";
-      try {
-        const rssRes = await fetch(`https://librivox.org/rss/${rawId}`, {
-          signal: controller.signal,
-          headers: { Accept: "application/rss+xml, application/xml, text/xml" }
-        });
-        if (!rssRes.ok) {
-          res.json({ chapters: [] });
-          return;
-        }
-        rssText = await rssRes.text();
-      } finally {
-        clearTimeout(timer);
-      }
+    const normalizeAudioUrl = (url) => url.replace(/^http:/i, "https:").replace(/&amp;/gi, "&").trim();
+    const parseRssChapters = (rssText) => {
       const itemBlocks = rssText.match(/<item>[\s\S]*?<\/item>/gi) ?? [];
-      const chapters = itemBlocks.map((block, idx) => {
+      return itemBlocks.map((block, idx) => {
         const titleMatch = block.match(/<title>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/title>/i);
-        const encMatch = block.match(/<enclosure[^>]+url=["']([^"']+\.mp3[^"']*)["']/i);
-        const durMatch = block.match(/<itunes:duration>([^<]+)<\/itunes:duration>/i);
+        const encMatch = block.match(/<enclosure[^>]+url=["']([^"']+\.mp3[^"']*)["']/i) || block.match(/<enclosure[^>]+url=["']([^"']+)["']/i) || block.match(/<link>([^<]+\.mp3[^<]*)<\/link>/i);
+        const durMatch = block.match(/<itunes:duration[^>]*>([^<]+)<\/itunes:duration>/i);
         const title = stripHtml(titleMatch?.[1] ?? `Chapter ${idx + 1}`).trim() || `Chapter ${idx + 1}`;
-        const audioUrl = (encMatch?.[1] ?? "").replace(/^http:/i, "https:").trim();
-        const durationSeconds = parseItunesDuration(durMatch?.[1] ?? "");
+        const audioUrl = normalizeAudioUrl(encMatch?.[1] ?? "");
+        const durationSeconds = parseDurationSeconds(durMatch?.[1] ?? "");
         return {
           index: idx,
           chapterNumber: idx + 1,
@@ -2020,7 +2038,63 @@ Return ONLY JSON: { "word": "${safeWord}", "pos": "noun/verb/adj/adv", "definiti
           audioUrl
         };
       }).filter((ch) => Boolean(ch.audioUrl));
-      res.json({ bookId: `lv_${rawId}`, chapters });
+    };
+    try {
+      const jsonUrl = `https://librivox.org/api/feed/audiobooks?id=${encodeURIComponent(rawId)}&extended=1&format=json`;
+      const { response, data } = await fetchJsonWithTimeout(jsonUrl, 7e3);
+      if (response.ok && data && typeof data === "object") {
+        const books = data.books;
+        const book = Array.isArray(books) ? books[0] : void 0;
+        const sections = Array.isArray(book?.sections) ? book.sections : [];
+        if (sections.length > 0) {
+          const chapters = sections.map((sec, idx) => {
+            const audioUrl = normalizeAudioUrl(String(sec.listen_url ?? ""));
+            const secNum = Number.parseInt(String(sec.section_number ?? idx + 1), 10);
+            return {
+              index: idx,
+              chapterNumber: Number.isFinite(secNum) && secNum > 0 ? secNum : idx + 1,
+              title: stripHtml(String(sec.title ?? `Chapter ${idx + 1}`)).trim() || `Chapter ${idx + 1}`,
+              durationSeconds: parseDurationSeconds(sec.playtime),
+              audioUrl
+            };
+          }).filter((ch) => Boolean(ch.audioUrl));
+          if (chapters.length > 0) {
+            res.json({ bookId: `lv_${rawId}`, source: "librivox_json", chapters });
+            return;
+          }
+        }
+      }
+    } catch {
+    }
+    try {
+      const rssCandidates = [
+        `https://librivox.org/rss/${rawId}`,
+        `https://api.allorigins.win/raw?url=${encodeURIComponent(`https://librivox.org/rss/${rawId}`)}`
+      ];
+      for (const rssUrl of rssCandidates) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 7e3);
+        try {
+          const rssRes = await fetch(rssUrl, {
+            signal: controller.signal,
+            headers: {
+              Accept: "application/rss+xml, application/xml, text/xml",
+              "User-Agent": "TESOL-Listening-Studio/1.0"
+            }
+          });
+          if (!rssRes.ok) continue;
+          const rssText = await rssRes.text();
+          const chapters = parseRssChapters(rssText);
+          if (chapters.length > 0) {
+            res.json({ bookId: `lv_${rawId}`, source: "librivox_rss", chapters });
+            return;
+          }
+        } catch {
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+      res.json({ bookId: `lv_${rawId}`, chapters: [] });
     } catch {
       res.json({ bookId: `lv_${rawId}`, chapters: [] });
     }

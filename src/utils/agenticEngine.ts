@@ -868,22 +868,15 @@ export async function fetchPublicArchiveCatalog(params: {
   try {
     const result = await Promise.any(attempts);
     const status =
-      result.provider === 'librivox'
-        ? 'Project Gutenberg is unavailable or has no matches; showing LibriVox results.'
+      result.items.length === 0
+        ? 'No public-domain books matched. Try another topic or click Retry.'
         : undefined;
     return { items: result.items, totalAvailable: result.totalAvailable, status };
-  } catch (error) {
-    const messages =
-      error instanceof AggregateError
-        ? error.errors.map((entry) => (entry instanceof Error ? entry.message : '')).filter(Boolean)
-        : [];
+  } catch {
     return {
       items: [],
       totalAvailable: 75000,
-      status:
-        messages.length > 0
-          ? 'Project Gutenberg and LibriVox are unavailable or have no matches.'
-          : 'No Project Gutenberg or LibriVox titles found.',
+      status: 'No public-domain books loaded right now. Click Retry to search again.',
     };
   }
 }
@@ -2748,6 +2741,7 @@ export async function runAgenticPedagogyPipeline(params: {
   replayCount?: number;
   selectedActivityTypes?: ActivityType[];
   bypassCache?: boolean;
+  onStageChange?: (agent: string, state: string, tone: 'working' | 'ready') => void;
 }): Promise<AgentPipelineRun> {
   const trace: AgentTraceStep[] = [];
   const fallbackReasons: string[] = [];
@@ -2767,6 +2761,7 @@ export async function runAgenticPedagogyPipeline(params: {
     return { value, durationMs: Date.now() - start };
   };
 
+  params.onStageChange?.('Corpus & Calibration', `Calibrating to ${params.cefrLevel}…`, 'working');
   const calibration = await timed(async () => {
     const localFallback = deterministicCefrCalibrate(sourceText, params.cefrLevel, params.mode);
     try {
@@ -2811,6 +2806,7 @@ export async function runAgenticPedagogyPipeline(params: {
     ],
   });
 
+  params.onStageChange?.('Pedagogical Quality Critic', `Auditing ${params.cefrLevel} quality…`, 'working');
   const quality = await timed(async () => {
     const cleanedCandidate = sanitizeSourceText(calibratedText);
     const issues = [
@@ -2895,6 +2891,7 @@ export async function runAgenticPedagogyPipeline(params: {
     excerptText: calibratedText,
     topicMatch: params.topic ?? 'Listening comprehension',
   };
+  params.onStageChange?.('Task Architect', 'Drafting listening tasks…', 'working');
   const lessonResult = await timed(async () => {
     const localLesson = await coDesignLessonWithAgent({
       passage,
@@ -2951,6 +2948,7 @@ export async function runAgenticPedagogyPipeline(params: {
     `Detail check: What key event or supporting fact does the opening establish? Listen for details connected to “${firstSentence}”.`,
   ];
 
+  params.onStageChange?.('SLA Diagnostic & Remediation', 'Checking diagnostic alignment…', 'working');
   const diagnosticResult = await timed(async () => {
     const remoteDiagnosticRes = params.responses
       ? await requestAgentEndpoint('/api/gemini/draft-feedback', {
@@ -3001,6 +2999,7 @@ export async function runAgenticPedagogyPipeline(params: {
     issues: [],
   });
 
+  params.onStageChange?.('Task Architect', 'Ready · Tasks drafted', 'ready');
   const uniqueFallbackReasons = Array.from(new Set(fallbackReasons.filter(Boolean)));
   return {
     calibratedText,

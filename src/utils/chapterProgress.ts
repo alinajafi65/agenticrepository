@@ -46,6 +46,47 @@ export function formatResumeTimestamp(seconds: number): string {
   return `${mins}:${String(secs).padStart(2, '0')}`;
 }
 
+export function formatChapterDurationLabel(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds <= 0) return '—';
+  return formatResumeTimestamp(seconds);
+}
+
+export function formatChapterCountLabel(count: number): string {
+  return `${count} ${count === 1 ? 'chapter' : 'chapters'}`;
+}
+
+export function applyChapterMetadataDuration(
+  current: BookChaptersResult,
+  chapterIndex: number,
+  rawDurationSeconds: number
+): BookChaptersResult {
+  if (!Number.isFinite(rawDurationSeconds) || rawDurationSeconds <= 0) {
+    return current;
+  }
+  const rounded = Math.round(rawDurationSeconds);
+  const existing = current.chapters.find((c) => c.index === chapterIndex);
+  if (!existing || existing.durationSeconds === rounded) {
+    return current;
+  }
+  const chapters = current.chapters.map((ch) =>
+    ch.index === chapterIndex
+      ? {
+          ...ch,
+          durationSeconds: rounded,
+          durationLabel: formatResumeTimestamp(rounded),
+        }
+      : ch
+  );
+  return {
+    ...current,
+    chapters,
+    totalDurationSeconds: chapters.reduce(
+      (sum, c) => sum + (Number.isFinite(c.durationSeconds) && c.durationSeconds > 0 ? c.durationSeconds : 0),
+      0
+    ),
+  };
+}
+
 export function formatResumeBannerLabel(progress: ChapterPlaybackProgress): string {
   return `Resume Chapter ${progress.chapterIndex + 1} at ${formatResumeTimestamp(progress.currentTime)}`;
 }
@@ -152,22 +193,22 @@ export function buildFallbackChaptersFromText(params: {
   }
 
   const safeChunks = chunks.length > 0 ? chunks : [params.text.trim() || params.title];
-  const fallbackTotalSecs =
-    params.totalDurationMinutes && params.totalDurationMinutes > 0
-      ? Math.round(params.totalDurationMinutes * 60)
-      : Math.max(240, safeChunks.length * 180);
-  const perChapterSecs = Math.max(120, Math.round(fallbackTotalSecs / safeChunks.length));
 
   const chapters: BookChapter[] = safeChunks.map((excerpt, idx) => {
     const words = excerpt.split(/\s+/).filter(Boolean).length;
-    const estSecs = Math.max(90, Math.round((words / 130) * 60));
-    const secs = params.audioUrl ? perChapterSecs : estSecs;
+    // External audio with unknown metadata starts at 0 so `<audio onLoadedMetadata>` populates real duration.
+    // Text-only excerpts estimate from word count at 150 wpm (no hardcoded 2:00 / 3:00 placeholders).
+    const secs = params.audioUrl
+      ? 0
+      : words > 0
+        ? Math.max(15, Math.round((words / 150) * 60))
+        : 0;
     return {
       index: idx,
       chapterNumber: idx + 1,
       title: `Chapter ${idx + 1}: Part ${idx + 1}`,
       durationSeconds: secs,
-      durationLabel: formatResumeTimestamp(secs),
+      durationLabel: formatChapterDurationLabel(secs),
       audioUrl: params.audioUrl || '',
       textExcerpt: excerpt,
     };
@@ -179,7 +220,10 @@ export function buildFallbackChaptersFromText(params: {
     author: params.author,
     sourceType: params.sourceType,
     chapters,
-    totalDurationSeconds: chapters.reduce((sum, c) => sum + c.durationSeconds, 0),
+    totalDurationSeconds: chapters.reduce(
+      (sum, c) => sum + (c.durationSeconds > 0 ? c.durationSeconds : 0),
+      0
+    ),
   };
 }
 
@@ -209,15 +253,17 @@ export async function fetchBookChapters(params: {
         if (Array.isArray(data.chapters) && data.chapters.length > 0) {
           const chapters: BookChapter[] = data.chapters.map((ch, i) => {
             const dur =
-              typeof ch.durationSeconds === 'number' && ch.durationSeconds > 0
+              typeof ch.durationSeconds === 'number' &&
+              Number.isFinite(ch.durationSeconds) &&
+              ch.durationSeconds > 0
                 ? Math.round(ch.durationSeconds)
-                : 420;
+                : 0;
             return {
               index: i,
               chapterNumber: ch.chapterNumber ?? i + 1,
               title: ch.title?.trim() || `Chapter ${i + 1}`,
               durationSeconds: dur,
-              durationLabel: formatResumeTimestamp(dur),
+              durationLabel: formatChapterDurationLabel(dur),
               audioUrl: ch.audioUrl || params.audioUrl,
               textExcerpt: i === 0 ? params.excerptText : undefined,
             };
@@ -228,7 +274,10 @@ export async function fetchBookChapters(params: {
             author: params.author,
             sourceType: params.sourceType,
             chapters,
-            totalDurationSeconds: chapters.reduce((sum, c) => sum + c.durationSeconds, 0),
+            totalDurationSeconds: chapters.reduce(
+              (sum, c) => sum + (c.durationSeconds > 0 ? c.durationSeconds : 0),
+              0
+            ),
           };
         }
       }

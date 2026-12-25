@@ -2,10 +2,18 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Assignment, ComprehensionQuestion } from '../types';
 import {
+  applyChapterMetadataDuration,
+  buildFallbackChaptersFromText,
+  formatChapterCountLabel,
+  formatChapterDurationLabel,
+} from './chapterProgress';
+import {
   DEFAULT_NARRATION_WPM,
   deduplicateAssignments,
+  deduplicateSubmissionsByPair,
   ensurePreListeningPlan,
   estimateNarrationSeconds,
+  getModeAwareActivityLabel,
   isChapterizedBookAssignment,
   maskTargetWordsInChunk,
   normalizeAssignmentTopic,
@@ -241,3 +249,73 @@ test('ensurePreListeningPlan and isChapterizedBookAssignment behave accurately',
   });
   assert.equal(isChapterizedBookAssignment(original), false);
 });
+
+test('chapterProgress removes fake placeholders, formats singular/plural, and updates totals dynamically', () => {
+  assert.equal(formatChapterCountLabel(1), '1 chapter');
+  assert.equal(formatChapterCountLabel(3), '3 chapters');
+  assert.equal(formatChapterDurationLabel(0), '—');
+  assert.equal(formatChapterDurationLabel(532), '8:52');
+
+  const fallbackWithAudio = buildFallbackChaptersFromText({
+    bookId: 'lv_999',
+    title: 'Test Audio Book',
+    author: 'Author',
+    sourceType: 'librivox',
+    audioUrl: 'https://archive.org/download/test/ch1.mp3',
+    text: 'Paragraph one opens the story.\n\nParagraph two continues it.\n\nParagraph three resolves it.',
+  });
+  assert.equal(fallbackWithAudio.chapters[0].durationSeconds, 0);
+  assert.equal(fallbackWithAudio.chapters[0].durationLabel, '—');
+
+  const updated = applyChapterMetadataDuration(fallbackWithAudio, 0, 532.4);
+  assert.equal(updated.chapters[0].durationSeconds, 532);
+  assert.equal(updated.chapters[0].durationLabel, '8:52');
+  assert.equal(updated.totalDurationSeconds, 532);
+});
+
+test('deduplicateSubmissionsByPair collapses duplicate Needs Review rows per student and assignment', () => {
+  const deduped = deduplicateSubmissionsByPair([
+    {
+      id: 'sub_old',
+      studentId: 'ali',
+      assignmentId: 'prosody_1',
+      status: 'completed',
+      submittedAt: '2026-12-20T10:00:00Z',
+    },
+    {
+      id: 'sub_new',
+      studentId: 'ali',
+      assignmentId: 'prosody_1',
+      status: 'completed',
+      submittedAt: '2026-12-21T10:00:00Z',
+    },
+    {
+      id: 'sub_other',
+      studentId: 'ali',
+      assignmentId: 'foley_1',
+      status: 'feedback_ready',
+      submittedAt: '2026-12-19T10:00:00Z',
+    },
+  ]);
+
+  assert.equal(deduped.length, 2);
+  assert.ok(deduped.some((s) => s.id === 'sub_new'));
+  assert.ok(!deduped.some((s) => s.id === 'sub_old'));
+  assert.ok(deduped.some((s) => s.id === 'sub_other'));
+});
+
+test('getModeAwareActivityLabel uses Intensive vs Extensive Reflection Log accurately', () => {
+  assert.equal(
+    getModeAwareActivityLabel('reflection', 'Extensive Listening Reflection Log', 'intensive'),
+    'Intensive Listening Reflection Log'
+  );
+  assert.equal(
+    getModeAwareActivityLabel('reflection', 'Extensive Listening Reflection Log', 'extensive'),
+    'Extensive Listening Reflection Log'
+  );
+  assert.equal(
+    getModeAwareActivityLabel('gist', 'Getting the Gist', 'intensive'),
+    'Getting the Gist'
+  );
+});
+

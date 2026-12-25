@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useLayoutEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   Compass,
@@ -60,7 +60,7 @@ function RobotOwlMascot({ tone }: { tone: 'idle' | 'working' | 'memory' | 'ready
   return (
     <svg
       viewBox="0 0 88 92"
-      className="w-16 h-16 shrink-0 select-none transition-transform duration-300 group-hover:scale-105"
+      className="w-11 h-11 shrink-0 select-none transition-transform duration-300 group-hover:scale-105"
       aria-hidden="true"
     >
       {/* Subtle floating antenna */}
@@ -134,7 +134,7 @@ export function AgentAvatarWidget({
   const [hidden, setHidden] = useState(false);
   const [activeTab, setActiveTab] = useState<'guide' | 'suggestions'>('guide');
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (resetKey !== undefined) {
       resetAgentStatus();
     }
@@ -227,7 +227,7 @@ export function AgentAvatarWidget({
   }
 
   return (
-    <div className="fixed bottom-14 right-4 z-40 flex flex-col items-end gap-2 max-w-[330px]">
+    <div className="fixed bottom-12 right-3 z-40 flex flex-col items-end gap-2 max-w-[290px]">
       {open && (
         <div
           role="dialog"
@@ -402,16 +402,16 @@ export function AgentAvatarWidget({
         type="button"
         onClick={() => setOpen((prev) => !prev)}
         aria-label={open ? 'Collapse Agent Companion' : 'Open Agent Companion'}
-        className="group flex items-center gap-2.5 pl-2.5 pr-3.5 py-1.5 rounded-full bg-white/95 backdrop-blur border border-[#C8D6EC] shadow-lg hover:shadow-xl transition-all cursor-pointer"
+        className="group flex items-center gap-2 pl-2 pr-3 py-1 rounded-full bg-white/95 backdrop-blur border border-[#C8D6EC] shadow-lg hover:shadow-xl transition-all cursor-pointer"
       >
         <div className="animate-[bounce_4s_ease-in-out_infinite]">
           <RobotOwlMascot tone={status.tone} />
         </div>
-        <div className="text-left max-w-[165px]">
+        <div className="text-left max-w-[148px]">
           <p className="text-[10px] font-semibold text-[#244372] leading-tight truncate">
             {status.agent}
           </p>
-          <p className="text-[10px] font-mono text-[#525B6B] leading-tight truncate">
+          <p className="text-[9px] font-mono text-[#525B6B] leading-tight truncate">
             {status.state}
           </p>
         </div>

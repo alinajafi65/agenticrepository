@@ -63,6 +63,7 @@ import { BookChaptersView } from './BookChaptersView';
 import {
   assignmentToBookOption,
   ensurePreListeningPlan,
+  getModeAwareActivityLabel,
   isChapterizedBookAssignment,
   maskTargetWordsInChunk,
   resolveAssignmentDurationAndMode,
@@ -845,11 +846,13 @@ export function ListeningWorkspace({
           recordActualPlayStart();
           setIsLoadingAudio(false);
           setIsPlaying(true);
+          setAgentStatus('Read-Aloud', 'Playing audio…', 'working');
           startActiveTimer();
         };
 
         audio.onpause = () => {
           pauseActiveTimer();
+          setAgentStatus('Studio Guide', 'Standby · Ready to help', 'idle');
         };
 
         audio.onwaiting = () => {
@@ -894,6 +897,7 @@ export function ListeningWorkspace({
 
         audio.onended = () => {
           pauseActiveTimer();
+          setAgentStatus('Studio Guide', 'Standby · Ready to help', 'idle');
           if (!stopFlagRef.current) {
             maxAudioProgressRef.current = 100;
             setIsLoadingAudio(false);
@@ -945,6 +949,7 @@ export function ListeningWorkspace({
         }
         if (idx >= transcriptSentences.length) {
           pauseActiveTimer();
+          setAgentStatus('Studio Guide', 'Standby · Ready to help', 'idle');
           maxAudioProgressRef.current = 100;
           setIsLoadingAudio(false);
           setIsPlaying(false);
@@ -973,6 +978,7 @@ export function ListeningWorkspace({
           recordActualPlayStart();
           setIsLoadingAudio(false);
           setIsPlaying(true);
+          setAgentStatus('Read-Aloud', 'Playing audio…', 'working');
           startActiveTimer();
         };
 
@@ -2394,7 +2400,7 @@ export function ListeningWorkspace({
               )}
 
               {showTranscript && (
-                <div className="space-y-2">
+                <div className="space-y-2 pr-0 lg:pr-2">
                   {transcriptSentences.map((sentence, idx) => {
                     const isCurrent = !isVideoMode && isPlaying && idx === activeSentenceIdx;
                     const isLooping = !isVideoMode && loopSentenceIdx === idx;
@@ -2625,7 +2631,11 @@ export function ListeningWorkspace({
               >
                 <div>
                   <span className="text-[11px] font-mono uppercase text-[#244372]">
-                    {meta?.label ?? act.type}
+                    {getModeAwareActivityLabel(
+                      act.type,
+                      meta?.label ?? act.type,
+                      durationInfo.mode
+                    )}
                   </span>
                   <h3 className="font-display text-lg font-semibold text-[#141923]">
                     {stripLeakedTeacherPrompt(act.title) || meta?.label || act.title}
