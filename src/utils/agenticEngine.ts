@@ -19,6 +19,7 @@ import {
   getSlaPhaseMeta,
   type SlaPhaseId,
 } from './slaTaxonomy';
+import { isProperNounToken } from './studentQa';
 import { resolveStoryIllustration } from './storyMedia';
 import {
   extractNarrativeExcerpt,
@@ -997,6 +998,7 @@ export function extractKeyVocabulary(
       if (lower.length < 6) return false;
       if (stopWords.has(lower)) return false;
       if (properNouns.has(lower)) return false;
+      if (isProperNounToken(w, text)) return false;
       if (/^[A-Z]/.test(w) && /^[A-Z][a-z]+$/.test(w) && text.indexOf(lower) === -1) {
         return false;
       }

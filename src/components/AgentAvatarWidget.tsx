@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   Compass,
@@ -20,6 +20,7 @@ import { getSlaPhaseMeta } from '../utils/slaTaxonomy';
 interface AgentAvatarWidgetProps {
   role: 'teacher' | 'student';
   activeSection: string;
+  resetKey?: string;
   students?: UserProfile[];
   assignments?: Assignment[];
   submissions?: Submission[];
@@ -119,6 +120,7 @@ function RobotOwlMascot({ tone }: { tone: 'idle' | 'working' | 'memory' | 'ready
 export function AgentAvatarWidget({
   role,
   activeSection,
+  resetKey,
   students = [],
   assignments = [],
   submissions = [],
@@ -127,10 +129,16 @@ export function AgentAvatarWidget({
   onDraftLessonForGap,
   onAssignRemediation,
 }: AgentAvatarWidgetProps) {
-  const { status } = useAgentStatus();
+  const { status, resetAgentStatus } = useAgentStatus();
   const [open, setOpen] = useState(false);
   const [hidden, setHidden] = useState(false);
   const [activeTab, setActiveTab] = useState<'guide' | 'suggestions'>('guide');
+
+  useEffect(() => {
+    if (resetKey !== undefined) {
+      resetAgentStatus();
+    }
+  }, [resetKey, resetAgentStatus]);
 
   const suggestions = useMemo<SmartSuggestion[]>(() => {
     if (role !== 'teacher') return [];
@@ -210,7 +218,7 @@ export function AgentAvatarWidget({
         type="button"
         onClick={() => setHidden(false)}
         aria-label="Show ListenLab Agent Companion"
-        className="fixed bottom-4 right-4 z-40 inline-flex items-center gap-1.5 px-3 py-2 rounded-full bg-[#244372] text-white text-xs font-medium shadow-lg hover:bg-[#1B3459] cursor-pointer"
+        className="fixed bottom-14 right-4 z-40 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#244372] text-white text-xs font-medium shadow-lg hover:bg-[#1B3459] cursor-pointer"
       >
         <Sparkles aria-hidden="true" className="w-3.5 h-3.5" />
         Agent Companion
@@ -219,7 +227,7 @@ export function AgentAvatarWidget({
   }
 
   return (
-    <div className="fixed bottom-4 right-4 z-40 flex flex-col items-end gap-2.5 max-w-[340px]">
+    <div className="fixed bottom-14 right-4 z-40 flex flex-col items-end gap-2 max-w-[330px]">
       {open && (
         <div
           role="dialog"

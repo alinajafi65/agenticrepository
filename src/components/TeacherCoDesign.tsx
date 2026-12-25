@@ -567,10 +567,10 @@ const STUDIO_CURATED_PASSAGES: AudiobookOption[] = [
     title: 'How Foley Artists Create Everyday Movie Sounds',
     author: 'TESOL Studio Originals',
     cefrLevel: 'B1',
-    mode: 'extensive',
+    mode: 'intensive',
     durationMinutes: 5,
     audioUrl: '',
-    sourceLabel: 'Studio Original · B1 Extensive',
+    sourceLabel: 'Studio Original · B1 Intensive',
     sourceType: 'custom',
     description:
       'When you watch an actor walk across crisp winter snow on screen, you are rarely hearing real snow. On a busy film set, microphones focus almost entirely on capturing clean, clear dialogue from the performers. Because the crew wants to avoid wind, distant traffic, and buzzing lights, the sound team lays soft carpets across floors and records scenes inside quiet soundstages. As a result, everyday noises like footsteps, rustling jackets, and clinking coffee cups are often far too quiet—or completely missing—when the camera stops rolling.\n\nThat is where specialized sound performers called Foley artists step in. Working inside a dark, padded recording studio known as a Foley stage, they recreate ordinary sounds from scratch after the movie has already been filmed and edited. Around the room stand shallow wooden pits filled with gravel, dry autumn leaves, wet sand, broken tile, and plain cornstarch. Each surface produces a distinct texture when stepped on, allowing the artist to match a character walking through a marble lobby, hurrying along a rainy sidewalk, or hiking across a muddy forest trail.\n\nSurprisingly, the best tools for movie sound are rarely expensive machines. Foley artists collect racks of old shoes, rusty hinges, leather gloves, heavy winter coats, and shelves full of kitchen jars. For example, squeezing a box of cornstarch inside a leather pouch mimics the squeak of fresh snow underfoot, while flapping thick canvas gloves creates the soft whoosh of large bird wings. Even the sharp crunch of breaking celery stalks can stand in for snapping branches during a dramatic chase scene.\n\nWatching the silent movie clip on a large wall monitor, the artist performs each movement in real time with the actors on screen. Timing matters enormously: if a door latch clicks a fraction of a second too late, the illusion disappears and the viewer notices the trick. When a single scene involves a busy café, the team builds the soundscape in layers, recording footsteps first, then cloth movement, and finally the subtle tap of spoons against ceramic cups.\n\nEven animated movies rely heavily on Foley stages. Because drawings and computer models make no natural noise of their own, sound teams spend weeks inventing believable textures for imaginary creatures, flying vehicles, and magical forests. Every tiny brush of fabric or splash of water helps give digital characters physical weight so audiences forget they are watching pixels move across a screen.\n\nMost audiences never notice a Foley artist’s work, and professionals consider that invisibility the highest compliment. Their careful craftsmanship also makes international releases possible, because replacing dialogue in another language never erases the realistic footsteps, breathing, and background motion that make a fictional world feel alive.',
@@ -2089,9 +2089,15 @@ export function TeacherCoDesign({
         title: selectedPassage.title,
         author: selectedPassage.author,
         cefrLevel,
-        topic: topicQuery.trim() || selectedPassage.topicMatch,
-        mode,
-        durationMinutes: selectedPassage.durationMinutes,
+        topic: selectedPassage.topicMatch || topicQuery.trim(),
+        mode: getEffectiveListeningMode(selectedPassage),
+        durationMinutes: Math.max(
+          1,
+          Math.round(
+            (getOptionDurationSeconds(selectedPassage) || selectedPassage.durationMinutes * 60) / 60
+          )
+        ),
+        durationSeconds: getOptionDurationSeconds(selectedPassage) || undefined,
         audioUrl:
           selectedPassage.audioUrl ||
           (selectedPassage.videoId
@@ -2108,6 +2114,7 @@ export function TeacherCoDesign({
         illustrationUrl: resolveStoryIllustration(selectedPassage),
         sourceLabel: selectedPassage.sourceLabel,
         sourceType: selectedPassage.sourceType ?? 'custom',
+        bookId: selectedPassage.id,
         narratorVoice,
         excerptText: selectedPassage.excerptText,
         preListening,

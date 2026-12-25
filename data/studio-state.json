@@ -62,6 +62,15 @@
       "cefrLevel": "C2",
       "password": "testpass123",
       "createdAt": "2026-12-25T16:22:05.787Z"
+    },
+    {
+      "uid": "stu_1798219873942",
+      "displayName": "QA Student",
+      "email": "qa-student@example.com",
+      "role": "student",
+      "cefrLevel": "B1",
+      "password": "",
+      "createdAt": "2026-12-25T17:31:13.942Z"
     }
   ],
   "assignments": [
@@ -454,5 +463,5 @@
     }
   },
   "deletedAssignmentIds": [],
-  "updatedAt": "2026-12-25T16:22:05.805Z"
+  "updatedAt": "2026-12-25T17:31:13.971Z"
 }

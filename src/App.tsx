@@ -45,6 +45,19 @@ import { getSlaTagMeta } from './utils/slaTaxonomy';
 import { AgentStatusProvider } from './context/AgentStatusContext';
 import { AgentAvatarWidget } from './components/AgentAvatarWidget';
 import BookJacketCover from './components/BookJacketCover';
+import { BookChaptersView } from './components/BookChaptersView';
+import {
+  assignmentToBookOption,
+  deduplicateAssignments,
+  isChapterizedBookAssignment,
+  normalizeAssignmentTopic,
+  resolveAssignmentDurationAndMode,
+  sanitizeTruncatedExcerpt,
+} from './utils/studentQa';
+import {
+  formatResumeBannerLabel,
+  loadBookProgress,
+} from './utils/chapterProgress';
 
 const USERS_STORAGE_KEY = 'listenlab_registered_users_v1';
 const SESSION_STORAGE_KEY = 'listenlab_active_session_v1';
@@ -230,6 +243,8 @@ function AppContent() {
   const [teacherTab, setTeacherTab] = useState<TeacherTab>('codesign');
   const [activeAssignmentId, setActiveAssignmentId] = useState<string | null>(null);
   const [analyticsFilterAssignmentId, setAnalyticsFilterAssignmentId] = useState<string>('all');
+  const [studentFilter, setStudentFilter] = useState<'all' | 'intensive' | 'extensive' | 'not_started' | 'submitted'>('all');
+  const [studentChaptersAsg, setStudentChaptersAsg] = useState<Assignment | null>(null);
 
   // Pull shared state from server.ts on mount and tab focus (cross-device sync)
   useEffect(() => {
@@ -404,7 +419,12 @@ function AppContent() {
   const studentAssignments = useMemo(() => {
     if (!currentUser || currentUser.role !== 'student') return [];
     const normalizedEmail = currentUser.email?.trim().toLowerCase();
-    return studioState.assignments.filter((asg) => {
+    const submittedIds = new Set(
+      studioState.submissions
+        .filter((s) => s.studentId === currentUser.uid)
+        .map((s) => s.assignmentId)
+    );
+    const matching = studioState.assignments.filter((asg) => {
       if (asg.assignedScope === 'all') return true;
       if (
         Array.isArray(asg.assignedStudentIds) &&
@@ -420,10 +440,38 @@ function AppContent() {
       }
       return false;
     });
-  }, [studioState.assignments, currentUser]);
+    return deduplicateAssignments(matching, submittedIds).map((asg) => {
+      const durationInfo = resolveAssignmentDurationAndMode(asg);
+      return {
+        ...asg,
+        topic: normalizeAssignmentTopic(asg),
+        mode: durationInfo.mode,
+        durationMinutes: durationInfo.durationMinutes,
+        durationSeconds: durationInfo.durationSeconds,
+        excerptText: sanitizeTruncatedExcerpt(asg.excerptText),
+      };
+    });
+  }, [studioState.assignments, studioState.submissions, currentUser]);
+
+  const filteredStudentAssignments = useMemo(() => {
+    if (!currentUser || currentUser.role !== 'student') return [];
+    return studentAssignments.filter((asg) => {
+      if (studentFilter === 'all') return true;
+      if (studentFilter === 'intensive') return asg.mode === 'intensive';
+      if (studentFilter === 'extensive') return asg.mode === 'extensive';
+      const hasSub = studioState.submissions.some(
+        (s) => s.assignmentId === asg.id && s.studentId === currentUser.uid
+      );
+      if (studentFilter === 'not_started') return !hasSub;
+      if (studentFilter === 'submitted') return hasSub;
+      return true;
+    });
+  }, [studentAssignments, studentFilter, studioState.submissions, currentUser]);
 
   const activeWorkspaceAssignment = activeAssignmentId
-    ? studioState.assignments.find((a) => a.id === activeAssignmentId) ?? null
+    ? studentAssignments.find((a) => a.id === activeAssignmentId) ??
+      studioState.assignments.find((a) => a.id === activeAssignmentId) ??
+      null
     : null;
 
   function handleRegister(e: React.FormEvent) {
@@ -1159,23 +1207,32 @@ function AppContent() {
             )}
           </>
         ) : activeWorkspaceAssignment ? (
-          <ListeningWorkspace
-            assignment={activeWorkspaceAssignment}
-            studentId={currentUser.uid}
-            studentName={currentUser.displayName}
-            existingSubmission={studioState.submissions.find(
+          (() => {
+            const existingSub = studioState.submissions.find(
               (s) =>
                 s.assignmentId === activeWorkspaceAssignment.id &&
                 s.studentId === currentUser.uid
-            )}
-            onBack={() => setActiveAssignmentId(null)}
-            onSubmitAnswers={handleStudentSubmit}
-            onSaveFeedbackDraft={handleSaveFeedbackDraft}
-            onLogBreakdownTag={handleLogBreakdownTag}
-          />
+            );
+            const approved = existingSub
+              ? studioState.approvedFeedback[existingSub.id]
+              : undefined;
+            return (
+              <ListeningWorkspace
+                assignment={activeWorkspaceAssignment}
+                studentId={currentUser.uid}
+                studentName={currentUser.displayName}
+                existingSubmission={existingSub}
+                approvedFeedback={approved}
+                onBack={() => setActiveAssignmentId(null)}
+                onSubmitAnswers={handleStudentSubmit}
+                onSaveFeedbackDraft={handleSaveFeedbackDraft}
+                onLogBreakdownTag={handleLogBreakdownTag}
+              />
+            );
+          })()
         ) : (
           /* Student Dashboard */
-          <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 space-y-8">
+          <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-8 sm:pt-10 pb-28 space-y-6">
             <div className="border-b border-[#E3E6EC] pb-6 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
               <div>
                 <p className="text-xs font-medium text-[#525B6B] mb-1.5">
@@ -1194,13 +1251,70 @@ function AppContent() {
                   Completed:{' '}
                   <strong className="text-[#141923]">
                     {
-                      studioState.submissions.filter((s) => s.studentId === currentUser.uid)
-                        .length
+                      studentAssignments.filter((asg) =>
+                        studioState.submissions.some(
+                          (s) => s.assignmentId === asg.id && s.studentId === currentUser.uid
+                        )
+                      ).length
                     }
                   </strong>
                 </span>
               </div>
             </div>
+
+            {studentAssignments.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2" role="tablist" aria-label="Filter assigned lessons">
+                {(
+                  [
+                    { id: 'all', label: `All (${studentAssignments.length})` },
+                    {
+                      id: 'intensive',
+                      label: `Intensive (${studentAssignments.filter((a) => a.mode === 'intensive').length})`,
+                    },
+                    {
+                      id: 'extensive',
+                      label: `Extensive (${studentAssignments.filter((a) => a.mode === 'extensive').length})`,
+                    },
+                    {
+                      id: 'not_started',
+                      label: `Not Started (${
+                        studentAssignments.filter(
+                          (a) =>
+                            !studioState.submissions.some(
+                              (s) => s.assignmentId === a.id && s.studentId === currentUser.uid
+                            )
+                        ).length
+                      })`,
+                    },
+                    {
+                      id: 'submitted',
+                      label: `Submitted (${
+                        studentAssignments.filter((a) =>
+                          studioState.submissions.some(
+                            (s) => s.assignmentId === a.id && s.studentId === currentUser.uid
+                          )
+                        ).length
+                      })`,
+                    },
+                  ] as const
+                ).map((chip) => (
+                  <button
+                    key={chip.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={studentFilter === chip.id}
+                    onClick={() => setStudentFilter(chip.id)}
+                    className={`px-3 py-1.5 rounded-full text-xs font-medium border transition-colors cursor-pointer ${
+                      studentFilter === chip.id
+                        ? 'bg-[#244372] text-white border-[#244372]'
+                        : 'bg-white text-[#525B6B] border-[#CBD1DC] hover:text-[#141923]'
+                    }`}
+                  >
+                    {chip.label}
+                  </button>
+                ))}
+              </div>
+            )}
 
             {studentAssignments.length === 0 ? (
               <div className="bg-white border border-[#E3E6EC] rounded-xl p-10 text-center space-y-2">
@@ -1212,14 +1326,23 @@ function AppContent() {
                   <span className="font-mono">{currentUser.email}</span>, it will appear right here.
                 </p>
               </div>
+            ) : filteredStudentAssignments.length === 0 ? (
+              <div className="bg-white border border-[#E3E6EC] rounded-xl p-8 text-center text-sm text-[#525B6B]">
+                No lessons match this filter. Try switching back to All.
+              </div>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                {studentAssignments.map((asg) => {
+                {filteredStudentAssignments.map((asg) => {
                   const sub = studioState.submissions.find(
                     (s) => s.assignmentId === asg.id && s.studentId === currentUser.uid
                   );
                   const feedback = sub ? studioState.approvedFeedback[sub.id] : undefined;
                   const illustration = safeIllustration(asg);
+                  const durationInfo = resolveAssignmentDurationAndMode(asg);
+                  const isBook = isChapterizedBookAssignment(asg);
+                  const bookProgress = isBook
+                    ? loadBookProgress(currentUser.uid, asg.bookId || asg.id)
+                    : null;
 
                   return (
                     <article
@@ -1236,10 +1359,16 @@ function AppContent() {
 
                       <div className="p-6 flex flex-col flex-1 space-y-4">
                         <div>
-                          <div className="flex items-center justify-between gap-2 mb-1.5">
-                            <span className="text-xs font-mono text-[#525B6B] tabular-nums">
-                              {asg.cefrLevel} · {asg.mode === 'intensive' ? 'Intensive' : 'Extensive'} ·{' '}
-                              {asg.durationMinutes} min
+                          <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                            <span
+                              className={`text-[11px] font-mono font-medium px-2 py-0.5 rounded tabular-nums ${
+                                durationInfo.mode === 'extensive'
+                                  ? 'bg-[#EDE9FE] text-[#5B21B6]'
+                                  : 'bg-[#F0F2F5] text-[#334155]'
+                              }`}
+                            >
+                              {asg.cefrLevel} · {durationInfo.mode === 'intensive' ? 'Intensive' : 'Extensive'} ·{' '}
+                              {durationInfo.durationLabel}
                             </span>
                             {feedback ? (
                               <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#0F766E] bg-[#EAF5F3] px-2 py-0.5 rounded-md">
@@ -1266,6 +1395,13 @@ function AppContent() {
                           </p>
                         </div>
 
+                        {bookProgress && bookProgress.currentTime > 0 && (
+                          <div className="flex items-center gap-1.5 text-xs font-medium text-[#5B21B6] bg-[#F5F3FF] border border-[#DDD6FE] rounded-lg px-3 py-2">
+                            <BookOpen className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                            <span>{formatResumeBannerLabel(bookProgress)}</span>
+                          </div>
+                        )}
+
                         {sub?.transcriptHintAllowed && (
                           <div className="flex items-center gap-1.5 text-xs font-medium text-[#0F766E] bg-[#EAF5F3] border border-[#B7E1DA] rounded-lg px-3 py-2">
                             <Eye className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
@@ -1283,7 +1419,19 @@ function AppContent() {
                           </div>
                         )}
 
-                        <div className="pt-2 mt-auto">
+                        <div className="pt-2 mt-auto flex flex-col gap-2">
+                          {isBook && (
+                            <button
+                              type="button"
+                              onClick={() => setStudentChaptersAsg(asg)}
+                              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-medium text-[#5B21B6] bg-[#F5F3FF] border border-[#DDD6FE] rounded-lg hover:bg-[#EDE9FE] transition-colors cursor-pointer"
+                            >
+                              <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
+                              {bookProgress && bookProgress.currentTime > 0
+                                ? formatResumeBannerLabel(bookProgress)
+                                : 'Full Book · Chapters'}
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => setActiveAssignmentId(asg.id)}
@@ -1299,13 +1447,26 @@ function AppContent() {
                 })}
               </div>
             )}
+
+            {studentChaptersAsg && (
+              <BookChaptersView
+                book={assignmentToBookOption(studentChaptersAsg)}
+                userId={currentUser.uid}
+                onClose={() => setStudentChaptersAsg(null)}
+                onCoDesignChapter={() => {
+                  const targetId = studentChaptersAsg.id;
+                  setStudentChaptersAsg(null);
+                  setActiveAssignmentId(targetId);
+                }}
+              />
+            )}
           </section>
         )}
       </main>
 
       {/* Subtle Footer */}
-      <footer className="border-t border-[#E3E6EC] bg-white py-4 px-4 sm:px-6 lg:px-8">
-        <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3 text-xs text-[#525B6B]">
+      <footer className="border-t border-[#E3E6EC] bg-white py-4 px-4 sm:px-6 lg:px-8 pb-20 sm:pb-4">
+        <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3 text-xs text-[#525B6B] pr-0 sm:pr-44">
           <span>ListenLab Studio · Teacher-in-the-Loop L2 Listening Environment</span>
           <span>Signed in as {currentUser.email}</span>
         </div>
@@ -1313,6 +1474,7 @@ function AppContent() {
 
       <AgentAvatarWidget
         role={currentUser.role}
+        resetKey={`${currentUser.role}:${teacherTab}:${activeAssignmentId ?? ''}`}
         activeSection={
           currentUser.role === 'teacher'
             ? teacherTab

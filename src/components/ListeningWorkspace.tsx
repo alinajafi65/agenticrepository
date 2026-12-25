@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
+  BookOpen,
   CheckCircle2,
   ExternalLink,
   Eye,
@@ -21,6 +22,7 @@ import {
 } from 'lucide-react';
 import {
   ACTIVITY_TYPE_META,
+  type ApprovedFeedback,
   type Assignment,
   type BreakdownTag,
   type FeedbackDraft,
@@ -57,12 +59,28 @@ import { getSubmissionSecondsListened } from '../utils/studioLogic';
 import { resolveAnimatedEmbedSource } from '../utils/animatedEmbed';
 import { getSlaPhaseMeta } from '../utils/slaTaxonomy';
 import { useAgentStatus } from '../context/AgentStatusContext';
+import { BookChaptersView } from './BookChaptersView';
+import {
+  assignmentToBookOption,
+  ensurePreListeningPlan,
+  isChapterizedBookAssignment,
+  maskTargetWordsInChunk,
+  resolveAssignmentDurationAndMode,
+  sanitizeMcQuestionOptions,
+  sanitizeTruncatedExcerpt,
+  sanitizeVocabItems,
+} from '../utils/studentQa';
+import {
+  formatResumeBannerLabel,
+  loadBookProgress,
+} from '../utils/chapterProgress';
 
 interface ListeningWorkspaceProps {
   assignment: Assignment;
   studentId: string;
   studentName: string;
   existingSubmission?: Submission;
+  approvedFeedback?: ApprovedFeedback;
   onBack: () => void;
   onSubmitAnswers: (submission: Submission) => Promise<void> | void;
   onSaveFeedbackDraft?: (draft: FeedbackDraft) => Promise<void> | void;
@@ -331,6 +349,7 @@ export function ListeningWorkspace({
   studentId,
   studentName,
   existingSubmission,
+  approvedFeedback,
   onBack,
   onSubmitAnswers,
   onSaveFeedbackDraft,
@@ -374,8 +393,45 @@ export function ListeningWorkspace({
     assignment.endSeconds ?? (videoMedia?.kind === 'youtube' ? videoMedia.parsedEnd : undefined);
   const clipEnd = rawEnd && rawEnd > clipStart ? rawEnd : undefined;
 
-  const { setAgentStatus } = useAgentStatus();
-  const preListening = assignment.preListening;
+  const { setAgentStatus, resetAgentStatus } = useAgentStatus();
+  const safeExcerptText = useMemo(
+    () => sanitizeTruncatedExcerpt(assignment.excerptText),
+    [assignment.excerptText]
+  );
+  const preListening = useMemo(
+    () => ensurePreListeningPlan(assignment),
+    [assignment]
+  );
+  const durationInfo = useMemo(
+    () => resolveAssignmentDurationAndMode(assignment),
+    [assignment]
+  );
+  const isChapterizedBook = useMemo(
+    () => isChapterizedBookAssignment(assignment),
+    [assignment]
+  );
+  const [chaptersOpen, setChaptersOpen] = useState(false);
+  const bookProgress = useMemo(
+    () =>
+      isChapterizedBook
+        ? loadBookProgress(studentId, assignment.bookId || assignment.id)
+        : null,
+    [isChapterizedBook, studentId, assignment.bookId, assignment.id, chaptersOpen]
+  );
+  const clozeTargetWords = useMemo(() => {
+    const words: string[] = [];
+    for (const act of assignment.activities ?? []) {
+      for (const item of act.clozeItems ?? []) {
+        if (item.answer && item.answer.trim()) words.push(item.answer.trim());
+      }
+    }
+    return words;
+  }, [assignment.activities]);
+
+  useEffect(() => {
+    resetAgentStatus();
+  }, [assignment.id, resetAgentStatus]);
+
   const hasPreListening = Boolean(preListening) && preListening?.enabled !== false;
   const canViewTranscript =
     assignment.transcriptPolicy !== 'teacher_only' ||
@@ -465,9 +521,22 @@ export function ListeningWorkspace({
   const [reflectionAnswer, setReflectionAnswer] = useState<string>(
     existingSubmission?.answers.reflection ?? ''
   );
+  const replayCountedForRunRef = useRef<boolean>(false);
   const [customAnswers, setCustomAnswers] = useState<Record<string, string>>(
     existingSubmission?.answers.custom ?? {}
   );
+
+  // Sync saved answers when existingSubmission loads or changes
+  useEffect(() => {
+    if (!existingSubmission) return;
+    setCompAnswers(existingSubmission.answers.comprehension ?? {});
+    setClozeAnswers(existingSubmission.answers.cloze ?? {});
+    setGistAnswer(existingSubmission.answers.gist ?? '');
+    setMainIdeaAnswer(existingSubmission.answers.mainIdea ?? '');
+    setReflectionAnswer(existingSubmission.answers.reflection ?? '');
+    setCustomAnswers(existingSubmission.answers.custom ?? {});
+    setPreNotes(existingSubmission.answers.preNotes ?? '');
+  }, [existingSubmission?.id, existingSubmission?.updatedAt]);
   const [submittedNotice, setSubmittedNotice] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [diagnosing, setDiagnosing] = useState(false);
@@ -489,11 +558,11 @@ export function ListeningWorkspace({
   }, [microDrill]);
 
   const transcriptSentences = useMemo(() => {
-    const raw = (assignment.excerptText ?? '').trim();
+    const raw = (safeExcerptText ?? '').trim();
     if (!raw) return [];
     const parts = raw.match(/[^.!?]+[.!?]+|[^.!?]+$/g) ?? [raw];
     return parts.map((s) => s.trim()).filter(Boolean);
-  }, [assignment.excerptText]);
+  }, [safeExcerptText]);
 
   const sentenceCharWeights = useMemo(() => {
     const total = Math.max(
@@ -740,15 +809,20 @@ export function ListeningWorkspace({
   ) {
     stopAllAudio();
     stopFlagRef.current = false;
+    replayCountedForRunRef.current = false;
     setIsLoadingAudio(true);
 
-    if (playReason === 'full') {
-      setFullReplayCount((c) => c + 1);
-    } else if (playReason === 'resume') {
-      setPauseResumeCount((c) => c + 1);
-    } else if (playReason === 'loop') {
-      setSentenceLoopCount((c) => c + 1);
-    }
+    const recordActualPlayStart = () => {
+      if (replayCountedForRunRef.current) return;
+      replayCountedForRunRef.current = true;
+      if (playReason === 'full') {
+        setFullReplayCount((c) => c + 1);
+      } else if (playReason === 'resume') {
+        setPauseResumeCount((c) => c + 1);
+      } else if (playReason === 'loop') {
+        setSentenceLoopCount((c) => c + 1);
+      }
+    };
 
     setAudioSourceLabel('Loading studio narration…');
 
@@ -768,6 +842,7 @@ export function ListeningWorkspace({
 
         audio.onplaying = () => {
           if (stopFlagRef.current) return;
+          recordActualPlayStart();
           setIsLoadingAudio(false);
           setIsPlaying(true);
           startActiveTimer();
@@ -895,6 +970,7 @@ export function ListeningWorkspace({
 
         utter.onstart = () => {
           if (stopFlagRef.current) return;
+          recordActualPlayStart();
           setIsLoadingAudio(false);
           setIsPlaying(true);
           startActiveTimer();
@@ -1491,7 +1567,7 @@ export function ListeningWorkspace({
         })
       );
 
-      const effectiveFullReplays = Math.max(1, fullReplayCount);
+      const effectiveFullReplays = fullReplayCount;
       const postScore =
         totalObjective > 0 ? Math.round((correctObjective / totalObjective) * 100) : null;
       const preScore = scorePreNotes(preNotes);
@@ -1614,7 +1690,7 @@ export function ListeningWorkspace({
   }
 
   return (
-    <section className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 space-y-6">
+    <section className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 pt-8 sm:pt-10 pb-28 space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E3E6EC] pb-5">
         <button
           type="button"
@@ -1681,8 +1757,8 @@ export function ListeningWorkspace({
         <div className="space-y-1 flex-1">
           <p className="text-xs font-mono text-[#525B6B]">
             {videoMedia ? `${videoHeading.toUpperCase()} · ` : ''}CEFR{' '}
-            {assignment.cefrLevel} · {assignment.mode} ·{' '}
-            {assignment.durationMinutes} min
+            {assignment.cefrLevel} · {durationInfo.mode} ·{' '}
+            {durationInfo.durationLabel}
           </p>
           <h1 className="font-display text-2xl sm:text-3xl font-semibold text-[#141923]">
             {assignment.title}
@@ -1690,8 +1766,54 @@ export function ListeningWorkspace({
           <p className="text-xs text-[#525B6B]">
             {assignment.author} · {assignment.topic}
           </p>
+          {isChapterizedBook && (
+            <div className="pt-2">
+              <button
+                type="button"
+                onClick={() => setChaptersOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#F5F3FF] border border-[#DDD6FE] text-xs font-medium text-[#5B21B6] hover:bg-[#EDE9FE] cursor-pointer"
+              >
+                <BookOpen aria-hidden="true" className="w-3.5 h-3.5" />
+                {bookProgress && bookProgress.currentTime > 0
+                  ? formatResumeBannerLabel(bookProgress)
+                  : 'Full Book · Chapters'}
+              </button>
+            </div>
+          )}
         </div>
       </div>
+
+      {approvedFeedback && (
+        <div className="p-5 rounded-xl bg-[#EAF5F3] border border-[#B7E1DA] space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs font-semibold text-[#0F766E] inline-flex items-center gap-1.5">
+              <CheckCircle2 aria-hidden="true" className="w-4 h-4" />
+              Teacher Feedback · {approvedFeedback.approvedByName}
+            </p>
+            <span className="text-[11px] font-mono text-[#0F766E]/80">
+              Released {new Date(approvedFeedback.approvedAt).toLocaleDateString()}
+            </span>
+          </div>
+          <p className="text-sm text-[#141923] leading-relaxed">{approvedFeedback.feedbackText}</p>
+          {approvedFeedback.growthAreas && approvedFeedback.growthAreas.length > 0 && (
+            <p className="text-xs text-[#525B6B]">
+              <strong>Next Focus:</strong> {approvedFeedback.growthAreas.join(' · ')}
+            </p>
+          )}
+        </div>
+      )}
+
+      {chaptersOpen && (
+        <BookChaptersView
+          book={assignmentToBookOption(assignment)}
+          userId={studentId}
+          onClose={() => setChaptersOpen(false)}
+          onCoDesignChapter={() => {
+            setChaptersOpen(false);
+            setStage('listen');
+          }}
+        />
+      )}
 
       {/* STAGE 1: PRE-LISTENING */}
       {stage === 'pre' && hasPreListening && preListening && (
@@ -1709,22 +1831,26 @@ export function ListeningWorkspace({
             {stripLeakedTeacherPrompt(preListening.prompt)}
           </div>
 
-          {(preListening.keyVocabulary?.length ?? 0) > 0 && (
-            <div className="space-y-2">
-              <p className="text-xs font-semibold text-[#525B6B]">Key Vocabulary Cues</p>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                {(preListening.keyVocabulary ?? []).map((v, idx) => (
-                  <div
-                    key={`${v.term}-${idx}`}
-                    className="p-3 rounded-lg bg-[#EDF2F8]/60 border border-[#C8D6EC] text-xs"
-                  >
-                    <strong className="text-[#244372] block text-sm">{v.term}</strong>
-                    <span className="text-[#141923]">{v.definition}</span>
-                  </div>
-                ))}
+          {(() => {
+            const cleanVocab = sanitizeVocabItems(preListening.keyVocabulary, safeExcerptText);
+            if (cleanVocab.length === 0) return null;
+            return (
+              <div className="space-y-2">
+                <p className="text-xs font-semibold text-[#525B6B]">Key Vocabulary Cues</p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {cleanVocab.map((v, idx) => (
+                    <div
+                      key={`${v.term}-${idx}`}
+                      className="p-3 rounded-lg bg-[#EDF2F8]/60 border border-[#C8D6EC] text-xs"
+                    >
+                      <strong className="text-[#244372] block text-sm">{v.term}</strong>
+                      <span className="text-[#141923]">{v.definition}</span>
+                    </div>
+                  ))}
+                </div>
               </div>
-            </div>
-          )}
+            );
+          })()}
 
           <div>
             <label className="block text-xs font-medium text-[#525B6B] mb-1.5">
@@ -1760,22 +1886,20 @@ export function ListeningWorkspace({
       {stage === 'listen' && (
         <div className="bg-white border border-[#E3E6EC] rounded-xl p-6 sm:p-8 space-y-6">
           {(() => {
-            const wordCount = (assignment.excerptText ?? '')
+            const wordCount = safeExcerptText
               .trim()
               .split(/\s+/)
               .filter(Boolean).length;
-            const wpm = assignment.cefrLevel === 'A1' || assignment.cefrLevel === 'A2' ? 120 : 140;
-            const estMinutes = Math.max(1, Math.round(wordCount / wpm));
             return (
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#525B6B] pb-2 border-b border-[#E3E6EC]">
                 <span className="inline-flex items-center gap-2 font-medium capitalize text-[#141923]">
-                  {assignment.mode} Listening
+                  {durationInfo.mode} Listening
                   <span className="px-2 py-0.5 rounded bg-[#EDF2F8] text-[#244372] font-mono text-[11px]">
                     CEFR {assignment.cefrLevel}
                   </span>
                 </span>
                 <span className="font-mono text-[11px] tabular-nums">
-                  {wordCount > 0 ? `${wordCount} words · ~${estMinutes} min` : `~${assignment.durationMinutes} min`}
+                  {wordCount > 0 ? `${wordCount} words · ~${durationInfo.durationLabel}` : `~${durationInfo.durationLabel}`}
                 </span>
               </div>
             );
@@ -2020,7 +2144,7 @@ export function ListeningWorkspace({
               </div>
 
               <div className="flex flex-wrap items-center gap-3 text-xs">
-                {!isYouTubePlayer && (!assignment.audioUrl || Boolean(videoMedia)) && (
+                {!isYouTubePlayer && (
                   <div className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[#CBD1DC] bg-white">
                     <Headphones aria-hidden="true" className="w-3.5 h-3.5 text-[#244372]" />
                     <select
@@ -2424,8 +2548,8 @@ export function ListeningWorkspace({
                 <div className="p-3 rounded-lg bg-white border border-[#F3D5A5]/70 space-y-1">
                   <p className="font-semibold text-[#A1520B]">Hint 1 · Key Word Cue</p>
                   <div className="flex flex-wrap gap-1.5 pt-0.5">
-                    {sentenceKeyWords(assignment.excerptText || '').length > 0 ? (
-                      sentenceKeyWords(assignment.excerptText || '').map((word) => (
+                    {sentenceKeyWords(safeExcerptText || '').length > 0 ? (
+                      sentenceKeyWords(safeExcerptText || '').map((word) => (
                         <span
                           key={word}
                           className="px-2 py-0.5 rounded bg-[#EDF2F8] border border-[#C8D6EC] font-medium text-[#244372]"
@@ -2447,7 +2571,7 @@ export function ListeningWorkspace({
                       Hint 2 · Gist Clue &amp; Sentence Frame
                     </p>
                     <p className="leading-relaxed">
-                      {assignment.mode === 'extensive'
+                      {durationInfo.mode === 'extensive'
                         ? 'Focus on the big picture across paragraphs rather than every single word. Try starting your answer with: “Overall, the speaker explains how… and shows why…”'
                         : 'Listen closely to the first key idea and the contrast or consequence that follows. Try starting your answer with: “The main detail is… because…”'}
                     </p>
@@ -2463,7 +2587,7 @@ export function ListeningWorkspace({
                       “
                       {stripLeakedTeacherPrompt(
                         transcriptSentences.slice(0, 2).join(' ') ||
-                          (assignment.excerptText ?? '').slice(0, 220)
+                          (safeExcerptText ?? '').slice(0, 220)
                       )}
                       ”
                     </p>
@@ -2511,34 +2635,36 @@ export function ListeningWorkspace({
                   </p>
                 </div>
 
-                {act.questions?.map((q, qIdx) => (
-                  <div
-                    key={q.id}
-                    className="bg-white border border-[#E3E6EC] rounded-lg p-4 space-y-2.5"
-                  >
-                    <p className="text-sm font-medium text-[#141923]">
-                      {qIdx + 1}. {q.question}
-                    </p>
-                    {q.format === 'multiple_choice' && q.options?.length ? (
-                      <div className="space-y-1.5">
-                        {q.options.map((opt) => (
-                          <label
-                            key={opt}
-                            className="flex items-center gap-2 text-xs text-[#141923] cursor-pointer"
-                          >
-                            <input
-                              type="radio"
-                              name={q.id}
-                              checked={(compAnswers[q.id] ?? '') === opt}
-                              onChange={() =>
-                                setCompAnswers((prev) => ({ ...prev, [q.id]: opt }))
-                              }
-                            />
-                            <span>{opt}</span>
-                          </label>
-                        ))}
-                      </div>
-                    ) : (
+                {act.questions?.map((rawQ, qIdx) => {
+                  const q = sanitizeMcQuestionOptions(rawQ, safeExcerptText, assignment.title);
+                  return (
+                    <div
+                      key={q.id}
+                      className="bg-white border border-[#E3E6EC] rounded-lg p-4 space-y-2.5"
+                    >
+                      <p className="text-sm font-medium text-[#141923]">
+                        {qIdx + 1}. {q.question}
+                      </p>
+                      {q.format === 'multiple_choice' && q.options?.length ? (
+                        <div className="space-y-1.5">
+                          {q.options.map((opt) => (
+                            <label
+                              key={opt}
+                              className="flex items-center gap-2 text-xs text-[#141923] cursor-pointer"
+                            >
+                              <input
+                                type="radio"
+                                name={q.id}
+                                checked={(compAnswers[q.id] ?? '') === opt}
+                                onChange={() =>
+                                  setCompAnswers((prev) => ({ ...prev, [q.id]: opt }))
+                                }
+                              />
+                              <span>{opt}</span>
+                            </label>
+                          ))}
+                        </div>
+                      ) : (
                       <input
                         type="text"
                         value={compAnswers[q.id] ?? ''}
@@ -2549,8 +2675,9 @@ export function ListeningWorkspace({
                         className="w-full h-9 px-3 rounded-lg border border-[#CBD1DC] text-sm focus:outline-none focus:border-[#244372]"
                       />
                     )}
-                  </div>
-                ))}
+                      </div>
+                    );
+                })}
 
                 {act.clozeItems?.map((item, cIdx) => (
                   <div
@@ -2680,23 +2807,29 @@ export function ListeningWorkspace({
               </div>
               <div className="space-y-2">
                 <p className="text-[11px] font-semibold text-[#0F766E]">Target listening chunks</p>
-                {microDrill.targetPhrases.map((phrase, index) => (
-                  <div
-                    key={`${phrase}_${index}`}
-                    className="flex items-center justify-between gap-3 p-3 rounded-lg bg-white border border-[#D5E6E2] text-xs text-[#141923]"
-                  >
-                    <span>{phrase}</span>
-                    <button
-                      type="button"
-                      onClick={() => void playDrillPhrase(phrase)}
-                      aria-label={`Play listening chunk ${index + 1}`}
-                      className="inline-flex shrink-0 items-center gap-1 px-2.5 py-1 rounded-md bg-[#EDF2F8] text-[#244372] font-medium cursor-pointer"
+                {microDrill.targetPhrases.map((phrase, index) => {
+                  const displayPhrase =
+                    clozeTargetWords.length > 0
+                      ? maskTargetWordsInChunk(phrase, clozeTargetWords)
+                      : phrase;
+                  return (
+                    <div
+                      key={`${phrase}_${index}`}
+                      className="flex items-center justify-between gap-3 p-3 rounded-lg bg-white border border-[#D5E6E2] text-xs text-[#141923]"
                     >
-                      <Play aria-hidden="true" className="w-3 h-3" />
-                      Play
-                    </button>
-                  </div>
-                ))}
+                      <span>{displayPhrase}</span>
+                      <button
+                        type="button"
+                        onClick={() => void playDrillPhrase(phrase)}
+                        aria-label={`Play listening chunk ${index + 1}`}
+                        className="inline-flex shrink-0 items-center gap-1 px-2.5 py-1 rounded-md bg-[#EDF2F8] text-[#244372] font-medium cursor-pointer"
+                      >
+                        <Play aria-hidden="true" className="w-3 h-3" />
+                        Play
+                      </button>
+                    </div>
+                  );
+                })}
               </div>
               <div className="space-y-2">
                 <label className="block text-[11px] font-semibold text-[#0F766E]">
@@ -2796,7 +2929,7 @@ export function ListeningWorkspace({
               ) : (
                 <>
                   <Send aria-hidden="true" className="w-4 h-4" />
-                  Submit Responses
+                  {existingSubmission ? 'Update Submission' : 'Submit Responses'}
                 </>
               )}
             </button>

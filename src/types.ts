@@ -138,6 +138,16 @@ export interface Assignment {
   illustrationUrl?: string;
   sourceLabel: string;
   sourceType?: SourceMediaType;
+  bookId?: string;
+  chapters?: Array<{
+    index: number;
+    chapterNumber: number;
+    title: string;
+    durationSeconds: number;
+    durationLabel: string;
+    audioUrl: string;
+    textExcerpt?: string;
+  }>;
   videoId?: string;
   embedType?: AnimatedEmbedType;
   embedUrl?: string;
