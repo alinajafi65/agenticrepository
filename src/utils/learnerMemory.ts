@@ -6,26 +6,23 @@ import type {
   Submission,
 } from '../types';
 
-export const BREAKDOWN_TAGS: BreakdownTag[] = [
-  'lexical_gap',
-  'connected_speech',
-  'weak_forms',
-  'inference',
-];
+import {
+  ALL_BREAKDOWN_TAGS,
+  SLA_TAG_CATALOG,
+  getSlaPhaseMeta,
+  getSlaTagMeta,
+} from './slaTaxonomy';
 
-const BREAKDOWN_LABELS: Record<BreakdownTag, string> = {
-  lexical_gap: 'lexical gap',
-  connected_speech: 'connected speech',
-  weak_forms: 'weak forms',
-  inference: 'inference',
-};
+export const BREAKDOWN_TAGS: BreakdownTag[] = ALL_BREAKDOWN_TAGS;
+
+export { getSlaPhaseMeta, getSlaTagMeta };
 
 export function isBreakdownTag(value: string): value is BreakdownTag {
-  return (BREAKDOWN_TAGS as string[]).includes(value);
+  return value in SLA_TAG_CATALOG;
 }
 
 export function formatBreakdownTag(tag: BreakdownTag): string {
-  return BREAKDOWN_LABELS[tag];
+  return SLA_TAG_CATALOG[tag]?.label ?? tag.replace(/_/g, ' ');
 }
 
 export function scorePreNotes(notes: string): number {
@@ -52,17 +49,27 @@ export function inferBreakdownTags(input: {
     Number(count) || 0
   );
   const maxSentenceReplays = sentenceReplays.length ? Math.max(...sentenceReplays) : 0;
-  if (
-    (input.sentenceLoopCount ?? 0) >= 3 ||
-    maxSentenceReplays >= 3 ||
-    (input.replayCount ?? 0) >= 3
-  ) {
+
+  if ((input.sentenceLoopCount ?? 0) >= 3 || maxSentenceReplays >= 3) {
+    tags.add('connected_speech');
+    if (maxSentenceReplays >= 4) tags.add('word_segmentation');
+  } else if ((input.replayCount ?? 0) >= 4) {
+    tags.add('ineffective_replay_strategy');
+  } else if ((input.replayCount ?? 0) >= 3) {
     tags.add('connected_speech');
   }
-  if ((input.playbackSpeedUsed ?? 1) <= 0.75 || (input.slowSpeedSelections ?? 0) >= 2) {
+
+  if ((input.playbackSpeedUsed ?? 1) <= 0.75) {
     tags.add('weak_forms');
+    tags.add('speech_rate_tracking');
+  } else if ((input.slowSpeedSelections ?? 0) >= 2) {
+    tags.add('speech_rate_tracking');
   }
-  if ((input.clozeMisses ?? 0) > 0) tags.add('lexical_gap');
+
+  if ((input.clozeMisses ?? 0) > 0) {
+    tags.add('lexical_gap');
+    if ((input.clozeMisses ?? 0) >= 3) tags.add('spoken_lexical_recognition');
+  }
 
   const openBits = [input.gist, input.mainIdea].map((part) => (part ?? '').trim()).filter(Boolean);
   if (openBits.some((part) => part.split(/\s+/).filter(Boolean).length > 0 && part.split(/\s+/).filter(Boolean).length < 8)) {

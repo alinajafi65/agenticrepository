@@ -1,4 +1,9 @@
 import type { AudiobookOption } from '../types';
+import {
+  classifyListeningMode,
+  formatCompactDuration,
+  probeMediaDurationSeconds,
+} from './mediaClassification';
 
 export const NASA_SEED_QUERIES = [
   'mars rover',
@@ -98,15 +103,19 @@ async function fetchNasaVideo(nasaId: string, limit: number): Promise<string | n
   return pickMp4Url(hrefs);
 }
 
-async function fetchNasaCaptionText(nasaId: string): Promise<string> {
+async function fetchNasaCaptionData(
+  nasaId: string
+): Promise<{ text: string; durationSeconds?: number }> {
   try {
     const res = await fetch(`/api/nasa/captions?id=${encodeURIComponent(nasaId)}`);
-    if (!res.ok) return '';
+    if (!res.ok) return { text: '' };
     const json = (await res.json()) as { text?: string };
-    const text = json.text ? captionsToPlainText(json.text) : '';
-    return text.length >= 40 ? text : '';
+    const raw = json.text || '';
+    const durationSeconds = raw ? extractMaxCaptionSeconds(raw) : undefined;
+    const text = raw ? captionsToPlainText(raw) : '';
+    return { text: text.length >= 40 ? text : '', durationSeconds };
   } catch {
-    return '';
+    return { text: '' };
   }
 }
 
@@ -114,22 +123,36 @@ function buildNasaOption(
   input: { nasaId: string; title: string; description: string; date?: string },
   videoUrl: string,
   transcript: string,
-  index: number
+  index: number,
+  captionDurationSeconds?: number
 ): AudiobookOption {
   const cleanTitle = stripHtml(input.title) || input.nasaId;
   const cleanDescription = stripHtml(input.description);
   const text = transcript || cleanDescription || cleanTitle;
   const words = text.trim().split(/\s+/).filter(Boolean).length;
-  const minutes = Math.max(1, Math.round(words / 130));
+  const isBriefingTitle = /\b(briefing|press conference|webinar|lecture|full\s+launch|full\s+event|mission\s+update|live\s+coverage|q&a|town\s+hall|symposium|panel|broadcast)\b/i.test(
+    `${cleanTitle} ${cleanDescription}`
+  );
+  const estimatedSeconds =
+    typeof captionDurationSeconds === 'number' && captionDurationSeconds > 0
+      ? Math.round(captionDurationSeconds)
+      : transcript
+        ? Math.max(60, Math.round((words / 130) * 60))
+        : isBriefingTitle
+          ? 1800
+          : Math.max(90, Math.round((words / 130) * 60));
+  const minutes = Math.max(1, Math.round(estimatedSeconds / 60));
+  const mode = classifyListeningMode(estimatedSeconds);
   const detailsUrl = `https://images.nasa.gov/details/${encodeURIComponent(input.nasaId)}`;
   return {
     id: `nasa_${index}_${input.nasaId.replace(/[^a-zA-Z0-9]+/g, '_').slice(0, 48)}`,
     title: cleanTitle,
     author: 'NASA Image and Video Library',
     cefrLevel: 'B1',
-    mode: 'extensive',
+    mode,
     durationMinutes: minutes,
-    durationLabel: `~${minutes} Min`,
+    durationSeconds: estimatedSeconds,
+    durationLabel: formatCompactDuration(estimatedSeconds),
     audioUrl: videoUrl,
     videoUrl,
     embedUrl: videoUrl,
@@ -145,6 +168,44 @@ function buildNasaOption(
     topicMatch: 'Space Science & Exploration · Live NASA Archive',
     fromLiveApi: true,
   };
+}
+
+function extractMaxCaptionSeconds(raw: string): number | undefined {
+  const matches = Array.from(
+    raw.matchAll(/-->\s*(\d{1,2}):(\d{2}):(\d{2})(?:[.,]\d+)?/g)
+  );
+  if (matches.length === 0) return undefined;
+  let maxSec = 0;
+  for (const m of matches) {
+    const secs = Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]);
+    if (secs > maxSec) maxSec = secs;
+  }
+  return maxSec > 0 ? maxSec : undefined;
+}
+
+/**
+ * Probes real MP4 metadata duration for NASA items and reclassifies each item
+ * strictly into Intensive (<= 480s) or Extensive (> 480s).
+ */
+export async function resolveNasaVideoDurations(
+  items: AudiobookOption[]
+): Promise<AudiobookOption[]> {
+  const updates = await Promise.all(
+    items.map(async (item) => {
+      const url = item.videoUrl || item.embedUrl || item.audioUrl;
+      if (!url) return item;
+      const secs = await probeMediaDurationSeconds(url, 6000);
+      if (!secs || secs <= 0) return item;
+      return {
+        ...item,
+        durationSeconds: secs,
+        durationMinutes: Math.max(1, Math.round(secs / 60)),
+        durationLabel: formatCompactDuration(secs),
+        mode: classifyListeningMode(secs),
+      };
+    })
+  );
+  return updates;
 }
 
 /**
@@ -194,12 +255,18 @@ export async function fetchNasaCatalog(query: string, maxItems = 8): Promise<Aud
 
   const options = await Promise.all(
     candidates.map(async (candidate, index) => {
-      const [videoUrl, captionText] = await Promise.all([
+      const [videoUrl, captionData] = await Promise.all([
         fetchNasaVideo(candidate.nasaId, maxItems),
-        fetchNasaCaptionText(candidate.nasaId),
+        fetchNasaCaptionData(candidate.nasaId),
       ]);
       if (!videoUrl) return null;
-      return buildNasaOption(candidate, videoUrl, captionText, index);
+      return buildNasaOption(
+        candidate,
+        videoUrl,
+        captionData.text,
+        index,
+        captionData.durationSeconds
+      );
     })
   );
 

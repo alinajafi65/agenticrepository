@@ -55,6 +55,8 @@ import {
 } from '../utils/sourceText';
 import { getSubmissionSecondsListened } from '../utils/studioLogic';
 import { resolveAnimatedEmbedSource } from '../utils/animatedEmbed';
+import { getSlaPhaseMeta } from '../utils/slaTaxonomy';
+import { useAgentStatus } from '../context/AgentStatusContext';
 
 interface ListeningWorkspaceProps {
   assignment: Assignment;
@@ -372,6 +374,7 @@ export function ListeningWorkspace({
     assignment.endSeconds ?? (videoMedia?.kind === 'youtube' ? videoMedia.parsedEnd : undefined);
   const clipEnd = rawEnd && rawEnd > clipStart ? rawEnd : undefined;
 
+  const { setAgentStatus } = useAgentStatus();
   const preListening = assignment.preListening;
   const hasPreListening = Boolean(preListening) && preListening?.enabled !== false;
   const canViewTranscript =
@@ -1088,6 +1091,7 @@ export function ListeningWorkspace({
 
   async function runLearnerDiagnosis(scorePercent?: number, steering?: string) {
     setDiagnosing(true);
+    setAgentStatus('SLA Agent', 'Diagnosing listening breakdown…', 'working');
     const responses: Record<string, string> = {
       ...compAnswers,
       ...clozeAnswers,
@@ -1134,16 +1138,20 @@ export function ListeningWorkspace({
       ]);
       const diagnostic = result?.diagnostic ?? buildLocalFallback();
       const cat = diagnostic.category.toLowerCase();
-      const tag: BreakdownTag = cat.includes('lexical')
-        ? 'lexical_gap'
-        : cat.includes('phonological') || cat.includes('connected')
-          ? slowSpeedSelections >= 2
-            ? 'weak_forms'
-            : 'connected_speech'
-          : 'inference';
+      const tag: BreakdownTag =
+        diagnostic.breakdownTag && isBreakdownTag(diagnostic.breakdownTag)
+          ? diagnostic.breakdownTag
+          : cat.includes('lexical')
+            ? 'lexical_gap'
+            : cat.includes('phonological') || cat.includes('connected')
+              ? slowSpeedSelections >= 2
+                ? 'weak_forms'
+                : 'connected_speech'
+              : 'inference';
       setDiagnosedTag(tag);
       onLogBreakdownTag?.(studentId, tag);
       setMicroDrill(diagnostic);
+      setAgentStatus('SLA Agent', `Ready · ${formatBreakdownTag(tag)}`, 'ready');
       setSubmittedNotice(
         result
           ? `Agent diagnosis complete: ${diagnostic.category}. Review the micro-drill below.`
@@ -1152,16 +1160,20 @@ export function ListeningWorkspace({
     } catch {
       const fallback = buildLocalFallback();
       const cat = fallback.category.toLowerCase();
-      const tag: BreakdownTag = cat.includes('lexical')
-        ? 'lexical_gap'
-        : cat.includes('phonological') || cat.includes('connected')
-          ? slowSpeedSelections >= 2
-            ? 'weak_forms'
-            : 'connected_speech'
-          : 'inference';
+      const tag: BreakdownTag =
+        fallback.breakdownTag && isBreakdownTag(fallback.breakdownTag)
+          ? fallback.breakdownTag
+          : cat.includes('lexical')
+            ? 'lexical_gap'
+            : cat.includes('phonological') || cat.includes('connected')
+              ? slowSpeedSelections >= 2
+                ? 'weak_forms'
+                : 'connected_speech'
+              : 'inference';
       setDiagnosedTag(tag);
       onLogBreakdownTag?.(studentId, tag);
       setMicroDrill(fallback);
+      setAgentStatus('SLA Agent', `Ready · ${formatBreakdownTag(tag)}`, 'ready');
       setSubmittedNotice(
         `Local diagnosis ready: ${fallback.category}. Review the micro-drill below.`
       );
@@ -2633,16 +2645,28 @@ export function ListeningWorkspace({
                     <span className="inline-flex px-2.5 py-1 rounded-full bg-white border border-[#B7E1DA] text-[10px] font-semibold text-[#0F766E]">
                       Autonomous Remediation Micro-Drill
                     </span>
-                    {diagnosedTag && (
-                      <span className="inline-flex px-2 py-0.5 rounded bg-[#FDF6EC] border border-[#F3D5A5] text-[10px] font-semibold text-[#A1520B] capitalize">
-                        Logged: {formatBreakdownTag(diagnosedTag)}
-                      </span>
-                    )}
+                    {diagnosedTag && (() => {
+                      const phaseMeta = getSlaPhaseMeta(diagnosedTag);
+                      return (
+                        <span
+                          title={microDrill.citation ? `${phaseMeta.label} · ${microDrill.citation}` : phaseMeta.label}
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[10px] font-semibold ${phaseMeta.badgeClass}`}
+                        >
+                          <span className={`w-1.5 h-1.5 rounded-full ${phaseMeta.dotClass}`} />
+                          Logged: {formatBreakdownTag(diagnosedTag)}
+                        </span>
+                      );
+                    })()}
                   </div>
                   <h3 className="mt-2 text-sm font-semibold text-[#141923]">
                     Diagnosed: {microDrill.category}
                   </h3>
                   <p className="text-xs text-[#525B6B] mt-1">{microDrill.scaffoldingHint}</p>
+                  {microDrill.citation && (
+                    <p className="text-[10px] text-[#64748B] mt-1 italic">
+                      Research lens: {microDrill.citation}
+                    </p>
+                  )}
                 </div>
                 <button
                   type="button"

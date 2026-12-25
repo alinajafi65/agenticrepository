@@ -41,6 +41,9 @@ import {
   subscribeLearnerProfiles,
 } from './utils/learnerMemory';
 import { resolveStoryIllustration } from './utils/storyMedia';
+import { getSlaTagMeta } from './utils/slaTaxonomy';
+import { AgentStatusProvider } from './context/AgentStatusContext';
+import { AgentAvatarWidget } from './components/AgentAvatarWidget';
 import BookJacketCover from './components/BookJacketCover';
 
 const USERS_STORAGE_KEY = 'listenlab_registered_users_v1';
@@ -839,11 +842,13 @@ function AppContent() {
                   </label>
                   <input
                     id="signin-email"
+                    name="email"
                     type="email"
+                    autoComplete="email"
                     required
                     value={authEmail}
                     onChange={(e) => setAuthEmail(e.target.value)}
-                    placeholder="you@school.edu"
+                    placeholder="you@institution.edu"
                     className="w-full h-10 px-3.5 rounded-lg border border-[#CBD1DC] text-sm focus:outline-none focus:border-[#244372]"
                   />
                 </div>
@@ -853,7 +858,9 @@ function AppContent() {
                   </label>
                   <input
                     id="signin-password"
+                    name="password"
                     type="password"
+                    autoComplete="current-password"
                     value={authPassword}
                     onChange={(e) => setAuthPassword(e.target.value)}
                     placeholder="••••••••"
@@ -906,11 +913,13 @@ function AppContent() {
                   </label>
                   <input
                     id="reg-name"
+                    name="name"
                     type="text"
+                    autoComplete="name"
                     required
                     value={authName}
                     onChange={(e) => setAuthName(e.target.value)}
-                    placeholder={authRole === 'teacher' ? 'e.g., Ali Najafi' : 'e.g., Sara Ahmadi'}
+                    placeholder="Your full name"
                     className="w-full h-10 px-3.5 rounded-lg border border-[#CBD1DC] text-sm focus:outline-none focus:border-[#244372]"
                   />
                 </div>
@@ -921,11 +930,13 @@ function AppContent() {
                   </label>
                   <input
                     id="reg-email"
+                    name="email"
                     type="email"
+                    autoComplete="email"
                     required
                     value={authEmail}
                     onChange={(e) => setAuthEmail(e.target.value)}
-                    placeholder="you@school.edu"
+                    placeholder="you@institution.edu"
                     className="w-full h-10 px-3.5 rounded-lg border border-[#CBD1DC] text-sm focus:outline-none focus:border-[#244372]"
                   />
                 </div>
@@ -956,7 +967,9 @@ function AppContent() {
                   </label>
                   <input
                     id="reg-password"
+                    name="password"
                     type="password"
+                    autoComplete="new-password"
                     value={authPassword}
                     onChange={(e) => setAuthPassword(e.target.value)}
                     placeholder="Create a password"
@@ -974,45 +987,9 @@ function AppContent() {
               </form>
             )}
 
-            {accounts.length > 0 && (
-              <div className="pt-4 border-t border-[#E3E6EC] space-y-2">
-                <p className="text-[11px] font-medium text-[#525B6B]">
-                  Registered accounts (click to sign in):
-                </p>
-                <div className="space-y-1.5">
-                  {Array.from(
-                    accounts
-                      .reduce((map, acc) => {
-                        const key = (acc.email ?? '').trim().toLowerCase() || acc.uid;
-                        const existing = map.get(key);
-                        if (!existing || acc.uid === currentUserId) {
-                          map.set(key, acc);
-                        }
-                        return map;
-                      }, new Map<string, UserProfile>())
-                      .values()
-                  ).map((acc) => (
-                    <button
-                      key={acc.uid}
-                      type="button"
-                      onClick={() => {
-                        setCurrentUserId(acc.uid);
-                        setActiveAssignmentId(null);
-                      }}
-                      className="w-full flex items-center justify-between px-3 py-2 rounded-lg bg-[#F6F7F9] hover:bg-[#EDF2F8] border border-[#E3E6EC] text-xs text-left transition-colors cursor-pointer"
-                    >
-                      <span className="font-medium text-[#141923]">
-                        {acc.displayName}{' '}
-                        <span className="text-[#525B6B] font-normal">({acc.email})</span>
-                      </span>
-                      <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-white border border-[#CBD1DC] text-[#244372] capitalize">
-                        {acc.role}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
+            <p className="text-center text-[11px] text-[#525B6B]">
+              Accounts remain private. Your browser password manager can autofill saved credentials securely.
+            </p>
           </div>
         </main>
       </div>
@@ -1333,6 +1310,38 @@ function AppContent() {
           <span>Signed in as {currentUser.email}</span>
         </div>
       </footer>
+
+      <AgentAvatarWidget
+        role={currentUser.role}
+        activeSection={
+          currentUser.role === 'teacher'
+            ? teacherTab
+            : activeWorkspaceAssignment
+              ? 'workspace'
+              : 'dashboard'
+        }
+        students={registeredStudents}
+        assignments={studioState.assignments}
+        submissions={studioState.submissions}
+        learnerProfiles={studioState.learnerProfiles}
+        onJumpTo={(tab) => setTeacherTab(tab)}
+        onDraftLessonForGap={() => setTeacherTab('codesign')}
+        onAssignRemediation={(student, tag) => {
+          const meta = getSlaTagMeta(tag);
+          void handleAssignNextStep(
+            {
+              title: `${meta.shortLabel} Practice`,
+              author: 'ListenLab SLA Agent',
+              cefrLevel: student.cefrLevel,
+              mode: 'intensive',
+              topic: meta.label,
+              rationale: meta.strategyHint,
+            },
+            student
+          );
+          setTeacherTab('assignments');
+        }}
+      />
     </div>
   );
 }
@@ -1340,7 +1349,9 @@ function AppContent() {
 export function App() {
   return (
     <PreviewErrorBoundary>
-      <AppContent />
+      <AgentStatusProvider>
+        <AppContent />
+      </AgentStatusProvider>
     </PreviewErrorBoundary>
   );
 }

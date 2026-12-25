@@ -1971,6 +1971,165 @@ Return ONLY JSON: { "word": "${safeWord}", "pos": "noun/verb/adj/adv", "definiti
       res.json({ text: "" });
     }
   });
+  app.get("/api/librivox/chapters", async (req, res) => {
+    const rawId = String(req.query.id ?? "").replace(/^lv_/i, "").trim();
+    if (!/^\d{1,10}$/.test(rawId)) {
+      res.status(400).json({ error: "A valid numeric LibriVox book id is required.", chapters: [] });
+      return;
+    }
+    const parseItunesDuration = (val) => {
+      const trimmed = val.trim();
+      if (!trimmed) return 420;
+      if (/^\d+$/.test(trimmed)) return Math.max(30, Number.parseInt(trimmed, 10));
+      const parts = trimmed.split(":").map((p) => Number.parseInt(p, 10));
+      if (parts.some((n) => !Number.isFinite(n))) return 420;
+      if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+      if (parts.length === 2) return parts[0] * 60 + parts[1];
+      return 420;
+    };
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 7e3);
+      let rssText = "";
+      try {
+        const rssRes = await fetch(`https://librivox.org/rss/${rawId}`, {
+          signal: controller.signal,
+          headers: { Accept: "application/rss+xml, application/xml, text/xml" }
+        });
+        if (!rssRes.ok) {
+          res.json({ chapters: [] });
+          return;
+        }
+        rssText = await rssRes.text();
+      } finally {
+        clearTimeout(timer);
+      }
+      const itemBlocks = rssText.match(/<item>[\s\S]*?<\/item>/gi) ?? [];
+      const chapters = itemBlocks.map((block, idx) => {
+        const titleMatch = block.match(/<title>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/title>/i);
+        const encMatch = block.match(/<enclosure[^>]+url=["']([^"']+\.mp3[^"']*)["']/i);
+        const durMatch = block.match(/<itunes:duration>([^<]+)<\/itunes:duration>/i);
+        const title = stripHtml(titleMatch?.[1] ?? `Chapter ${idx + 1}`).trim() || `Chapter ${idx + 1}`;
+        const audioUrl = (encMatch?.[1] ?? "").replace(/^http:/i, "https:").trim();
+        const durationSeconds = parseItunesDuration(durMatch?.[1] ?? "");
+        return {
+          index: idx,
+          chapterNumber: idx + 1,
+          title,
+          durationSeconds,
+          audioUrl
+        };
+      }).filter((ch) => Boolean(ch.audioUrl));
+      res.json({ bookId: `lv_${rawId}`, chapters });
+    } catch {
+      res.json({ bookId: `lv_${rawId}`, chapters: [] });
+    }
+  });
+  app.post("/api/youtube/auto-draft", async (req, res) => {
+    const rawUrl = String(req.body?.url ?? "").trim();
+    const cefrLevel = String(req.body?.cefrLevel ?? "B1").toUpperCase();
+    const topicHint = String(req.body?.topic ?? "").trim();
+    if (!rawUrl || !/^https?:\/\//i.test(rawUrl)) {
+      res.status(400).json({ error: "A valid YouTube URL is required." });
+      return;
+    }
+    const ytMatch = rawUrl.match(
+      /(?:youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/embed\/|youtube-nocookie\.com\/embed\/)([a-zA-Z0-9_-]{11})|[?&]v=([a-zA-Z0-9_-]{11})/
+    );
+    const videoId = ytMatch?.[1] || ytMatch?.[2] || "";
+    if (!videoId) {
+      res.status(400).json({ error: "Could not extract a YouTube video ID from that link." });
+      return;
+    }
+    const watchUrl = `https://www.youtube.com/watch?v=${videoId}`;
+    let title = "";
+    let author = "";
+    let thumbnailUrl = `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 6e3);
+      try {
+        const oembedRes = await fetch(
+          `https://www.youtube.com/oembed?url=${encodeURIComponent(watchUrl)}&format=json`,
+          { signal: controller.signal }
+        );
+        if (oembedRes.ok) {
+          const data = await oembedRes.json();
+          title = String(data.title ?? "").trim();
+          author = String(data.author_name ?? "").trim();
+          if (data.thumbnail_url && /^https?:\/\//i.test(data.thumbnail_url)) {
+            thumbnailUrl = data.thumbnail_url;
+          }
+        }
+      } finally {
+        clearTimeout(timer);
+      }
+    } catch {
+    }
+    const effectiveTitle = title || `YouTube Video (${videoId})`;
+    const effectiveAuthor = author || "YouTube Channel";
+    const provenanceLabel = "AI-Generated Companion Overview (from metadata \u2014 edit or paste transcript if desired)";
+    const prompt = `You are a TESOL Listening Corpus & Calibration Agent.
+Given ONLY the public YouTube metadata below (NO verbatim transcript is available \u2014 DO NOT fabricate verbatim quotes or claim to have watched the video):
+- Title: "${effectiveTitle}"
+- Channel / Creator: "${effectiveAuthor}"
+${topicHint ? `- Teacher Topic Note: "${topicHint}"
+` : ""}- Target CEFR Level: ${cefrLevel}
+
+Write a clear, natural CEFR ${cefrLevel} companion study overview (~110\u2013160 words) that helps learners prepare for and reflect on this topic, without inventing fake quotes or timestamps. Also propose 3 likely key themes and 5 target vocabulary items suited to CEFR ${cefrLevel}.
+
+Return ONLY valid JSON:
+{
+  "overview": "Multi-sentence CEFR ${cefrLevel} companion study overview with clean terminal punctuation.",
+  "themes": ["Theme 1", "Theme 2", "Theme 3"],
+  "vocabulary": [{ "term": "word", "definition": "simple CEFR ${cefrLevel} definition" }],
+  "topic": "Short 2-4 word topic tag"
+}`;
+    const ai2 = await callGeminiJson(prompt);
+    if (ai2.ok && ai2.data?.overview) {
+      const themes = Array.isArray(ai2.data.themes) ? ai2.data.themes.filter((t) => typeof t === "string" && t.trim().length > 0).slice(0, 4) : [];
+      const vocab = Array.isArray(ai2.data.vocabulary) ? ai2.data.vocabulary.filter((v) => v && typeof v.term === "string" && typeof v.definition === "string").slice(0, 6) : [];
+      const sections = [ai2.data.overview.trim()];
+      if (themes.length > 0) {
+        sections.push(`Key Themes: ${themes.join("; ")}.`);
+      }
+      if (vocab.length > 0) {
+        sections.push(
+          `Target Vocabulary (${cefrLevel}): ${vocab.map((v) => `${v.term} (${v.definition})`).join("; ")}.`
+        );
+      }
+      res.json({
+        videoId,
+        title: effectiveTitle,
+        author: effectiveAuthor,
+        thumbnailUrl,
+        topic: ai2.data.topic?.trim() || topicHint || "Listening Study",
+        companionText: sections.join("\n\n"),
+        themes,
+        vocabulary: vocab,
+        hasVerbatimTranscript: false,
+        provenanceLabel
+      });
+      return;
+    }
+    const cleanOverview = [
+      `This listening lesson uses the video "${effectiveTitle}" by ${effectiveAuthor}. Because a verbatim transcript was not automatically accessible, this companion overview prepares CEFR ${cefrLevel} learners using the video title and creator information. Before listening, predict what central ideas ${effectiveAuthor} may introduce about ${effectiveTitle}.`,
+      `While watching or listening, note two main points, listen for transition phrases that signal new ideas, and write down any unfamiliar words you want to review afterward. Replace or expand these notes with the full transcript whenever it is available for richer cloze and detail checks.`
+    ].join("\n\n");
+    res.json({
+      videoId,
+      title: effectiveTitle,
+      author: effectiveAuthor,
+      thumbnailUrl,
+      topic: topicHint || "Listening Study",
+      companionText: cleanOverview,
+      themes: [effectiveTitle, "Main ideas & supporting details", "Active listening strategy"],
+      vocabulary: [],
+      hasVerbatimTranscript: false,
+      provenanceLabel,
+      fallback: true
+    });
+  });
   app.use("/api", (_req, res) => {
     res.status(404).json({ error: "API route not found." });
   });

@@ -2,6 +2,10 @@ import type {
   AnimatedEmbedType,
   AudiobookOption,
 } from '../types';
+import {
+  classifyListeningMode,
+  formatCompactDuration,
+} from '../utils/mediaClassification';
 
 export interface AnimatedStory {
   id: string;
@@ -227,14 +231,20 @@ function parseDurationMinutes(label: string, fallbackWords: number): number {
 
 export function animatedStoryToOption(story: AnimatedStory): AudiobookOption {
   const words = countAnimatedStoryWords(story.transcript);
+  const minutes = parseDurationMinutes(story.durationLabel, words);
+  const durationSeconds =
+    typeof story.clipEndSec === 'number' && story.clipEndSec > (story.clipStartSec ?? 0)
+      ? Math.round(story.clipEndSec - (story.clipStartSec ?? 0))
+      : minutes * 60;
   return {
     id: `animated_${story.id}`,
     title: story.title,
     author: story.creator,
     cefrLevel: story.defaultCefr,
-    mode: 'extensive',
-    durationMinutes: parseDurationMinutes(story.durationLabel, words),
-    durationLabel: story.durationLabel,
+    mode: classifyListeningMode(durationSeconds),
+    durationMinutes: minutes,
+    durationSeconds,
+    durationLabel: formatCompactDuration(durationSeconds),
     audioUrl: story.videoUrl,
     videoUrl: story.videoUrl,
     embedUrl: story.embedUrl || undefined,

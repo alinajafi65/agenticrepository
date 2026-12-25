@@ -198,9 +198,8 @@ export function StudentLoginView({
           {teacherEmail && (
             <div className="p-4 rounded-lg bg-[#EDF2F8] border border-[#D3DEEE] text-sm text-[#1E3557] space-y-2.5">
               <p className="leading-relaxed">
-                Currently signed in as Teacher{' '}
-                <span className="font-mono text-xs">{teacherEmail}</span>. Sign out first to sign in
-                or create an account with a student email, or preview a student below.
+                Currently signed in with a Teacher account. Sign out first to sign in
+                or create a student account, or preview a student profile below.
               </p>
               {onSignOutTeacher && (
                 <button
@@ -346,13 +345,14 @@ export function StudentLoginView({
                     </label>
                     <input
                       id="student-email-input"
+                      name="email"
                       type="email"
                       value={email}
                       onChange={(e) => {
                         setEmail(e.target.value);
                         if (localError) setLocalError(null);
                       }}
-                      placeholder="you@school.edu or name@proton.me"
+                      placeholder="you@institution.edu"
                       autoComplete="email"
                       required
                       className="w-full h-11 px-3.5 rounded-lg border border-[#CBD1DC] bg-white text-sm text-[#141923] focus:outline-none focus:border-[#244372]"
@@ -381,6 +381,7 @@ export function StudentLoginView({
                     <div className="relative">
                       <input
                         id="student-password-input"
+                        name="password"
                         type={showPassword ? 'text' : 'password'}
                         value={password}
                         onChange={(e) => {
@@ -464,8 +465,7 @@ export function StudentLoginView({
                         {stu.displayName}
                       </p>
                       <p className="text-xs font-mono text-[#525B6B] truncate">
-                        {stu.email ? `${stu.email} · ` : ''}
-                        {stu.uid}
+                        Student Profile · CEFR {stu.cefrLevel}
                       </p>
                     </div>
                     <span className="font-mono text-xs text-[#525B6B] shrink-0">

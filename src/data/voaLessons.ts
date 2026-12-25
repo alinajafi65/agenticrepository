@@ -1,4 +1,8 @@
 import type { AudiobookOption } from '../types';
+import {
+  classifyListeningMode,
+  formatCompactDuration,
+} from '../utils/mediaClassification';
 
 export interface VoaLesson {
   id: string;
@@ -172,15 +176,17 @@ Anna: I'm good.`,
 
 export function voaLessonToOption(lesson: VoaLesson): AudiobookOption {
   const words = lesson.transcript.trim().split(/\s+/).filter(Boolean).length;
-  const minutes = Math.max(1, Math.round(words / 90));
+  const durationSeconds = Math.max(90, Math.round((words / 90) * 60));
+  const minutes = Math.max(1, Math.round(durationSeconds / 60));
   return {
     id: lesson.id,
     title: lesson.title,
     author: 'VOA Learning English · Let’s Learn English Level 1',
     cefrLevel: lesson.defaultCefr,
-    mode: 'extensive',
+    mode: classifyListeningMode(durationSeconds),
     durationMinutes: minutes,
-    durationLabel: `${minutes} Min`,
+    durationSeconds,
+    durationLabel: formatCompactDuration(durationSeconds),
     audioUrl: lesson.videoUrl,
     videoUrl: lesson.videoUrl,
     embedUrl: lesson.videoUrl,

@@ -43,6 +43,7 @@ import {
 import { getEnrolledStudents } from '../utils/cohort';
 import { formatBreakdownTag, listProfileTags } from '../utils/learnerMemory';
 import {
+  draftYouTubeCompanionText,
   fetchGutenbergExcerptWithTrace,
   fetchPublicArchiveCatalog,
   getOrCreateNeuralAudioUrl,
@@ -73,8 +74,15 @@ import {
 } from '../data/extensivePublicDomain';
 import { ANIMATED_STORY_OPTIONS } from '../data/animatedStories';
 import { VOA_LESSON_OPTIONS } from '../data/voaLessons';
-import { fetchNasaCatalog } from '../utils/nasaLibrary';
+import { fetchNasaCatalog, resolveNasaVideoDurations } from '../utils/nasaLibrary';
 import { resolveAnimatedEmbedSource } from '../utils/animatedEmbed';
+import {
+  formatModeDurationBadge,
+  getEffectiveListeningMode,
+  getOptionDurationSeconds,
+} from '../utils/mediaClassification';
+import { useAgentStatus } from '../context/AgentStatusContext';
+import { BookChaptersView } from './BookChaptersView';
 import BookJacketCover from './BookJacketCover';
 
 function formatTagTitle(tag: BreakdownTag): string {
@@ -740,6 +748,7 @@ export function TeacherCoDesign({
   const [previewingId, setPreviewingId] = useState<string | null>(null);
   const [previewLoadingId, setPreviewLoadingId] = useState<string | null>(null);
 
+  const { setAgentStatus } = useAgentStatus();
   const [showCustomForm, setShowCustomForm] = useState<boolean>(false);
   const [customTitle, setCustomTitle] = useState<string>('');
   const [customTopic, setCustomTopic] = useState<string>('');
@@ -748,6 +757,9 @@ export function TeacherCoDesign({
   const [customEndInput, setCustomEndInput] = useState<string>('');
   const [customScript, setCustomScript] = useState<string>('');
   const [customInlineError, setCustomInlineError] = useState<string | null>(null);
+  const [autoDraftingYt, setAutoDraftingYt] = useState<boolean>(false);
+  const [customCompanionProvenance, setCustomCompanionProvenance] = useState<string | null>(null);
+  const [chaptersBook, setChaptersBook] = useState<AudiobookOption | null>(null);
 
   const [selectedPassage, setSelectedPassage] = useState<AudiobookOption | null>(null);
   const livePassageTextRef = useRef<string>('');
@@ -818,17 +830,27 @@ export function TeacherCoDesign({
       setLoadingNasa(true);
       setNasaError(null);
       try {
+        setAgentStatus('NASA Archive', 'Fetching & classifying clip lengths…', 'working');
         const items = await fetchNasaCatalog(topicQuery, 8);
         if (cancelled) return;
         setNasaItems(items);
         if (items.length === 0) {
           setNasaError('No NASA videos with a playable MP4 were found for this search.');
+          setAgentStatus('Studio Guide', 'Standby · Ready to help', 'idle');
+        } else {
+          void resolveNasaVideoDurations(items).then((probed) => {
+            if (!cancelled) {
+              setNasaItems(probed);
+              setAgentStatus('Corpus Agent', `Classified ${probed.length} NASA videos by duration`, 'ready');
+            }
+          });
         }
       } catch (err) {
         if (cancelled) return;
         setNasaError(
           err instanceof Error ? err.message : 'Could not reach the NASA Image and Video Library.'
         );
+        setAgentStatus('Studio Guide', 'Standby · Ready to help', 'idle');
       } finally {
         if (!cancelled) setLoadingNasa(false);
       }
@@ -1157,11 +1179,15 @@ export function TeacherCoDesign({
       p.topicMatch.toLowerCase().includes(q) ||
       p.excerptText.toLowerCase().includes(q);
 
+    const matchesMode = (p: AudiobookOption) => getEffectiveListeningMode(p) === mode;
+
     const applyCardState = (p: AudiobookOption): AudiobookOption => {
       const override = curatedOverrides[p.id];
       const isCurrentOverride = hasCleanCuratedOverride(override, cefrLevel, mode);
+      const effectiveMode = getEffectiveListeningMode(p);
       return {
         ...p,
+        mode: effectiveMode,
         cefrLevel: isCurrentOverride ? override.cefrLevel : p.cefrLevel,
         excerptText: isCurrentOverride ? override.excerptText : p.excerptText,
       };
@@ -1169,50 +1195,48 @@ export function TeacherCoDesign({
 
     if (sourceTab === 'ted') {
       const tedModeFiltered = CURATED_TED_TALKS.filter(
-        (p) => p.mode === mode && matchesSearch(p)
+        (p) => matchesMode(p) && matchesSearch(p)
       );
       const list =
         tedModeFiltered.length > 0
           ? tedModeFiltered
-          : CURATED_TED_TALKS.filter((p) => p.mode === mode);
+          : CURATED_TED_TALKS.filter(matchesMode);
       return list.map(applyCardState);
     }
 
     if (sourceTab === 'animated') {
-      const animatedFiltered = ANIMATED_STORY_OPTIONS.filter(matchesSearch);
-      const list = animatedFiltered.length > 0 ? animatedFiltered : ANIMATED_STORY_OPTIONS;
-      return list.map(applyCardState);
+      const byMode = ANIMATED_STORY_OPTIONS.filter(matchesMode);
+      const filtered = byMode.filter(matchesSearch);
+      return (filtered.length > 0 ? filtered : byMode).map(applyCardState);
     }
 
     if (sourceTab === 'originals') {
       const origModeFiltered = STUDIO_CURATED_PASSAGES.filter(
-        (p) => p.mode === mode && matchesSearch(p)
+        (p) => matchesMode(p) && matchesSearch(p)
       );
       const list =
         origModeFiltered.length > 0
           ? origModeFiltered
-          : STUDIO_CURATED_PASSAGES.filter((p) => p.mode === mode);
+          : STUDIO_CURATED_PASSAGES.filter(matchesMode);
       return list.map(applyCardState);
     }
 
     if (sourceTab === 'nasa') {
-      return nasaItems.map(applyCardState);
+      const byMode = nasaItems.filter(matchesMode);
+      const filtered = byMode.filter(matchesSearch);
+      return (filtered.length > 0 ? filtered : byMode).map(applyCardState);
     }
 
     if (sourceTab === 'voa') {
-      const voaFiltered = voaOptions.filter(matchesSearch);
-      const list = voaFiltered.length > 0 ? voaFiltered : voaOptions;
-      return list.map(applyCardState);
+      const byMode = voaOptions.filter(matchesMode);
+      const filtered = byMode.filter(matchesSearch);
+      return (filtered.length > 0 ? filtered : byMode).map(applyCardState);
     }
 
     if (sourceTab === 'archive') {
       return archiveItems.map(applyCardState);
     }
 
-    const isModeAgnostic = (p: AudiobookOption) =>
-      p.sourceType === 'animated' ||
-      p.sourceType === 'nasa' ||
-      p.sourceType === 'voa';
     const allCurated = [
       ...CURATED_TED_TALKS,
       ...STUDIO_CURATED_PASSAGES,
@@ -1221,12 +1245,12 @@ export function TeacherCoDesign({
       ...voaOptions,
     ];
     const combinedCurated = allCurated.filter(
-      (p) => (isModeAgnostic(p) || p.mode === mode) && matchesSearch(p)
+      (p) => matchesMode(p) && matchesSearch(p)
     );
     const base =
       combinedCurated.length > 0
         ? combinedCurated
-        : allCurated.filter((p) => isModeAgnostic(p) || p.mode === mode);
+        : allCurated.filter(matchesMode);
     const allArchiveItems =
       mode === 'extensive'
         ? archiveItems.filter((item) => !isAudioPreviewOnly(item))
@@ -1236,6 +1260,36 @@ export function TeacherCoDesign({
       ? [...base.map(applyCardState), ...mappedArchive]
       : base.map(applyCardState);
   }, [sourceTab, archiveItems, nasaItems, voaOptions, cefrLevel, mode, topicQuery, curatedOverrides]);
+
+  async function handleAutoDraftYouTube(url: string) {
+    if (!url.trim()) return;
+    setAutoDraftingYt(true);
+    setCustomInlineError(null);
+    setAgentStatus('Corpus Agent', `Drafting ${cefrLevel} overview from YouTube metadata…`, 'working');
+    try {
+      const draft = await draftYouTubeCompanionText({
+        url: url.trim(),
+        cefrLevel,
+        topic: customTopic.trim() || undefined,
+      });
+      if (!customTitle.trim() && draft.title) {
+        setCustomTitle(draft.title);
+      }
+      if (!customTopic.trim() && draft.topic) {
+        setCustomTopic(draft.topic);
+      }
+      setCustomScript(draft.companionText);
+      setCustomCompanionProvenance(draft.provenanceLabel);
+      setAgentStatus('Corpus Agent', `Drafted CEFR ${cefrLevel} companion overview`, 'ready');
+    } catch (err) {
+      setCustomInlineError(
+        err instanceof Error ? err.message : 'Unable to auto-draft companion text.'
+      );
+      setAgentStatus('Studio Guide', 'Standby · Ready to help', 'idle');
+    } finally {
+      setAutoDraftingYt(false);
+    }
+  }
 
   function handleAddVoaLesson() {
     const title = voaFormTitle.trim();
@@ -2132,11 +2186,11 @@ export function TeacherCoDesign({
     );
   }
 
-  const tedModeCount = CURATED_TED_TALKS.filter((p) => p.mode === mode).length;
-  const animatedCount = ANIMATED_STORY_OPTIONS.length;
-  const nasaCount = nasaItems.length;
-  const voaCount = voaOptions.length;
-  const origModeCount = STUDIO_CURATED_PASSAGES.filter((p) => p.mode === mode).length;
+  const tedModeCount = CURATED_TED_TALKS.filter((p) => getEffectiveListeningMode(p) === mode).length;
+  const animatedCount = ANIMATED_STORY_OPTIONS.filter((p) => getEffectiveListeningMode(p) === mode).length;
+  const nasaCount = nasaItems.filter((p) => getEffectiveListeningMode(p) === mode).length;
+  const voaCount = voaOptions.filter((p) => getEffectiveListeningMode(p) === mode).length;
+  const origModeCount = STUDIO_CURATED_PASSAGES.filter((p) => getEffectiveListeningMode(p) === mode).length;
   const extensiveArchiveCount =
     mode === 'extensive'
       ? archiveItems.filter((item) => !isAudioPreviewOnly(item)).length
@@ -2738,17 +2792,37 @@ export function TeacherCoDesign({
                       )}
                     </span>
                     {parsedCustomVideo?.kind === 'youtube' && (
-                      <a
-                        href={buildYouTubeClipShortUrl(
-                          parsedCustomVideo.videoId,
-                          typeof parsedStartPreview === 'number' ? parsedStartPreview : undefined
-                        )}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#B91C1C] hover:bg-[#991B1B] rounded-lg"
-                      >
-                        Watch directly on YouTube ↗
-                      </a>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={autoDraftingYt}
+                          onClick={() => void handleAutoDraftYouTube(customYoutubeUrl)}
+                          className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#244372] hover:bg-[#1B3459] rounded-lg disabled:opacity-60 cursor-pointer"
+                        >
+                          {autoDraftingYt ? (
+                            <>
+                              <Loader2 aria-hidden="true" className="w-3.5 h-3.5 animate-spin" />
+                              Drafting…
+                            </>
+                          ) : (
+                            <>
+                              <Sparkles aria-hidden="true" className="w-3.5 h-3.5" />
+                              Auto-Draft Companion Text
+                            </>
+                          )}
+                        </button>
+                        <a
+                          href={buildYouTubeClipShortUrl(
+                            parsedCustomVideo.videoId,
+                            typeof parsedStartPreview === 'number' ? parsedStartPreview : undefined
+                          )}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#B91C1C] hover:bg-[#991B1B] rounded-lg"
+                        >
+                          Watch directly on YouTube ↗
+                        </a>
+                      </div>
                     )}
                   </div>
                   {(!startValid || !endValid || rangeInvalid) && (
@@ -2879,6 +2953,21 @@ export function TeacherCoDesign({
                 </div>
 
                 <div className="space-y-2">
+                  {customCompanionProvenance && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[#EDF2F8] border border-[#C8D6EC] text-[11px] font-medium text-[#244372]">
+                      <span className="inline-flex items-center gap-1.5">
+                        <Sparkles aria-hidden="true" className="w-3.5 h-3.5 shrink-0" />
+                        {customCompanionProvenance}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setCustomCompanionProvenance(null)}
+                        className="text-[10px] underline underline-offset-2 cursor-pointer"
+                      >
+                        Dismiss
+                      </button>
+                    </div>
+                  )}
                   <textarea
                     rows={4}
                     value={customScript}
@@ -3180,18 +3269,26 @@ export function TeacherCoDesign({
                                           ? `TED · CEFR ${item.cefrLevel}`
                                           : `CEFR ${item.cefrLevel}`}
                           </span>
-                          <span className="px-2 py-0.5 rounded bg-[#F6F7F9] text-[#525B6B] capitalize">
-                            {isTed
-                              ? `${item.durationMinutes}m`
-                              : isInlineVideo
-                                ? item.durationLabel ?? `${item.durationMinutes} min`
-                                : isAudioPreview
-                                ? `Audio Preview · ${wordCount}w`
-                                : item.mode === 'extensive'
-                                  ? `Extensive · ${wordCount}w · ~${listeningMinutes} min`
-                                  : wordCount > 0
-                                    ? `${item.mode} · ~${Math.max(1, Math.round(wordCount / (item.cefrLevel === 'A1' || item.cefrLevel === 'A2' ? 120 : 140)))}m · ${wordCount}w`
-                                    : `${item.mode} · 0w`}
+                          <span
+                            className={`px-2 py-0.5 rounded font-semibold ${
+                              getEffectiveListeningMode(item) === 'extensive' ||
+                              ((item.sourceType === 'gutenberg' || item.sourceType === 'librivox') &&
+                                mode === 'extensive')
+                                ? 'bg-[#EDE9FE] text-[#5B21B6]'
+                                : 'bg-[#F0F2F5] text-[#334155]'
+                            }`}
+                          >
+                            {isAudioPreview
+                              ? `Extensive · Audio Preview · ${wordCount}w`
+                              : (item.sourceType === 'gutenberg' || item.sourceType === 'librivox') &&
+                                  mode === 'extensive' &&
+                                  getEffectiveListeningMode(item) !== 'extensive'
+                                ? 'Extensive · Full Book'
+                                : formatModeDurationBadge(
+                                    getEffectiveListeningMode(item),
+                                    getOptionDurationSeconds(item),
+                                    listeningMinutes
+                                  )}
                           </span>
                         </div>
                         <span className="text-[#244372] font-medium">
@@ -3471,6 +3568,17 @@ export function TeacherCoDesign({
                             </>
                           )}
                         </button>
+                        {(item.sourceType === 'librivox' || item.sourceType === 'gutenberg') &&
+                          mode === 'extensive' && (
+                            <button
+                              type="button"
+                              onClick={() => setChaptersBook(item)}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border bg-[#EDE9FE] text-[#5B21B6] border-[#C4B5FD] hover:bg-[#DDD6FE] cursor-pointer"
+                            >
+                              <BookOpen aria-hidden="true" className="w-3.5 h-3.5" />
+                              Full Book · Chapters
+                            </button>
+                          )}
                       </div>
 
                       <button
@@ -3537,6 +3645,17 @@ export function TeacherCoDesign({
           </div>
           {fallbackBanner}
           {agentTraceDrawer}
+          {chaptersBook && (
+            <BookChaptersView
+              book={chaptersBook}
+              userId={teacherId}
+              onClose={() => setChaptersBook(null)}
+              onCoDesignChapter={(chapterOption) => {
+                setChaptersBook(null);
+                void handleSelectPassage(chapterOption);
+              }}
+            />
+          )}
         </div>
       )}
 

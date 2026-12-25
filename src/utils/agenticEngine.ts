@@ -2,11 +2,23 @@ import type {
   ActivityBlock,
   ActivityType,
   AudiobookOption,
+  BreakdownTag,
   CefrLevel,
   FeedbackDraft,
   ListeningMode,
   PreListeningPlan,
 } from '../types';
+import {
+  buildEvidenceGroundedToolkitDraft,
+  composeFeedbackSteeringPrompt,
+  FEEDBACK_TONE_CHIPS,
+  type EvidenceTelemetry,
+} from './feedbackToolkit';
+import {
+  buildTailoredRemediationForTag,
+  getSlaPhaseMeta,
+  type SlaPhaseId,
+} from './slaTaxonomy';
 import { resolveStoryIllustration } from './storyMedia';
 import {
   extractNarrativeExcerpt,
@@ -52,7 +64,10 @@ export interface AgentTraceStep {
 }
 
 export interface AdaptiveMicroDrill {
-  category: SlaErrorCategory;
+  category: SlaErrorCategory | string;
+  breakdownTag?: BreakdownTag;
+  phase?: SlaPhaseId;
+  citation?: string;
   targetPhrases: string[];
   scaffoldingHint: string;
   quickCheck: { prompt: string; expectedAnswer: string };
@@ -1737,13 +1752,25 @@ export async function collaborateFeedbackDraft(
           cefrLevel?: CefrLevel;
           mode?: ListeningMode;
         };
-        submission?: { id?: string; studentId?: string; studentName?: string };
+        submission?: {
+          id?: string;
+          studentId?: string;
+          studentName?: string;
+          audioProgressPercent?: number;
+          replayCount?: number;
+          sentenceLoopCount?: number;
+          playbackSpeedUsed?: number;
+          minutesListened?: number;
+          autoScore?: number;
+        };
         student?: { displayName?: string; cefrLevel?: CefrLevel };
         chatHistory?: Array<{ role: string; text: string }>;
         teacherPrompt?: string;
         teacherMessage?: string;
         prompt?: string;
         message?: string;
+        selectedChipIds?: string[];
+        telemetry?: EvidenceTelemetry;
         currentDraft?: FeedbackDraft | string;
         currentFeedback?: string;
         draft?: FeedbackDraft | string;
@@ -1764,10 +1791,15 @@ export async function collaborateFeedbackDraft(
   updatedAt: string;
 }> {
   const obj = typeof paramsOrPrompt === 'object' && paramsOrPrompt !== null ? paramsOrPrompt : {};
-  const instruction =
+  const selectedChipIds = Array.isArray(obj.selectedChipIds) ? obj.selectedChipIds : [];
+  const rawInstruction =
     typeof paramsOrPrompt === 'string'
       ? paramsOrPrompt.trim()
       : toTrimmedString(obj.teacherPrompt ?? obj.teacherMessage ?? obj.prompt ?? obj.message ?? '');
+  const instruction =
+    selectedChipIds.length > 0
+      ? composeFeedbackSteeringPrompt(selectedChipIds, rawInstruction)
+      : rawInstruction;
   const draftInput =
     typeof paramsOrPrompt === 'string'
       ? currentDraftArg
@@ -1783,43 +1815,68 @@ export async function collaborateFeedbackDraft(
   const title = obj.assignment?.title ?? 'this listening task';
   const level: CefrLevel = obj.assignment?.cefrLevel ?? obj.student?.cefrLevel ?? 'B1';
   const mode: ListeningMode = obj.assignment?.mode ?? 'intensive';
-  const scoreText = typeof obj.scorePercent === 'number' ? ` (${obj.scorePercent}% score)` : '';
+  const resolvedScore =
+    typeof obj.scorePercent === 'number'
+      ? obj.scorePercent
+      : typeof obj.submission?.autoScore === 'number' && obj.submission.autoScore >= 0
+        ? obj.submission.autoScore
+        : undefined;
+  const scoreText = typeof resolvedScore === 'number' ? ` (${resolvedScore}% score)` : '';
   const diagNote =
     obj.diagnostic?.summary ??
     obj.diagnostic?.overallSummary ??
     'Focus on connected-speech segmentation and discourse markers.';
 
+  const telemetry: EvidenceTelemetry = {
+    scorePercent: obj.telemetry?.scorePercent ?? resolvedScore,
+    audioProgressPercent:
+      obj.telemetry?.audioProgressPercent ?? obj.submission?.audioProgressPercent,
+    replayCount: obj.telemetry?.replayCount ?? obj.submission?.replayCount ?? 0,
+    sentenceLoopCount: obj.telemetry?.sentenceLoopCount ?? obj.submission?.sentenceLoopCount ?? 0,
+    playbackSpeedUsed: obj.telemetry?.playbackSpeedUsed ?? obj.submission?.playbackSpeedUsed ?? 1,
+    secondsListened:
+      obj.telemetry?.secondsListened ??
+      (typeof obj.submission?.minutesListened === 'number'
+        ? Math.round(obj.submission.minutesListened * 60)
+        : 0),
+  };
+
+  const hasVerifiedScore = typeof resolvedScore === 'number' && resolvedScore >= 70;
   const baseFeedback =
     existingDraft ||
-    `Great effort on "${title}"${scoreText}, ${studentName}. At CEFR ${level} (${mode} listening), ` +
-      `you captured the core ideas well. For your next listen, ${diagNote.charAt(0).toLowerCase() + diagNote.slice(1)}`;
+    (hasVerifiedScore
+      ? `Strong work on "${title}"${scoreText}, ${studentName}. At CEFR ${level} (${mode} listening), you answered most checks accurately. For your next listen, ${diagNote.charAt(0).toLowerCase() + diagNote.slice(1)}`
+      : `Thank you for submitting "${title}"${scoreText}, ${studentName}. At CEFR ${level} (${mode} listening), let's build accuracy step by step. For your next listen, ${diagNote.charAt(0).toLowerCase() + diagNote.slice(1)}`);
 
   let revisedText = baseFeedback;
   let recommendTranscriptHint = existingDraftObj?.recommendTranscriptHint ?? false;
-  if (instruction) {
+  if (instruction || selectedChipIds.length > 0) {
     const lower = instruction.toLowerCase();
-    if (/\b(unlock|show|enable)\b/.test(lower) && /\btranscript\b/.test(lower)) {
+    if (
+      selectedChipIds.includes('act_unlock_transcript') ||
+      (/\b(unlock|show|enable)\b/.test(lower) && /\btranscript\b/.test(lower))
+    ) {
       recommendTranscriptHint = true;
-    } else if (/\b(hide|keep.*hidden|disable|lock)\b/.test(lower) && /\btranscript\b/.test(lower)) {
+    } else if (
+      selectedChipIds.includes('act_hide_transcript') ||
+      (/\b(hide|keep.*hidden|disable|lock)\b/.test(lower) && /\btranscript\b/.test(lower))
+    ) {
       recommendTranscriptHint = false;
     }
 
-    if (/\b(short|concise|brief|simpl)/i.test(lower)) {
-      revisedText =
-        `Well done on "${title}"${scoreText}, ${studentName}! You understood the main points. ` +
-        `Next time, replay the key section once without pausing to catch connected words at CEFR ${level}.`;
-    } else if (/\b(encourag|warm|praise|positive)/i.test(lower)) {
-      revisedText =
-        `Strong progress on "${title}"${scoreText}, ${studentName}—your persistence really shows! ` +
-        `Keep building confidence by listening once all the way through before checking the notes.`;
-    } else if (/\b(connected[- ]speech|reduced|weak form|linking)\b/.test(lower)) {
-      revisedText = `${baseFeedback}\n\nNext listen tip: Listen closely for how short helper words link together in fast speech, and replay one tricky sentence to spot each word boundary.`;
-    } else {
-      revisedText = `${baseFeedback}\n\nNext listen tip: Practice identifying key transition cues and confirming meaning from the speaker's examples in context.`;
-    }
+    revisedText = buildEvidenceGroundedToolkitDraft({
+      studentName,
+      title,
+      cefrLevel: level,
+      mode,
+      selectedChipIds,
+      freeText: rawInstruction,
+      telemetry,
+      baseFeedback,
+    });
   }
 
-  revisedText = stripLeakedTeacherPrompt(revisedText, instruction);
+  revisedText = stripLeakedTeacherPrompt(revisedText, rawInstruction);
   const now = new Date().toISOString();
 
   const updatedDraft: FeedbackDraft = {
@@ -1846,14 +1903,10 @@ export async function collaborateFeedbackDraft(
   };
 
   const agentReply = instruction
-    ? `Updated the feedback draft for ${studentName} based on your request.`
+    ? `Updated the feedback draft for ${studentName}${selectedChipIds.length > 0 ? ` using ${selectedChipIds.length} selected strategy ${selectedChipIds.length === 1 ? 'chip' : 'chips'}` : ''} (evidence-gated).`
     : `Drafted CEFR ${level} pedagogical feedback for ${studentName} on "${title}".`;
 
-  const quickOptions = [
-    'Make the tone warmer and more encouraging',
-    'Make it shorter and simpler for the student',
-    'Add a specific connected-speech practice tip',
-  ];
+  const quickOptions = FEEDBACK_TONE_CHIPS.slice(0, 3).map((c) => c.label);
 
   return {
     draft: revisedText,
@@ -1867,6 +1920,37 @@ export async function collaborateFeedbackDraft(
     suggestions: quickOptions,
     updatedAt: now,
   };
+}
+
+export interface YouTubeAutoDraftResult {
+  videoId: string;
+  title: string;
+  author: string;
+  thumbnailUrl: string;
+  topic: string;
+  companionText: string;
+  themes: string[];
+  vocabulary: Array<{ term?: string; definition?: string }>;
+  hasVerbatimTranscript: boolean;
+  provenanceLabel: string;
+  fallback?: boolean;
+}
+
+export async function draftYouTubeCompanionText(params: {
+  url: string;
+  cefrLevel: CefrLevel;
+  topic?: string;
+}): Promise<YouTubeAutoDraftResult> {
+  const res = await fetch('/api/youtube/auto-draft', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  if (!res.ok) {
+    const err = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(err.error || `Could not auto-draft companion text (HTTP ${res.status}).`);
+  }
+  return (await res.json()) as YouTubeAutoDraftResult;
 }
 
 export async function generateRemediationDrill(
@@ -2327,19 +2411,65 @@ function createAdaptiveMicroDrill(params: {
       return !answer || answer.length < 12;
     })
   );
-  let category: SlaErrorCategory = 'Phonological Decoding & Connected Speech';
-  if (inferenceStruggle || /\b(infer|imply|tone|attitude|intention|sarcasm)\b/.test(`${responseText} ${steering}`)) {
-    category = 'Pragmatic Inference';
-  } else if (clozeStruggle || /\b(vocab|word|meaning|lexical|definition)\b/.test(`${responseText} ${steering}`)) {
-    category = 'Lexical Gap';
-  } else if (/\b(sentence|grammar|clause|word order|syntax)\b/.test(`${responseText} ${steering}`)) {
-    category = 'Syntactic Parsing';
-  } else if ((params.replayCount ?? 0) > 2 || /\b(connected speech|weak forms|reduced forms|sound)\b/.test(steering)) {
-    category = 'Phonological Decoding & Connected Speech';
+  const combined = `${responseText} ${steering}`;
+  let detectedTag: BreakdownTag = 'connected_speech';
+
+  if (/\b(phoneme|minimal pair|vowel|consonant|sound contrast)\b/.test(combined)) {
+    detectedTag = 'phoneme_discrimination';
+  } else if (/\b(segment|word boundar|blend together|run together)\b/.test(combined)) {
+    detectedTag = 'word_segmentation';
+  } else if (/\b(prosod|stress|intonation|pitch|emphasis)\b/.test(combined)) {
+    detectedTag = 'prosody_stress_intonation';
+  } else if (/\b(too fast|speed|rate|fast speech|rushed)\b/.test(combined)) {
+    detectedTag = 'speech_rate_tracking';
+  } else if (/\b(weak form|schwa|unstressed)\b/.test(combined)) {
+    detectedTag = 'weak_forms';
+  } else if (/\b(pronounc|recognized in print|spoken form|sounded different)\b/.test(combined)) {
+    detectedTag = 'spoken_lexical_recognition';
+  } else if (/\b(working memory|forgot the start|remember|too long to hold)\b/.test(combined)) {
+    detectedTag = 'working_memory_decay';
+  } else if (/\b(pronoun|refer|who is he|who is she|they mean)\b/.test(combined)) {
+    detectedTag = 'referential_cohesion';
+  } else if (/\b(negat|hardly|rarely|unless|never|not only|modifier)\b/.test(combined)) {
+    detectedTag = 'negation_complex_modifiers';
+  } else if (/\b(discourse|signpost|transition|however|therefore|moreover)\b/.test(combined)) {
+    detectedTag = 'discourse_markers';
+  } else if (/\b(sentence|grammar|clause|word order|syntax|chunk)\b/.test(combined)) {
+    detectedTag = 'syntactic_chunking';
+  } else if (/\b(false friend|cognate|look-alike|looks like)\b/.test(combined)) {
+    detectedTag = 'false_friend_cognate';
+  } else if (/\b(sarcasm|polite|humor|indirect|pragmatic|intent)\b/.test(combined)) {
+    detectedTag = 'pragmatic_intent_tone';
+  } else if (/\b(stance|bias|opinion|hedg|attitude)\b/.test(combined)) {
+    detectedTag = 'speaker_stance_bias';
+  } else if (/\b(cultur|schema|background|idiom|reference)\b/.test(combined)) {
+    detectedTag = 'schema_cultural_context';
+  } else if (/\b(over-monitor|stuck on one word|fell behind|translating)\b/.test(combined)) {
+    detectedTag = 'over_monitoring';
+  } else if (/\b(guess|assumption|top-down|jumped to)\b/.test(combined)) {
+    detectedTag = 'premature_guessing';
+  } else if (/\b(anxiet|nervous|tired|fatigue|overwhelm|long)\b/.test(combined)) {
+    detectedTag = 'listening_anxiety_fatigue';
+  } else if (/\b(replay strategy|restarted|passive replay)\b/.test(combined)) {
+    detectedTag = 'ineffective_replay_strategy';
+  } else if (inferenceStruggle || /\b(infer|imply|tone)\b/.test(combined)) {
+    detectedTag = 'inference';
+  } else if (clozeStruggle || /\b(vocab|word|meaning|lexical|definition)\b/.test(combined)) {
+    detectedTag = 'lexical_gap';
+  } else if ((params.replayCount ?? 0) >= 4) {
+    detectedTag = 'ineffective_replay_strategy';
+  } else if ((params.replayCount ?? 0) >= 2 || /\b(connected speech|reduced forms|sound|link)\b/.test(combined)) {
+    detectedTag = 'connected_speech';
   }
 
+  const tailored = buildTailoredRemediationForTag({
+    tag: detectedTag,
+    cefrLevel: params.cefrLevel,
+    excerptText: params.text,
+  });
+
   const score = params.scorePercent;
-  let recommendedDirection: AdaptiveMicroDrill['recommendedDirection'] = 'hold';
+  let recommendedDirection: AdaptiveMicroDrill['recommendedDirection'] = tailored.recommendedDirection;
   if (score !== undefined && score < 60) recommendedDirection = 'down';
   else if (score !== undefined && score >= 90 && (params.replayCount ?? 0) <= 2) {
     recommendedDirection = 'up';
@@ -2353,29 +2483,18 @@ function createAdaptiveMicroDrill(params: {
     )
   );
   if (recommendedIndex === currentIndex) recommendedDirection = 'hold';
-  const phrases = (params.text.match(/[^.!?]+[.!?]+|[^.!?]+$/g) ?? [])
-    .map((sentence) => sentence.trim())
-    .filter(Boolean)
-    .slice(0, 3);
-  const targetPhrases = phrases.length ? phrases : [params.text.trim()].filter(Boolean);
-  const scaffoldingHint: Record<SlaErrorCategory, string> = {
-    'Phonological Decoding & Connected Speech':
-      'Listen for the stressed content words first, then notice how short function words link between them.',
-    'Lexical Gap':
-      'Use the surrounding words to predict the meaning before checking the key phrase again.',
-    'Syntactic Parsing':
-      'Listen for the main subject and verb first; add the extra details after you find the core clause.',
-    'Pragmatic Inference':
-      'Compare the speaker’s words with the situation and tone to infer what they intend.',
-  };
+
+  // Ensure phase metadata is imported and valid
+  void getSlaPhaseMeta(detectedTag);
+
   return {
-    category,
-    targetPhrases,
-    scaffoldingHint: scaffoldingHint[category],
-    quickCheck: {
-      prompt: `Which listening cue will help you most with ${category.toLowerCase()}?`,
-      expectedAnswer: scaffoldingHint[category],
-    },
+    category: tailored.category,
+    breakdownTag: detectedTag,
+    phase: tailored.phase,
+    citation: tailored.citation,
+    targetPhrases: tailored.targetPhrases,
+    scaffoldingHint: tailored.scaffoldingHint,
+    quickCheck: tailored.quickCheck,
     recommendedDirection,
     recommendedCefr: CEFR_ORDER[recommendedIndex],
   };

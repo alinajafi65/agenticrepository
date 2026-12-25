@@ -40,6 +40,12 @@ import {
   formatListeningDuration,
   getSubmissionSecondsListened,
 } from '../utils/studioLogic';
+import {
+  FEEDBACK_ACTION_CHIPS,
+  FEEDBACK_TONE_CHIPS,
+} from '../utils/feedbackToolkit';
+import { getSlaPhaseMeta } from '../utils/slaTaxonomy';
+import { useAgentStatus } from '../context/AgentStatusContext';
 
 interface TeacherAnalyticsProps {
   teacherName: string;
@@ -100,8 +106,11 @@ export function TeacherAnalytics({
   const [releasing, setReleasing] = useState(false);
   const [assigningNext, setAssigningNext] = useState(false);
   const [unlockTranscriptHint, setUnlockTranscriptHint] = useState(false);
+  const { setAgentStatus } = useAgentStatus();
   const [bannerMsg, setBannerMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [selectedToolkitChips, setSelectedToolkitChips] = useState<string[]>([]);
+  const [toolkitExpanded, setToolkitExpanded] = useState<boolean>(true);
 
   useEffect(() => {
     setAssignmentFilter(initialAssignmentFilter || 'all');
@@ -218,16 +227,27 @@ export function TeacherAnalytics({
     }
   }
 
-  async function handleSendFeedbackChat(messageOverride?: string) {
+  async function handleSendFeedbackChat(messageOverride?: string, chipIdsOverride?: string[]) {
     if (!activeSubmission || !activeAssignment || !currentDraft) return;
+    const chipsToUse = chipIdsOverride ?? selectedToolkitChips;
     const text = (messageOverride ?? chatInput).trim();
-    if (!text) return;
+    if (!text && chipsToUse.length === 0) return;
+
+    const chipLabels = chipsToUse
+      .map((id) => [...FEEDBACK_TONE_CHIPS, ...FEEDBACK_ACTION_CHIPS].find((c) => c.id === id)?.label)
+      .filter((l): l is string => Boolean(l));
+    const displayTurnText = [
+      chipLabels.length > 0 ? `[${chipLabels.join(' · ')}]` : '',
+      text,
+    ]
+      .filter(Boolean)
+      .join(' ');
 
     setErrorMsg(null);
     const teacherTurn: AgentChatTurn = {
       id: `fbt_${Date.now()}`,
       role: 'teacher',
-      text,
+      text: displayTurnText,
       timestamp: new Date().toISOString(),
     };
     const updatedHistory = [...activeChat, teacherTurn];
@@ -237,12 +257,14 @@ export function TeacherAnalytics({
     }));
     if (!messageOverride) setChatInput('');
     setLoadingDraft(true);
+    setAgentStatus('SLA Agent', `Refining feedback for ${activeSubmission.studentName}…`, 'working');
 
     try {
       const res = await collaborateFeedbackDraft({
         assignment: activeAssignment,
         submission: activeSubmission,
         currentDraft,
+        selectedChipIds: chipsToUse,
         chatHistory: updatedHistory.map((t) => ({ role: t.role, text: t.text })),
         teacherMessage: text,
       });
@@ -252,6 +274,7 @@ export function TeacherAnalytics({
           setUnlockTranscriptHint(res.updatedDraft.recommendTranscriptHint);
         }
       }
+      setSelectedToolkitChips([]);
       setChatBySubmission((prev) => ({
         ...prev,
         [activeSubmission.id]: [
@@ -265,6 +288,7 @@ export function TeacherAnalytics({
           },
         ],
       }));
+      setAgentStatus('SLA Agent', `Updated draft for ${activeSubmission.studentName}`, 'ready');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Could not update feedback draft.';
       setErrorMsg(msg);
@@ -465,19 +489,19 @@ export function TeacherAnalytics({
                         }
                         return (
                           <div className="flex flex-wrap gap-1">
-                            {profileTags.map((t) => (
-                              <span
-                                key={t.tag}
-                                title={`${formatTagTitle(t.tag)} ×${t.count} · ${updatedTooltip}`}
-                                className={`inline-flex px-2 py-0.5 rounded-md text-[10px] font-medium border whitespace-nowrap ${
-                                  t.recurring
-                                    ? 'bg-[#FDF6EC] border-[#F3D5A5] text-[#A1520B]'
-                                    : 'bg-[#F6F7F9] border-[#E3E6EC] text-[#525B6B]'
-                                }`}
-                              >
-                                {formatTagTitle(t.tag)} ×{t.count}
-                              </span>
-                            ))}
+                            {profileTags.map((t) => {
+                              const phase = getSlaPhaseMeta(t.tag);
+                              return (
+                                <span
+                                  key={t.tag}
+                                  title={`${phase.label} (${phase.citation}) · ${formatTagTitle(t.tag)} ×${t.count} · ${updatedTooltip}`}
+                                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-medium border whitespace-nowrap ${phase.badgeClass}`}
+                                >
+                                  <span className={`w-1.5 h-1.5 rounded-full ${phase.dotClass}`} aria-hidden="true" />
+                                  {formatTagTitle(t.tag)} ×{t.count}
+                                </span>
+                              );
+                            })}
                           </div>
                         );
                       })()}
@@ -591,14 +615,19 @@ export function TeacherAnalytics({
                     </h3>
                     {activeSubmission.breakdownTags && activeSubmission.breakdownTags.length > 0 && (
                       <div className="flex flex-wrap gap-1.5 mt-2">
-                        {activeSubmission.breakdownTags.map((tag) => (
-                          <span
-                            key={tag}
-                            className="px-2 py-0.5 rounded-md bg-[#FDF6EC] border border-[#F3D5A5] text-[10px] font-medium text-[#A1520B]"
-                          >
-                            {formatBreakdownTag(tag)}
-                          </span>
-                        ))}
+                        {activeSubmission.breakdownTags.map((tag) => {
+                          const phase = getSlaPhaseMeta(tag);
+                          return (
+                            <span
+                              key={tag}
+                              title={`${phase.label} · ${phase.citation}`}
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-medium ${phase.badgeClass}`}
+                            >
+                              <span className={`w-1.5 h-1.5 rounded-full ${phase.dotClass}`} aria-hidden="true" />
+                              {formatBreakdownTag(tag)}
+                            </span>
+                          );
+                        })}
                       </div>
                     )}
                   </div>
@@ -758,31 +787,121 @@ export function TeacherAnalytics({
                         </span>
                       </div>
 
-                      <div className="p-5 space-y-3 max-h-72 overflow-y-auto">
-                        {activeChat.length === 0 && (
-                          <div className="space-y-2">
-                            <p className="text-xs text-[#525B6B]">
-                              Ask the agent to adjust tone, add specific grammar/vocabulary praise,
-                              or decide whether to unlock the transcript hint:
-                            </p>
-                            <div className="flex flex-wrap gap-2">
-                              {[
-                                'Make the tone warmer and more encouraging',
-                                'Unlock the transcript hint for this student',
-                                'Keep transcript hidden and push for close listening',
-                              ].map((chip) => (
+                      {/* Expandable Multi-Select Feedback Tone & Strategy Toolkit */}
+                      <div className="px-5 py-3 border-b border-[#E3E6EC] bg-[#F6F7F9]/50 space-y-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-semibold text-[#141923]">
+                            Feedback Tone &amp; Strategy Toolkit
+                            {selectedToolkitChips.length > 0 && (
+                              <span className="ml-1.5 px-1.5 py-0.5 rounded-full bg-[#244372] text-white text-[10px] font-mono">
+                                {selectedToolkitChips.length} selected
+                              </span>
+                            )}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setToolkitExpanded((prev) => !prev)}
+                            className="text-[11px] font-medium text-[#244372] hover:underline cursor-pointer"
+                          >
+                            {toolkitExpanded ? 'Collapse' : 'Expand chips'}
+                          </button>
+                        </div>
+
+                        {toolkitExpanded && (
+                          <div className="space-y-2.5">
+                            <div className="space-y-1">
+                              <p className="text-[10px] font-semibold uppercase tracking-wide text-[#525B6B]">
+                                Tone / Coaching
+                              </p>
+                              <div className="flex flex-wrap gap-1.5">
+                                {FEEDBACK_TONE_CHIPS.map((chip) => {
+                                  const active = selectedToolkitChips.includes(chip.id);
+                                  return (
+                                    <button
+                                      key={chip.id}
+                                      type="button"
+                                      onClick={() =>
+                                        setSelectedToolkitChips((prev) =>
+                                          prev.includes(chip.id)
+                                            ? prev.filter((id) => id !== chip.id)
+                                            : [...prev, chip.id]
+                                        )
+                                      }
+                                      className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors cursor-pointer ${
+                                        active
+                                          ? 'bg-[#244372] text-white border-[#244372]'
+                                          : 'bg-white text-[#244372] border-[#C8D6EC] hover:bg-[#EDF2F8]'
+                                      }`}
+                                    >
+                                      {chip.label}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+
+                            <div className="space-y-1">
+                              <p className="text-[10px] font-semibold uppercase tracking-wide text-[#525B6B]">
+                                Pedagogical Action
+                              </p>
+                              <div className="flex flex-wrap gap-1.5">
+                                {FEEDBACK_ACTION_CHIPS.map((chip) => {
+                                  const active = selectedToolkitChips.includes(chip.id);
+                                  return (
+                                    <button
+                                      key={chip.id}
+                                      type="button"
+                                      onClick={() =>
+                                        setSelectedToolkitChips((prev) =>
+                                          prev.includes(chip.id)
+                                            ? prev.filter((id) => id !== chip.id)
+                                            : [...prev, chip.id]
+                                        )
+                                      }
+                                      className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors cursor-pointer ${
+                                        active
+                                          ? 'bg-[#0F766E] text-white border-[#0F766E]'
+                                          : 'bg-white text-[#0F766E] border-[#B7E1DA] hover:bg-[#EAF5F3]'
+                                      }`}
+                                    >
+                                      {chip.label}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+
+                            {selectedToolkitChips.length > 0 && (
+                              <div className="flex items-center justify-end gap-2 pt-1">
                                 <button
-                                  key={chip}
+                                  type="button"
+                                  onClick={() => setSelectedToolkitChips([])}
+                                  className="text-[11px] text-[#525B6B] hover:text-[#141923] cursor-pointer"
+                                >
+                                  Clear
+                                </button>
+                                <button
                                   type="button"
                                   disabled={loadingDraft}
-                                  onClick={() => handleSendFeedbackChat(chip)}
-                                  className="text-xs font-medium text-[#244372] bg-[#EDF2F8] hover:bg-[#DCE6F5] border border-[#C8D6EC] rounded-lg px-3 py-1.5 cursor-pointer"
+                                  onClick={() => void handleSendFeedbackChat()}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#244372] text-white text-[11px] font-semibold hover:bg-[#1B3459] disabled:opacity-50 cursor-pointer"
                                 >
-                                  {chip}
+                                  <Sparkles aria-hidden="true" className="w-3 h-3" />
+                                  Apply {selectedToolkitChips.length} Selected
                                 </button>
-                              ))}
-                            </div>
+                              </div>
+                            )}
                           </div>
+                        )}
+                      </div>
+
+                      <div className="p-5 space-y-3 max-h-72 overflow-y-auto">
+                        {activeChat.length === 0 && (
+                          <p className="text-xs text-[#525B6B]">
+                            Combine one or more Tone/Action chips above with custom steering below.
+                            Feedback stays strictly evidence-gated and never invents mastery when
+                            accuracy is 0% or playback wasn’t recorded.
+                          </p>
                         )}
 
                         {activeChat.map((turn) => (
@@ -836,7 +955,7 @@ export function TeacherAnalytics({
                         />
                         <button
                           type="submit"
-                          disabled={loadingDraft || !chatInput.trim()}
+                          disabled={loadingDraft || (!chatInput.trim() && selectedToolkitChips.length === 0)}
                           className="inline-flex items-center gap-1.5 px-4 h-10 text-xs font-medium text-white bg-[#244372] rounded-lg hover:bg-[#1B3459] disabled:opacity-50 cursor-pointer"
                         >
                           <Send aria-hidden="true" className="w-3.5 h-3.5" />

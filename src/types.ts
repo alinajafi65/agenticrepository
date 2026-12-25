@@ -101,7 +101,9 @@ export interface AudiobookOption {
   cefrLevel: CefrLevel;
   mode: ListeningMode;
   durationMinutes: number;
+  durationSeconds?: number;
   durationLabel?: string;
+  companionProvenance?: string;
   audioUrl: string;
   textUrl?: string;
   illustrationUrl?: string;
@@ -131,6 +133,7 @@ export interface Assignment {
   topic: string;
   mode: ListeningMode;
   durationMinutes: number;
+  durationSeconds?: number;
   audioUrl: string;
   illustrationUrl?: string;
   sourceLabel: string;
@@ -160,7 +163,33 @@ export interface Assignment {
   updatedAt: string;
 }
 
-export type BreakdownTag = 'lexical_gap' | 'connected_speech' | 'weak_forms' | 'inference';
+export type BreakdownTag =
+  // Phase 1: Perception & Decoding
+  | 'phoneme_discrimination'
+  | 'word_segmentation'
+  | 'connected_speech'
+  | 'weak_forms'
+  | 'prosody_stress_intonation'
+  | 'speech_rate_tracking'
+  | 'spoken_lexical_recognition'
+  // Phase 2: Parsing & Working Memory
+  | 'syntactic_chunking'
+  | 'working_memory_decay'
+  | 'referential_cohesion'
+  | 'negation_complex_modifiers'
+  | 'discourse_markers'
+  // Phase 3: Utilization & Pragmatics
+  | 'lexical_gap'
+  | 'false_friend_cognate'
+  | 'inference'
+  | 'pragmatic_intent_tone'
+  | 'speaker_stance_bias'
+  | 'schema_cultural_context'
+  // Phase 4: Metacognitive & Affective
+  | 'over_monitoring'
+  | 'premature_guessing'
+  | 'listening_anxiety_fatigue'
+  | 'ineffective_replay_strategy';
 
 export interface RubricGrade {
   id?: string;
